@@ -1,0 +1,137 @@
+    <!-- Sidebar Navigation -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <img src="/icons/icon.svg" alt="FleetLedger Logo" class="brand-icon">
+        <div class="brand-info">
+          <div class="brand-name">Fleet<span>Ledger</span></div>
+          <div class="brand-tagline">Track Every Payment.</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <!-- 1. Top Level: Dashboard (Standalone) -->
+        <button class="nav-item active" data-section="dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+          <span>Dashboard</span>
+        </button>
+
+        <!-- 2. Parent Menu: Drivers (Independent Parent) -->
+        <div class="nav-group" id="nav-group-drivers">
+          <button class="nav-parent" type="button" aria-expanded="false">
+            <span class="nav-parent-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+              <span>Drivers</span>
+            </span>
+            <svg class="chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="nav-children">
+            <button class="nav-sub-item" data-section="drivers">Driver Directory</button>
+            <button class="nav-sub-item" data-section="shifts">Driver Assignments &amp; Shift History</button>
+            <button class="nav-sub-item" data-section="config-driver-docs">⚙️ Driver Document Types</button>
+            <button class="nav-sub-item" data-section="config-shifts">⚙️ Shift Types &amp; Rosters</button>
+            <button class="nav-sub-item" data-section="config-public-holidays">🟡 Public Holidays</button>
+          </div>
+        </div>
+
+        <!-- 3. Parent Menu: Fleet (Independent Parent) -->
+        <div class="nav-group" id="nav-group-fleet">
+          <button class="nav-parent" type="button" aria-expanded="false">
+            <span class="nav-parent-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+              <span>Fleet</span>
+            </span>
+            <svg class="chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="nav-children">
+            <button class="nav-sub-item" data-section="vehicles">Vehicles</button>
+            <button class="nav-sub-item" data-section="vehicle-downtime">Vehicle Downtime &amp; Occurrences</button>
+            <button class="nav-sub-item" data-section="routes">Routes &amp; Schedules</button>
+            <button class="nav-sub-item" data-section="config-vehicle-docs">⚙️ Vehicle Document Types</button>
+            <button class="nav-sub-item" data-section="config-vehicle-occurrences">⚙️ Vehicle Occurrence Types</button>
+          </div>
+        </div>
+
+        <!-- 4. Parent Menu: Financial Management (One Expandable Parent) -->
+        <div class="nav-group" id="nav-group-financial">
+          <button class="nav-parent" type="button" aria-expanded="false">
+            <span class="nav-parent-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+              <span>Financial Management</span>
+            </span>
+            <svg class="chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="nav-children">
+            <div class="nav-subgroup-label" style="padding:6px 14px 2px; font-size:0.7rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted); font-weight:700;">Daily Operations</div>
+            <button class="nav-sub-item" data-section="remittances">Daily Remittances</button>
+            <button class="nav-sub-item" data-section="prepayments">Vehicle Prepayments</button>
+            <button class="nav-sub-item" data-section="bank-recon">Bank Transactions &amp; Reconciliation</button>
+            <button class="nav-sub-item" data-section="expenses">Expenses</button>
+            <button class="nav-sub-item" data-section="maintenance">Maintenance &amp; Repairs</button>
+            <button class="nav-sub-item" data-section="refunds">Reversals</button>
+            <button class="nav-sub-item" data-section="reports">Vehicle Scorecard (P&amp;L)</button>
+
+            <div class="nav-subgroup-label" data-accounting-deep="true" style="padding:10px 14px 2px; font-size:0.7rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted); font-weight:700;">Subledgers</div>
+            <button class="nav-sub-item" data-section="accounting-savings" data-accounting-deep="true">Driver Savings (2130)</button>
+            <button class="nav-sub-item" data-section="accounting-dloans" data-accounting-deep="true">Driver Loans (1130)</button>
+            <button class="nav-sub-item" data-section="accounting-bloans" data-accounting-deep="true">Business Loans (2210)</button>
+            <button class="nav-sub-item" data-section="accounting-assets" data-accounting-deep="true">Fixed Assets (1510)</button>
+
+            <div class="nav-subgroup-label" data-accounting-deep="true" style="padding:10px 14px 2px; font-size:0.7rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted); font-weight:700;">General Ledger</div>
+            <button class="nav-sub-item" data-section="accounting-coa" data-accounting-deep="true">Chart of Accounts</button>
+            <button class="nav-sub-item" data-section="accounting-journals" data-accounting-deep="true">Journal Entries</button>
+            <button class="nav-sub-item" data-section="accounting-gl" data-accounting-deep="true">General Ledger</button>
+
+            <div class="nav-subgroup-label" data-accounting-deep="true" style="padding:10px 14px 2px; font-size:0.7rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted); font-weight:700;">Financial Statements</div>
+            <button class="nav-sub-item" data-section="accounting-tb" data-accounting-deep="true">Trial Balance</button>
+            <button class="nav-sub-item" data-section="accounting-pl" data-accounting-deep="true">Income Statement</button>
+            <button class="nav-sub-item" data-section="accounting-bs" data-accounting-deep="true">Balance Sheet</button>
+            <button class="nav-sub-item" data-section="accounting-cf" data-accounting-deep="true">Cash Flow Statement</button>
+
+            <div class="nav-subgroup-label" data-accounting-deep="true" style="padding:10px 14px 2px; font-size:0.7rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted); font-weight:700;">Accounting Controls</div>
+            <button class="nav-sub-item" data-section="accounting-recon" data-accounting-deep="true">Subledger Reconciliation</button>
+            <button class="nav-sub-item" data-section="accounting-periods" data-accounting-deep="true">Accounting Periods</button>
+
+            <div class="nav-subgroup-label" style="padding:10px 14px 2px; font-size:0.7rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-muted); font-weight:700;">Configuration</div>
+            <button class="nav-sub-item" data-section="config-expenses">⚙️ Expense Categories</button>
+            <button class="nav-sub-item" data-section="config-maintenance">⚙️ Maintenance &amp; Repair Types</button>
+          </div>
+        </div>
+
+        <!-- 5. Parent Menu: Administration (Independent Parent) -->
+        <div class="nav-group" id="nav-group-admin">
+          <button class="nav-parent" type="button" aria-expanded="false">
+            <span class="nav-parent-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+              <span>Administration</span>
+            </span>
+            <svg class="chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="nav-children">
+            <button class="nav-sub-item" data-section="users" data-accounting-deep="true">User Management</button>
+            <button class="nav-sub-item" data-section="roles" data-accounting-deep="true">Roles &amp; Permissions</button>
+            <button class="nav-sub-item" data-section="audit">Audit Management</button>
+            <button class="nav-sub-item" data-section="settings">System Settings</button>
+            <button class="nav-sub-item" data-section="backups" data-accounting-deep="true">Backup &amp; Recovery</button>
+          </div>
+        </div>
+        <div id="sidebar-full-accounting-toggle-wrap" style="display:none; padding:10px 14px; border-top:1px solid var(--border-color); margin-top:8px;">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.78rem; color:var(--text-muted);">
+            <input type="checkbox" id="sidebar-full-accounting-toggle" checked onchange="FleetLedger.toggleFullAccountingMenu(this.checked)" style="width:14px; height:14px;">
+            <span>Show Full Accounting Menu</span>
+          </label>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-snippet">
+          <div id="user-avatar" class="user-avatar">O</div>
+          <div class="user-meta">
+            <div id="user-display-name" class="user-name">Owner</div>
+            <div id="user-display-role" class="user-role">Fleet Owner</div>
+          </div>
+        </div>
+        <button class="btn-icon-subtle" onclick="FleetLedger.logout()" title="Sign Out">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+        </button>
+      </div>
+    </aside>

@@ -1,0 +1,23 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using FleetLedger.Application.DTOs;
+using FleetLedger.Domain.Common;
+
+namespace FleetLedger.Application.Interfaces;
+
+public interface IDailyRemittanceService
+{
+    Task<IReadOnlyList<RemittanceItemDto>> GetOrCreateDailyRemittancesForDateAsync(DateTime date);
+    Task<FleetDailySummaryDto> GetFleetDailySummaryAsync(DateTime date);
+    Task<Result<RemittanceDetailDto>> GetRemittanceDetailAsync(int remittanceId);
+    Task<IReadOnlyList<RemittanceItemDto>> GetVehicleRemittanceHistoryAsync(int vehicleId, DateTime startDate, DateTime endDate);
+    Task<Result<RemittanceItemDto>> AdjustDailyTargetAsync(UpdateRemittanceTargetDto dto);
+    Task<Result<RemittanceDetailDto>> ConfigureDailyShiftsAsync(ConfigureDailyShiftsDto dto);
+    Task<Result> SetRemittanceExemptStatusAsync(ExemptRemittanceDto dto);
+    Task<Result> CloseOperatingDayAsync(DateTime date);
+    Task<Result> ReopenOperatingDayAsync(DateTime date);
+    Task<Result<int>> RebuildAllocationsCacheAsync();
+    Task<VehicleFinancialPositionDto> GetVehicleFinancialPositionAsync(int vehicleId, DateTime startDate, DateTime endDate);
+    Task<FleetFinancialPositionDto> GetFleetFinancialPositionAsync(DateTime startDate, DateTime endDate);
+}

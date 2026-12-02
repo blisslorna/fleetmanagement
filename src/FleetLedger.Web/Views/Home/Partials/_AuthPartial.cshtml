@@ -1,0 +1,177 @@
+  <div id="auth-layout" class="auth-layout" style="display: none; min-height: 100vh; align-items: center; justify-content: center; background-color: var(--bg-app); padding: 24px; position: relative;">
+    <!-- Auth Theme Toggle -->
+    <button type="button" id="auth-theme-toggle-btn" class="auth-theme-toggle" onclick="toggleAuthTheme()" title="Toggle Theme" aria-label="Toggle Color Theme">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+    </button>
+
+    <!-- Auth: First-Run Setup -->
+    <div id="view-setup" style="display: none; width: 100%; max-width: 420px;">
+      <div class="modal-card" style="margin: 0; box-shadow: var(--shadow-modal);">
+        <div class="modal-header" style="justify-content: center; text-align: center;">
+          <h2 class="card-title">FleetLedger Initial Setup</h2>
+        </div>
+        <form onsubmit="handleInitialSetup(event)">
+          <div class="modal-body">
+            <p style="color:var(--text-secondary); margin-bottom:16px; text-align: center;">Welcome! Set up the fleet owner master credentials to secure your fleet financial database.</p>
+            <div class="form-group">
+              <label class="form-label">Full Name</label>
+              <input type="text" id="setup-fullname" class="form-control" required placeholder="e.g. John Doe">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Username</label>
+              <input type="text" id="setup-username" class="form-control" required placeholder="Owner login username">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Email</label>
+              <input type="email" id="setup-email" class="form-control" required placeholder="name@example.com">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Password</label>
+              <div style="position: relative;">
+                <input type="password" id="setup-password" class="form-control" required placeholder="Minimum 6 characters" style="padding-right: 40px;">
+                <button type="button" onclick="togglePasswordVisibility('setup-password', this)" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px;">
+                  <svg class="eye-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Phone Number</label>
+              <input type="tel" id="setup-phone" class="form-control" placeholder="07...">
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="submit" class="btn btn-primary" style="width:100%;">Complete Setup & Sign In</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Auth: Login -->
+    <div id="view-login" style="display: none; width: 100%; max-width: 420px;">
+      <div class="auth-brand-header" style="text-align: center; margin-bottom: 24px;">
+        <img class="auth-brand-logo" src="/icons/icon.svg" alt="FleetLedger Logo" style="width: 64px; height: 64px; margin-bottom: 12px; filter: drop-shadow(0 4px 6px rgba(0,0,0,0.15));">
+        <div class="auth-brand-title" style="font-size: 1.6rem; font-weight: 700; color: var(--text-primary); letter-spacing: -0.02em;">Fleet<span style="color: var(--color-primary);">Ledger</span></div>
+        <div style="color: var(--text-secondary); font-size: 0.9rem; margin-top: 2px;">Track Every Payment.</div>
+      </div>
+      <div class="modal-card" style="margin: 0; box-shadow: var(--shadow-modal);">
+        <div class="modal-header" style="padding: 20px 24px 16px;">
+          <h2 class="card-title" style="font-size: 1.25rem;">Sign In</h2>
+        </div>
+        <form onsubmit="handleLogin(event)">
+          <div class="modal-body" style="padding: 24px;">
+            <div id="login-error" style="display:none; color:var(--color-danger); background: var(--color-danger-soft); padding: 10px 14px; border-radius: var(--border-radius-sm); margin-bottom: 16px; font-weight: 500; font-size: 0.9rem;"></div>
+            
+            <div class="form-group">
+              <label class="form-label" for="login-username">Username</label>
+              <input type="text" id="login-username" class="form-control" required autocomplete="username" placeholder="Enter your username">
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="login-password">Password</label>
+              <div style="position: relative;">
+                <input type="password" id="login-password" class="form-control" required autocomplete="current-password" placeholder="Enter your password" style="padding-right: 42px;">
+                <button type="button" onclick="togglePasswordVisibility('login-password', this)" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 6px; display: inline-flex; align-items: center; justify-content: center;" title="Show/Hide password">
+                  <svg class="eye-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="auth-options-row">
+              <label class="auth-remember-label" for="login-remember">
+                <input type="checkbox" id="login-remember">
+                <span>Remember me</span>
+              </label>
+              <a href="#" onclick="showForgotPasswordView(event)" class="auth-forgot-link">Forgot Password?</a>
+            </div>
+          </div>
+            <div class="modal-footer" style="padding: 0 24px 24px; border-top: none;">
+            <button type="submit" class="btn btn-primary" style="width: 100%; height: 44px; font-size: 0.95rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px;">
+              <span>Sign In</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Auth: Forgot Password (Input Email) -->
+    <div id="view-forgot-password" style="display: none; width: 100%; max-width: 400px;">
+      <div class="modal-card" style="margin: 0;">
+        <div class="modal-header">
+          <h2 class="card-title">Reset Password</h2>
+        </div>
+        <form onsubmit="handleForgotPassword(event)">
+          <div class="modal-body">
+            <p style="color:var(--text-secondary); margin-bottom:16px; font-size: 0.9rem;">Enter your registered email address. If it matches an account, we'll send a 6-digit verification code.</p>
+            <div id="forgot-error" style="display:none; color:#EF4444; margin-bottom:12px; font-weight:600; font-size:0.9rem;"></div>
+            <div class="form-group">
+              <label class="form-label">Email Address</label>
+              <input type="email" id="forgot-email" class="form-control" required>
+            </div>
+          </div>
+          <div class="modal-footer" style="display: flex; justify-content: space-between;">
+            <button type="button" class="btn btn-secondary" onclick="showLoginView(event)">Back to Login</button>
+            <button type="submit" class="btn btn-primary">Send Code</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Auth: Verify Code -->
+    <div id="view-verify-code" style="display: none; width: 100%; max-width: 400px;">
+      <div class="modal-card" style="margin: 0;">
+        <div class="modal-header">
+          <h2 class="card-title">Verify Code</h2>
+        </div>
+        <form onsubmit="handleVerifyCode(event)">
+          <div class="modal-body">
+            <p style="color:var(--text-secondary); margin-bottom:16px; font-size: 0.9rem;">Enter the 6-digit code sent to your email.</p>
+            <div id="verify-error" style="display:none; color:#EF4444; margin-bottom:12px; font-weight:600; font-size:0.9rem;"></div>
+            <div class="form-group">
+              <label class="form-label">6-Digit Code</label>
+              <input type="text" id="verify-code-input" class="form-control" required pattern="\d{6}" maxlength="6" style="text-align: center; letter-spacing: 4px; font-size: 1.25rem; font-weight: bold;">
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="submit" class="btn btn-primary" style="width:100%;">Verify Code</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Auth: Reset Password -->
+    <div id="view-reset-password" style="display: none; width: 100%; max-width: 400px;">
+      <div class="modal-card" style="margin: 0;">
+        <div class="modal-header">
+          <h2 class="card-title">Create New Password</h2>
+        </div>
+        <form onsubmit="handleResetPassword(event)">
+          <div class="modal-body">
+            <div id="reset-error" style="display:none; color:#EF4444; margin-bottom:12px; font-weight:600; font-size:0.9rem;"></div>
+            <div class="form-group">
+              <label class="form-label">New Password</label>
+              <div style="position: relative;">
+                <input type="password" id="reset-password-input" class="form-control" required placeholder="Minimum 6 characters" style="padding-right: 40px;" oninput="checkPasswordStrength()">
+                <button type="button" onclick="togglePasswordVisibility('reset-password-input', this)" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px;">
+                  <svg class="eye-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+              <div id="password-strength" style="font-size: 0.8rem; margin-top: 4px;"></div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Confirm Password</label>
+              <div style="position: relative;">
+                <input type="password" id="reset-password-confirm" class="form-control" required style="padding-right: 40px;">
+                <button type="button" onclick="togglePasswordVisibility('reset-password-confirm', this)" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px;">
+                  <svg class="eye-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="submit" id="reset-submit-btn" class="btn btn-primary" style="width:100%;" disabled>Set New Password</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>

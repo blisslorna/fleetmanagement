@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\FleetLedger.Application\FleetLedger.Application.csproj" />
+    <ProjectReference Include="..\FleetLedger.Infrastructure\FleetLedger.Infrastructure.csproj" />
+    <ProjectReference Include="..\FleetLedger.Domain\FleetLedger.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.13">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <!-- Automatically synchronize .g.i.cs for IDE language server -->
+  <Target Name="EnsureIntelliSenseFiles" AfterTargets="CoreCompile">
+    <ItemGroup>
+      <_GeneratedGFiles Include="$(IntermediateOutputPath)**\*.g.cs" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_GeneratedGFiles)"
+          DestinationFiles="@(_GeneratedGFiles->'%(RootDir)%(Directory)%(Filename).i.cs')"
+          SkipUnchangedFiles="true"
+          Condition="'@(_GeneratedGFiles)' != ''" />
+  </Target>
+
+</Project>

@@ -1,0 +1,297 @@
+<UserControl x:Class="FleetLedger.WPF.Views.DashboardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             mc:Ignorable="d" 
+             d:DesignHeight="1100" d:DesignWidth="1100">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="24">
+
+            <!-- Top Header & Quick Actions -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Executive Fleet Dashboard" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                    <TextBlock Text="Real-time operational condition, 7-day operating trends, bank reconciliations, and vehicle performance." FontSize="13" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,3,0,0" />
+                </StackPanel>
+
+                <!-- Action Bar -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Command="{Binding LoadDashboardCommand}" Style="{StaticResource SecondaryButton}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconTheme}" Fill="{DynamicResource BrushTextSecondary}" Stretch="Uniform" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBlock Text="Refresh Dashboard" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Data Freshness Status Bar -->
+            <Border Background="{DynamicResource BrushSurface}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="14,8" Margin="0,0,0,16">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="📥 Last Bank Import:" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding LastBankImportAt, StringFormat='dd-MMM-yyyy HH:mm', TargetNullValue='No imports yet'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <TextBlock Text="⚡ Last Allocation Run:" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding LastAllocationRunAt, StringFormat='dd-MMM-yyyy HH:mm', TargetNullValue='No allocations yet'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <TextBlock Text="🕒 Last Refreshed:" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding LastDashboardRefreshAt, StringFormat='HH:mm:ss'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushPrimary}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- 7 KPI Summary Cards Grid -->
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 1. Total Matatus -->
+                <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource ModernCard}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="TOTAL MATATUS" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <Border Background="{DynamicResource BrushPrimarySoft}" Width="28" Height="28" CornerRadius="6" HorizontalAlignment="Right">
+                                <Path Data="{StaticResource IconFleet}" Fill="{DynamicResource BrushPrimary}" Stretch="Uniform" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{Binding TotalMatatus}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                        <TextBlock Text="Active in Fleet" FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 2. Active Drivers -->
+                <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource ModernCard}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="ACTIVE DRIVERS" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <Border Background="{DynamicResource BrushPrimarySoft}" Width="28" Height="28" CornerRadius="6" HorizontalAlignment="Right">
+                                <Path Data="{StaticResource IconDrivers}" Fill="{DynamicResource BrushPrimary}" Stretch="Uniform" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{Binding ActiveDrivers}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                        <TextBlock Text="Operating Vehicles" FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 3. Today's Expected -->
+                <Border Grid.Row="0" Grid.Column="2" Style="{StaticResource ModernCard}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="TODAY'S EXPECTED" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <Border Background="{DynamicResource BrushWarningSoft}" Width="28" Height="28" CornerRadius="6" HorizontalAlignment="Right">
+                                <Path Data="{StaticResource IconMoney}" Fill="{DynamicResource BrushWarning}" Stretch="Uniform" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{Binding TodayExpected, Converter={StaticResource CurrencyConverter}}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                        <TextBlock Text="Remittance Target" FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 4. Today's Received -->
+                <Border Grid.Row="0" Grid.Column="3" Style="{StaticResource ModernCard}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="TODAY'S RECEIVED" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <Border Background="{DynamicResource BrushSuccessSoft}" Width="28" Height="28" CornerRadius="6" HorizontalAlignment="Right">
+                                <Path Data="{StaticResource IconMatching}" Fill="{DynamicResource BrushSuccess}" Stretch="Uniform" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{Binding TodayReceived, Converter={StaticResource CurrencyConverter}}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushSuccess}" />
+                        <TextBlock Text="Bank Reconciled" FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 5. Outstanding -->
+                <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource ModernCard}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="OUTSTANDING" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <Border Background="{DynamicResource BrushDangerSoft}" Width="28" Height="28" CornerRadius="6" HorizontalAlignment="Right">
+                                <Path Data="{StaticResource IconBell}" Fill="{DynamicResource BrushDanger}" Stretch="Uniform" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{Binding TodayOutstanding, Converter={StaticResource CurrencyConverter}}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushDanger}" />
+                        <TextBlock Text="Unpaid Deficit" FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 6. Today's Expenses -->
+                <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource ModernCard}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="TODAY'S EXPENSES" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <Border Background="{DynamicResource BrushWarningSoft}" Width="28" Height="28" CornerRadius="6" HorizontalAlignment="Right">
+                                <Path Data="{StaticResource IconExpenses}" Fill="{DynamicResource BrushWarning}" Stretch="Uniform" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{Binding TodayExpenses, Converter={StaticResource CurrencyConverter}}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                        <TextBlock Text="Fuel &amp; Operating" FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 7. Net Position (spans 2 columns) -->
+                <Border Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="2" Style="{StaticResource ModernCard}" Background="#162235">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="NET POSITION (FLEET PROFITABILITY)" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" />
+                            <Border Background="{DynamicResource BrushPrimarySoft}" Width="28" Height="28" CornerRadius="6" HorizontalAlignment="Right">
+                                <Path Data="{StaticResource IconReports}" Fill="{DynamicResource BrushPrimary}" Stretch="Uniform" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{Binding TodayNetPosition, Converter={StaticResource CurrencyConverter}}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" />
+                        <TextBlock Text="Total Received - Total Expenses" FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- 7-Day Operating Trend Indicators -->
+            <Border Style="{StaticResource ModernCard}" Margin="0,0,0,16">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <TextBlock Text="📊 7-Day Daily Operating Trend" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                        <TextBlock Text="Daily Allocated Remittances vs Active Operating Expenses" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding OperatingTrends}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="7" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource BrushInput}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="6" Padding="8,10" Margin="4">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock Text="{Binding Date, StringFormat='ddd dd-MMM'}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushTextSecondary}" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{Binding DailyAllocatedRemittances, StringFormat='{}{0:N0}'}" FontSize="13" FontWeight="Bold" Foreground="#10B981" Margin="0,4,0,0" HorizontalAlignment="Center" />
+                                        <TextBlock Text="{Binding DailyActiveExpenses, StringFormat='{}{0:N0}'}" FontSize="11" Foreground="#EF4444" Margin="0,2,0,0" HorizontalAlignment="Center" />
+                                        <Border CornerRadius="3" Background="#1E293B" Padding="4,1" Margin="0,4,0,0">
+                                            <TextBlock Text="{Binding DailyOperatingResult, StringFormat='{}{0:N0}'}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" HorizontalAlignment="Center" />
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Vehicle Fleet Rankings Table (Last 7 Days) -->
+            <Border Style="{StaticResource ModernCard}" Margin="0,0,0,16">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <TextBlock Text="🏆 Matatu Performance &amp; Collection Ranking (Last 7 Days)" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                        <TextBlock Text="Sorted by Net Operating Result" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </Grid>
+
+                    <DataGrid ItemsSource="{Binding VehicleRankings}" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal" RowHeight="36" BorderThickness="0" Background="Transparent">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Matatu" Binding="{Binding RegistrationNumber}" FontWeight="Bold" Width="100" />
+                            <DataGridTextColumn Header="Collection Rate %" Binding="{Binding CollectionRatePercentage, StringFormat='{}{0:F1}%'}" FontWeight="SemiBold" Width="130" />
+                            <DataGridTextColumn Header="Allocated Remittances" Binding="{Binding TotalAllocatedRemittances, StringFormat='KES {0:N2}'}" Width="160" />
+                            <DataGridTextColumn Header="Effective Target" Binding="{Binding EffectiveTarget, StringFormat='KES {0:N2}'}" Width="150" />
+                            <DataGridTextColumn Header="Outstanding Arrears" Binding="{Binding OutstandingArrears, StringFormat='KES {0:N2}'}" Foreground="#EF4444" Width="150" />
+                            <DataGridTextColumn Header="Direct Expenses" Binding="{Binding VehicleDirectExpenses, StringFormat='KES {0:N2}'}" Width="140" />
+                            <DataGridTextColumn Header="Net Result" Binding="{Binding NetOperatingResult, StringFormat='KES {0:N2}'}" FontWeight="Bold" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
+
+            <!-- Bottom Section: Alerts & Recent Activity (2 Columns) -->
+            <Grid Margin="0,0,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="3*" />
+                    <ColumnDefinition Width="2*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Alerts & Reminders Panel -->
+                <Border Grid.Column="0" Style="{StaticResource ModernCard}" Margin="0,0,14,0">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,16">
+                            <TextBlock Text="Fleet Alerts &amp; Maintenance Warnings" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                            <Border Background="{DynamicResource BrushDangerSoft}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Right">
+                                <TextBlock Text="Action Required" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushDanger}" />
+                            </Border>
+                        </Grid>
+
+                        <ItemsControl ItemsSource="{Binding Alerts}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource BrushInput}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                                            CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Width="4" Height="36" CornerRadius="2"
+                                                    Background="{Binding Severity, Converter={StaticResource StatusToBrushConverter}}" Margin="0,0,12,0" />
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource BrushTextPrimary}" />
+                                                <TextBlock Text="{Binding Message}" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- Recent Activity Audit Log -->
+                <Border Grid.Column="1" Style="{StaticResource ModernCard}">
+                    <StackPanel>
+                        <TextBlock Text="Recent Activity Audit" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                        <ItemsControl ItemsSource="{Binding RecentActivities}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Ellipse Grid.Column="0" Width="8" Height="8" Fill="{DynamicResource BrushPrimary}" Margin="0,6,10,0" VerticalAlignment="Top" />
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding Title}" FontWeight="Medium" FontSize="12.5" Foreground="{DynamicResource BrushTextPrimary}" />
+                                            <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

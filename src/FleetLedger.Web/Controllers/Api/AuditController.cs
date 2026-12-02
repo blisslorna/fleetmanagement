@@ -1,0 +1,322 @@
+using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
+using FleetLedger.Application.DTOs;
+using FleetLedger.Application.Interfaces;
+using FleetLedger.Infrastructure.Data;
+
+namespace FleetLedger.Web.Controllers.Api;
+
+[ApiController]
+[Authorize]
+[Route("api/[controller]")]
+public class AuditController(
+    IAuditService auditService,
+    FleetLedgerDbContext? dbContext = null,
+    IBankReconciliationService? reconService = null) : ControllerBase
+{
+    private readonly IAuditService _auditService = auditService;
+    private readonly FleetLedgerDbContext? _dbContext = dbContext;
+    private readonly IBankReconciliationService? _reconService = reconService;
+
+    [HttpGet]
+    public async Task<IActionResult> GetLogs(
+        [FromQuery] string? action = null,
+        [FromQuery] string? entity = null,
+        [FromQuery] string? user = null,
+        [FromQuery] string? outcome = null,
+        [FromQuery] string? searchTerm = null,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50)
+    {
+        var filter = new AuditFilterDto
+        {
+            Action = action,
+            EntityType = entity,
+            PerformedBy = user,
+            Outcome = outcome,
+            SearchTerm = searchTerm,
+            FromDate = fromDate,
+            ToDate = toDate,
+            PageNumber = Math.Max(1, page),
+            PageSize = Math.Clamp(pageSize, 1, 100)
+        };
+
+        var result = await _auditService.GetAuditLogsAsync(filter);
+        return Ok(new PagedAuditResultDto(
+            result.Items.Select(RedactAuditItem).ToList(),
+            result.PageNumber,
+            result.PageSize,
+            result.TotalCount,
+            (int)Math.Ceiling(result.TotalCount / (double)result.PageSize)
+        ));
+    }
+
+    /// <summary>
+    /// Retrieves record-specific audit history for an individual entity (e.g. Driver, Vehicle, Expense).
+    /// Redacts sensitive security fields before returning.
+    /// </summary>
+    [HttpGet("record")]
+    public async Task<IActionResult> GetRecordAuditHistory(
+        [FromQuery] string entity,
+        [FromQuery] string entityId)
+    {
+        if (string.IsNullOrWhiteSpace(entity) || string.IsNullOrWhiteSpace(entityId))
+            return BadRequest(new { success = false, message = "Both entity and entityId are required." });
+
+        var filter = new AuditFilterDto
+        {
+            EntityType = entity.Trim(),
+            SearchTerm = entityId.Trim(),
+            PageNumber = 1,
+            PageSize = 100
+        };
+
+        var result = await _auditService.GetAuditLogsAsync(filter);
+        var matchingItems = result.Items
+            .Where(a => string.Equals(a.Entity, entity.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(a.EntityId, entityId.Trim(), StringComparison.OrdinalIgnoreCase))
+            .Select(RedactAuditItem)
+            .ToList();
+
+        return Ok(matchingItems);
+    }
+
+    /// <summary>
+    /// Computes grounded audit KPI metrics for the selected time window.
+    /// </summary>
+    [HttpGet("summary")]
+    public async Task<IActionResult> GetAuditSummary(
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null)
+    {
+        var filter = new AuditFilterDto
+        {
+            FromDate = fromDate,
+            ToDate = toDate,
+            PageNumber = 1,
+            PageSize = 5000
+        };
+
+        var result = await _auditService.GetAuditLogsAsync(filter);
+        var logs = result.Items;
+
+        int totalCount = result.TotalCount;
+        int successfulMutations = logs.Count(l => l.Outcome == "Success");
+        int authorizationDenials = logs.Count(l => l.Outcome == "Denied");
+        int failedOperations = logs.Count(l => l.Outcome == "Failed");
+
+        return Ok(new AuditSummaryResultDto(
+            totalCount,
+            successfulMutations,
+            authorizationDenials,
+            failedOperations
+        ));
+    }
+
+    /// <summary>TASK-11: Export full audit trail as a downloadable CSV file. Controlled by permission.</summary>
+    [HttpGet("export")]
+    public async Task<IActionResult> ExportCsv(
+        [FromQuery] string? action = null,
+        [FromQuery] string? entity = null,
+        [FromQuery] string? user = null,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null)
+    {
+        string? role = User.FindFirstValue(ClaimTypes.Role);
+        if (!RolePermissions.CanExportAudit(role))
+        {
+            await _auditService.LogAsync(
+                action: "AuthorizationDenied",
+                entity: "Audit",
+                entityId: "Export",
+                oldValue: null,
+                newValue: null,
+                description: $"User '{User.Identity?.Name}' with role '{role}' was denied permission to export the audit trail.",
+                performedBy: User.Identity?.Name ?? "System");
+
+            return StatusCode(403, new { message = "You do not have permission to export the audit trail." });
+        }
+
+        // Fetch logs with a bounded page size for export
+        var filter = new AuditFilterDto
+        {
+            Action = action,
+            EntityType = entity,
+            PerformedBy = user,
+            FromDate = fromDate,
+            ToDate = toDate,
+            PageNumber = 1,
+            PageSize = 10_000
+        };
+
+        var result = await _auditService.GetAuditLogsAsync(filter);
+
+        var sb = new StringBuilder();
+        sb.AppendLine("Timestamp,Action,Entity Type,Entity ID,Performed By,Outcome,Description,Previous Value,New Value");
+
+        foreach (var log in result.Items)
+        {
+            var redacted = RedactAuditItem(log);
+            sb.AppendLine(string.Join(",",
+                $"\"{redacted.Timestamp:yyyy-MM-dd HH:mm:ss}\"",
+                $"\"{EscapeCsv(redacted.Action)}\"",
+                $"\"{EscapeCsv(redacted.Entity)}\"",
+                $"\"{EscapeCsv(redacted.EntityId?.ToString() ?? "")}\"",
+                $"\"{EscapeCsv(redacted.PerformedBy)}\"",
+                $"\"{EscapeCsv(redacted.Outcome)}\"",
+                $"\"{EscapeCsv(redacted.Description)}\"",
+                $"\"{EscapeCsv(redacted.PreviousValue)}\"",
+                $"\"{EscapeCsv(redacted.NewValue)}\""
+            ));
+        }
+
+        await _auditService.LogAsync(
+            action: "AuditExported",
+            entity: "Audit",
+            entityId: "CSV",
+            oldValue: null,
+            newValue: $"{result.Items.Count} records exported",
+            description: $"Audit trail exported by user '{User.Identity?.Name}'.",
+            performedBy: User.Identity?.Name ?? "System");
+
+        var bytes = Encoding.UTF8.GetBytes(sb.ToString());
+        var filename = $"audit-trail-{DateTime.Now:yyyyMMdd-HHmm}.csv";
+        return File(bytes, "text/csv", filename);
+    }
+
+    private static AuditLogEntryDto RedactAuditItem(AuditLogEntryDto item)
+    {
+        return new AuditLogEntryDto
+        {
+            Id = item.Id,
+            Timestamp = item.Timestamp,
+            Action = item.Action,
+            Entity = item.Entity,
+            EntityId = item.EntityId,
+            PerformedBy = item.PerformedBy,
+            Description = RedactSecrets(item.Description),
+            PreviousValue = RedactSecrets(item.PreviousValue),
+            NewValue = RedactSecrets(item.NewValue),
+            Outcome = item.Outcome
+        };
+    }
+
+    private static string? RedactSecrets(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return text;
+        if (text.Contains("Password", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Salt", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Token", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Secret", StringComparison.OrdinalIgnoreCase))
+        {
+            return "[REDACTED SECURITY SENSITIVE DATA]";
+        }
+        return text;
+    }
+
+    private static string EscapeCsv(string? value)
+        => (value ?? string.Empty).Replace("\"", "\"\"").Replace("\r", " ").Replace("\n", " ");
+
+    [HttpGet("webhooks")]
+    [Authorize(Roles = "Owner,Admin,Accountant")]
+    public async Task<IActionResult> GetWebhookLogs(
+        [FromQuery] string? outcome = null,
+        [FromQuery] string? channel = null,
+        [FromQuery] int limit = 100)
+    {
+        if (_dbContext == null) return Ok(Array.Empty<object>());
+        var query = _dbContext.WebhookAuditLogs.AsNoTracking().AsQueryable();
+        if (!string.IsNullOrWhiteSpace(outcome))
+            query = query.Where(w => w.Outcome == outcome.Trim());
+        if (!string.IsNullOrWhiteSpace(channel))
+            query = query.Where(w => w.SourceChannel == channel.Trim());
+
+        var items = await query
+            .OrderByDescending(w => w.CreatedAt)
+            .Take(Math.Clamp(limit, 1, 250))
+            .Select(w => new
+            {
+                w.Id,
+                w.CreatedAt,
+                w.SourceChannel,
+                w.Endpoint,
+                w.EventType,
+                w.ExternalTransactionId,
+                w.HttpStatusCode,
+                w.Outcome,
+                w.ErrorMessage,
+                w.ElapsedMs,
+                w.RemoteIp,
+                w.RawPayload
+            })
+            .ToListAsync();
+
+        return Ok(items);
+    }
+
+    [HttpPost("webhooks/{id}/replay")]
+    [Authorize(Roles = "Owner,Admin")]
+    public async Task<IActionResult> ReplayWebhook(int id)
+    {
+        if (_dbContext == null || _reconService == null)
+            return BadRequest(new { success = false, message = "Webhook replay service unavailable." });
+
+        var log = await _dbContext.WebhookAuditLogs.FirstOrDefaultAsync(w => w.Id == id);
+        if (log == null)
+            return NotFound(new { success = false, message = "Webhook log entry not found." });
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            if (string.Equals(log.EventType, "Reversal", StringComparison.OrdinalIgnoreCase))
+            {
+                var req = JsonSerializer.Deserialize<WebhookReversalRequestDto>(log.RawPayload, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (req == null) return BadRequest(new { success = false, message = "Invalid reversal payload." });
+                var res = await _reconService.ProcessWebhookReversalAsync(req);
+                sw.Stop();
+                log.Outcome = res.Outcome;
+                log.HttpStatusCode = res.Success ? 200 : 404;
+                log.ErrorMessage = res.Success ? null : res.Message;
+                log.ElapsedMs = sw.ElapsedMilliseconds;
+                await _dbContext.SaveChangesAsync();
+                return Ok(new { success = res.Success, outcome = res.Outcome, message = res.Message });
+            }
+            else
+            {
+                var req = JsonSerializer.Deserialize<IncomingBankPaymentRequest>(log.RawPayload, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (req == null) return BadRequest(new { success = false, message = "Invalid payment payload." });
+                var res = await _reconService.ProcessIncomingBankPaymentAsync(req);
+                sw.Stop();
+                log.Outcome = string.Equals(res.Message, "Transaction reference already processed.", StringComparison.OrdinalIgnoreCase)
+                    ? "DuplicateIgnored"
+                    : "Created";
+                log.HttpStatusCode = 200;
+                log.ErrorMessage = null;
+                log.ElapsedMs = sw.ElapsedMilliseconds;
+                await _dbContext.SaveChangesAsync();
+                return Ok(new { success = true, outcome = log.Outcome, result = res });
+            }
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            log.Outcome = "Failed";
+            log.HttpStatusCode = 400;
+            log.ErrorMessage = ex.Message;
+            log.ElapsedMs = sw.ElapsedMilliseconds;
+            await _dbContext.SaveChangesAsync();
+            return BadRequest(new { success = false, message = ex.Message });
+        }
+    }
+}

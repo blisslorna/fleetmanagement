@@ -1,0 +1,298 @@
+<UserControl x:Class="FleetLedger.WPF.Views.DriversView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:enums="clr-namespace:FleetLedger.Domain.Enums;assembly=FleetLedger.Domain"
+             mc:Ignorable="d" 
+             d:DesignHeight="700" d:DesignWidth="1000">
+
+    <Grid Margin="20">
+        <!-- DRIVERS LIST -->
+        <Grid Visibility="{Binding IsDetailViewOpen, Converter={StaticResource InverseNullToVisibilityConverter}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Search & Actions Bar -->
+            <Grid Grid.Row="0" Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBox Grid.Column="0" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                         Style="{StaticResource ModernTextBox}"
+                         Tag="Search drivers by name, National ID, phone or alias..."
+                         Margin="0,0,16,0" />
+
+                <Button Grid.Column="1" Command="{Binding LoadDriversCommand}"
+                        Style="{StaticResource ModernSecondaryButton}" Content="Refresh" Margin="0,0,12,0" />
+
+                <Button Grid.Column="2" Command="{Binding OpenCreateDialogCommand}"
+                        Style="{StaticResource ModernPrimaryButton}" Content="+ Add Driver" />
+            </Grid>
+
+            <!-- Drivers DataGrid -->
+            <Border Grid.Row="1" Style="{StaticResource ModernCard}" Padding="0">
+                <DataGrid ItemsSource="{Binding Drivers}" SelectedItem="{Binding SelectedDriver}"
+                          Style="{StaticResource ModernDataGrid}"
+                          AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                    <DataGrid.Columns>
+                        <!-- Full Name -->
+                        <DataGridTemplateColumn Header="Driver Name" Width="200">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel VerticalAlignment="Center" Margin="8,0">
+                                        <TextBlock Text="{Binding FullName}" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource BrushTextPrimary}" FontSize="13" />
+                                        <TextBlock Text="{Binding Address, TargetNullValue='No address specified'}"
+                                                   FontSize="11" Foreground="{DynamicResource BrushTextMuted}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- National ID -->
+                        <DataGridTextColumn Header="National ID" Binding="{Binding NationalId}" Width="130" />
+
+                        <!-- Phone -->
+                        <DataGridTextColumn Header="Phone Number" Binding="{Binding PhoneNumber}" Width="140" />
+
+                        <!-- Current Matatu -->
+                        <DataGridTemplateColumn Header="Current Matatu" Width="160">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Visibility="{Binding CurrentVehicleReg, Converter={StaticResource NullToVisibilityConverter}}"
+                                            Background="{DynamicResource BrushPrimarySoft}" CornerRadius="6" Padding="8,4" HorizontalAlignment="Left">
+                                        <TextBlock Text="{Binding CurrentVehicleReg}" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource BrushPrimary}" />
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- Aliases Count -->
+                        <DataGridTemplateColumn Header="Bank Aliases" Width="130">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Background="#2000B074" CornerRadius="6" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding AliasesCount, StringFormat='{}{0} Recognized'}"
+                                                   Foreground="{DynamicResource BrushSuccess}" FontWeight="SemiBold" FontSize="11" />
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- Employment Date -->
+                        <DataGridTextColumn Header="Employed Since" Binding="{Binding EmploymentStartDate, StringFormat='{}{0:yyyy-MM-dd}'}" Width="130" />
+
+                        <!-- Status -->
+                        <DataGridTemplateColumn Header="Status" Width="120">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="4" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <Border.Background>
+                                            <SolidColorBrush Color="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" Opacity="0.15" />
+                                        </Border.Background>
+                                        <TextBlock Text="{Binding Status}" FontWeight="SemiBold" FontSize="11"
+                                                   Foreground="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" />
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Border>
+        </Grid>
+
+        <!-- DRIVER DETAIL VIEW -->
+        <ScrollViewer Visibility="{Binding IsDetailViewOpen, Converter={StaticResource NullToVisibilityConverter}}" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,0,30">
+                <!-- Header -->
+                <Grid Margin="0,0,0,20">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <Button Command="{Binding BackToListCommand}" Style="{StaticResource ModernSecondaryButton}"
+                                Content="← Back to Drivers Directory" HorizontalAlignment="Left" Margin="0,0,0,12" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SelectedDriverDetail.FullName}"
+                                       FontSize="28" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,16,0" />
+                            <Border CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
+                                <Border.Background>
+                                    <SolidColorBrush Color="{Binding SelectedDriverDetail.Status, Converter={StaticResource StatusToBrushConverter}}" Opacity="0.15" />
+                                </Border.Background>
+                                <TextBlock Text="{Binding SelectedDriverDetail.Status}" FontWeight="Bold" FontSize="13"
+                                           Foreground="{Binding SelectedDriverDetail.Status, Converter={StaticResource StatusToBrushConverter}}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding SelectedDriverDetail.NationalId, StringFormat='National ID: {0} | '}" FontSize="13" Foreground="{DynamicResource BrushTextMuted}" Margin="0,4,0,0" />
+                    </StackPanel>
+
+                    <!-- Status Change -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                        <Button Command="{Binding ChangeStatusCommand}" CommandParameter="{x:Static enums:DriverStatus.Active}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Active" Margin="0,0,8,0" />
+                        <Button Command="{Binding ChangeStatusCommand}" CommandParameter="{x:Static enums:DriverStatus.Suspended}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Suspend" Margin="0,0,8,0" />
+                        <Button Command="{Binding ChangeStatusCommand}" CommandParameter="{x:Static enums:DriverStatus.Left}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Mark as Left" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- RECOGNIZED PAYMENT NAMES & ALIASES -->
+                <Grid Margin="0,10,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Recognized Bank Payment Names &amp; Aliases" FontSize="18" FontWeight="Bold"
+                               Foreground="{DynamicResource BrushTextPrimary}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Command="{Binding OpenAddAliasDialogCommand}"
+                            Style="{StaticResource ModernPrimaryButton}" Content="+ Add Bank Name / Alias" />
+                </Grid>
+
+                <Border Style="{StaticResource ModernCard}" Padding="0" Margin="0,0,0,24">
+                    <DataGrid ItemsSource="{Binding DriverAliases}" Style="{StaticResource ModernDataGrid}"
+                              AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                        <DataGrid.Columns>
+                            <!-- Recognized Name -->
+                            <DataGridTextColumn Header="Recognized Payment Name" Binding="{Binding RecognizedName}" Width="260" />
+                            <!-- Normalized Name -->
+                            <DataGridTextColumn Header="Normalized System Key" Binding="{Binding NormalizedName}" Width="260" />
+                            <!-- Primary Flag -->
+                            <DataGridTemplateColumn Header="Primary" Width="120">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Visibility="{Binding IsPrimary, Converter={StaticResource BoolToVisConverter}}"
+                                                Background="#2500B074" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                            <TextBlock Text="PRIMARY" Foreground="{DynamicResource BrushSuccess}" FontWeight="Bold" FontSize="10" />
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <!-- Actions -->
+                            <DataGridTemplateColumn Header="Actions" Width="180">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
+                                            <Button Command="{Binding DataContext.SetPrimaryAliasCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                    CommandParameter="{Binding Id}"
+                                                    Style="{StaticResource ModernSecondaryButton}" Content="Make Primary"
+                                                    Padding="6,3" FontSize="11" Margin="0,0,8,0" />
+                                            <Button Command="{Binding DataContext.RemoveAliasCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                    CommandParameter="{Binding Id}"
+                                                    Style="{StaticResource ModernSecondaryButton}" Content="Remove"
+                                                    Padding="6,3" FontSize="11" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Border>
+
+                <!-- ASSIGNMENT HISTORY -->
+                <TextBlock Text="Vehicle Assignment History" FontSize="18" FontWeight="Bold"
+                           Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,10" />
+                <Border Style="{StaticResource ModernCard}" Padding="0">
+                    <DataGrid ItemsSource="{Binding DriverAssignments}" Style="{StaticResource ModernDataGrid}"
+                              AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Matatu Registration" Binding="{Binding VehicleRegistration}" Width="180" />
+                            <DataGridTextColumn Header="Start Date" Binding="{Binding StartDate, StringFormat='{}{0:yyyy-MM-dd}'}" Width="140" />
+                            <DataGridTextColumn Header="End Date" Binding="{Binding EndDate, StringFormat='{}{0:yyyy-MM-dd}', TargetNullValue='Present'}" Width="140" />
+                            <DataGridTextColumn Header="Daily Target" Binding="{Binding DailyTarget, Converter={StaticResource CurrencyConverter}}" Width="140" />
+                            <DataGridTemplateColumn Header="Status" Width="120">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding IsActive, Converter={StaticResource BoolToVisConverter}}"
+                                                   Foreground="{DynamicResource BrushSuccess}" FontWeight="SemiBold" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- ADD DRIVER MODAL DIALOG -->
+        <Grid Visibility="{Binding IsCreateDialogOpen, Converter={StaticResource NullToVisibilityConverter}}"
+              Background="#88000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource ModernCard}" Width="480" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28">
+                <StackPanel>
+                    <TextBlock Text="Add New Driver" FontSize="20" FontWeight="Bold"
+                               Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                    <!-- Full Name -->
+                    <TextBlock Text="Driver Full Name" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewFullName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,12" />
+
+                    <!-- National ID & Phone -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="National ID No." FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewNationalId, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Phone Number" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewPhone, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Primary Bank Payment Name -->
+                    <TextBlock Text="Primary Bank Deposit Name (for auto-matching)" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewPrimaryBankName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,20" />
+
+                    <!-- Actions -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseCreateDialogCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,12,0" />
+                        <Button Command="{Binding SaveDriverCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Register Driver" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ADD ALIAS MODAL DIALOG -->
+        <Grid Visibility="{Binding IsAddAliasDialogOpen, Converter={StaticResource NullToVisibilityConverter}}"
+              Background="#88000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource ModernCard}" Width="440" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28">
+                <StackPanel>
+                    <TextBlock Text="Add Recognized Bank Payment Name" FontSize="18" FontWeight="Bold"
+                               Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,12" />
+                    <TextBlock Text="Enter the depositor name exactly as it appears in bank statements."
+                               FontSize="12" Foreground="{DynamicResource BrushTextMuted}" TextWrapping="Wrap" Margin="0,0,0,16" />
+
+                    <TextBlock Text="Depositor Name / Alias" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewAliasName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,14" />
+
+                    <CheckBox IsChecked="{Binding NewAliasIsPrimary}" Content="Set as primary payment name"
+                              Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,20" />
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseAddAliasDialogCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,12,0" />
+                        <Button Command="{Binding SaveAliasCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Save Alias" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

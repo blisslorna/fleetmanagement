@@ -1,0 +1,166 @@
+<UserControl x:Class="FleetLedger.WPF.Views.NotificationsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:viewmodels="clr-namespace:FleetLedger.WPF.ViewModels"
+             mc:Ignorable="d" 
+             d:DataContext="{d:DesignInstance Type=viewmodels:NotificationsViewModel}"
+             d:DesignHeight="850" d:DesignWidth="1100">
+
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisConverter" />
+    </UserControl.Resources>
+
+    <Grid Background="{DynamicResource BrushBackground}">
+        <Grid Margin="24">
+            <Grid.RowDefinitions>
+                <!-- 0. Header & Action Bar -->
+                <RowDefinition Height="Auto" />
+                <!-- 1. KPI Summary Cards -->
+                <RowDefinition Height="Auto" />
+                <!-- 2. Filter Tabs -->
+                <RowDefinition Height="Auto" />
+                <!-- 3. Alert Cards Feed -->
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- 0. Header & Actions -->
+            <Grid Grid.Row="0" Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="System Notifications &amp; Alert Center" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                    <TextBlock Text="Real-time operational alerts for document renewals, overdue maintenance, arrears, and reconciliation." FontSize="13" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,0" />
+                </StackPanel>
+
+                <!-- Actions -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding RefreshAlertsCommand}" Margin="0,0,8,0" Padding="12,8">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="🔄" Margin="0,0,6,0" />
+                            <TextBlock Text="Refresh Alerts" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding MarkAllAsReadCommand}" Padding="12,8">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="✓✓" Margin="0,0,6,0" FontWeight="Bold" />
+                            <TextBlock Text="Mark All as Read" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- 1. Summary Cards -->
+            <Grid Grid.Row="1" Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Total Unread -->
+                <Border Grid.Column="0" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock Text="TOTAL UNREAD" Foreground="{DynamicResource BrushTextSecondary}" FontSize="11" FontWeight="Bold" />
+                        <TextBlock Text="{Binding Summary.TotalUnreadCount}" FontSize="24" FontWeight="Bold" Foreground="#38BDF8" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Critical / Danger -->
+                <Border Grid.Column="1" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="4,0,4,0">
+                    <StackPanel>
+                        <TextBlock Text="CRITICAL ALERTS" Foreground="{DynamicResource BrushTextSecondary}" FontSize="11" FontWeight="Bold" />
+                        <TextBlock Text="{Binding Summary.CriticalCount}" FontSize="24" FontWeight="Bold" Foreground="#EF4444" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Warnings -->
+                <Border Grid.Column="2" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="4,0,4,0">
+                    <StackPanel>
+                        <TextBlock Text="WARNINGS" Foreground="{DynamicResource BrushTextSecondary}" FontSize="11" FontWeight="Bold" />
+                        <TextBlock Text="{Binding Summary.WarningCount}" FontSize="24" FontWeight="Bold" Foreground="#F59E0B" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Information -->
+                <Border Grid.Column="3" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="8,0,0,0">
+                    <StackPanel>
+                        <TextBlock Text="INFO &amp; SYSTEM" Foreground="{DynamicResource BrushTextSecondary}" FontSize="11" FontWeight="Bold" />
+                        <TextBlock Text="{Binding Summary.InfoCount}" FontSize="24" FontWeight="Bold" Foreground="#10B981" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- 2. Filter Tabs -->
+            <Border Grid.Row="2" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,0,0,14">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Content="All Alerts" IsChecked="{Binding SelectedFilter, Converter={StaticResource StringMatchConverter}, ConverterParameter='All', Mode=TwoWay}" Command="{Binding LoadNotificationsCommand}" Margin="4,0" Padding="12,6" Style="{StaticResource RadioTabStyle}" />
+                    <RadioButton Content="Unread Only" IsChecked="{Binding SelectedFilter, Converter={StaticResource StringMatchConverter}, ConverterParameter='Unread', Mode=TwoWay}" Margin="4,0" Padding="12,6" Style="{StaticResource RadioTabStyle}" />
+                    <RadioButton Content="Critical (Expired/Arrears)" IsChecked="{Binding SelectedFilter, Converter={StaticResource StringMatchConverter}, ConverterParameter='Critical', Mode=TwoWay}" Margin="4,0" Padding="12,6" Style="{StaticResource RadioTabStyle}" />
+                    <RadioButton Content="Documents" IsChecked="{Binding SelectedFilter, Converter={StaticResource StringMatchConverter}, ConverterParameter='Documents', Mode=TwoWay}" Margin="4,0" Padding="12,6" Style="{StaticResource RadioTabStyle}" />
+                    <RadioButton Content="Maintenance" IsChecked="{Binding SelectedFilter, Converter={StaticResource StringMatchConverter}, ConverterParameter='Maintenance', Mode=TwoWay}" Margin="4,0" Padding="12,6" Style="{StaticResource RadioTabStyle}" />
+                    <RadioButton Content="Remittances" IsChecked="{Binding SelectedFilter, Converter={StaticResource StringMatchConverter}, ConverterParameter='Remittances', Mode=TwoWay}" Margin="4,0" Padding="12,6" Style="{StaticResource RadioTabStyle}" />
+                </StackPanel>
+            </Border>
+
+            <!-- 3. Alert Cards Feed -->
+            <Border Grid.Row="3" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="16">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding FilteredNotifications}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource BrushInput}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Severity Strip / Icon -->
+                                        <Border Grid.Column="0" Background="{Binding Severity, Converter={StaticResource SeverityToBgBrushConverter}}" CornerRadius="6" Width="36" Height="36" Margin="0,0,14,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Severity, Converter={StaticResource SeverityToIconConverter}}" Foreground="White" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+
+                                        <!-- Details -->
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                                <Border Background="#334155" CornerRadius="4" Padding="6,2" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding IsRead, Converter={StaticResource InverseBoolToVisConverter}}">
+                                                    <TextBlock Text="NEW" Foreground="#38BDF8" FontSize="10" FontWeight="Bold" />
+                                                </Border>
+                                            </StackPanel>
+
+                                            <TextBlock Text="{Binding Message}" Foreground="{DynamicResource BrushTextSecondary}" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,4" />
+
+                                            <TextBlock Text="{Binding TimeAgoDisplay}" Foreground="{DynamicResource BrushTextMuted}" FontSize="11" />
+                                        </StackPanel>
+
+                                        <!-- Action Buttons -->
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource PrimaryButton}" 
+                                                    Command="{Binding DataContext.NavigateToRelatedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    Content="View Details ↗" Padding="12,6" Margin="0,0,8,0" />
+
+                                            <Button Style="{StaticResource SecondaryButton}" 
+                                                    Command="{Binding DataContext.MarkAsReadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    Content="Dismiss" Padding="10,6"
+                                                    Visibility="{Binding IsRead, Converter={StaticResource InverseBoolToVisConverter}}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

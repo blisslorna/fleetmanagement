@@ -1,0 +1,383 @@
+<UserControl x:Class="FleetLedger.WPF.Views.VehiclesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:enums="clr-namespace:FleetLedger.Domain.Enums;assembly=FleetLedger.Domain"
+             mc:Ignorable="d" 
+             d:DesignHeight="700" d:DesignWidth="1000">
+
+    <Grid Margin="20">
+        <!-- MAIN LIST VIEW -->
+        <Grid Visibility="{Binding IsDetailViewOpen, Converter={StaticResource InverseNullToVisibilityConverter}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Top Filter & Action Bar -->
+            <Grid Grid.Row="0" Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Search Input -->
+                <TextBox Grid.Column="0" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                         Style="{StaticResource ModernTextBox}"
+                         Tag="Search matatus by registration, make, model or SACCO..."
+                         Margin="0,0,16,0" />
+
+                <!-- Refresh Button -->
+                <Button Grid.Column="1" Command="{Binding LoadVehiclesCommand}"
+                        Style="{StaticResource ModernSecondaryButton}"
+                        Content="Refresh" Margin="0,0,12,0" />
+
+                <!-- Register Vehicle Button -->
+                <Button Grid.Column="2" Command="{Binding OpenRegisterDialogCommand}"
+                        Style="{StaticResource ModernPrimaryButton}"
+                        Content="+ Register Matatu" />
+            </Grid>
+
+            <!-- Vehicles Table -->
+            <Border Grid.Row="1" Style="{StaticResource ModernCard}" Padding="0">
+                <DataGrid ItemsSource="{Binding Vehicles}" SelectedItem="{Binding SelectedVehicle}"
+                          Style="{StaticResource ModernDataGrid}"
+                          AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                    <DataGrid.Columns>
+                        <!-- Registration -->
+                        <DataGridTemplateColumn Header="Registration" Width="140">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
+                                        <Border Background="{DynamicResource BrushPrimarySoft}" CornerRadius="6" Padding="6,4">
+                                            <TextBlock Text="{Binding RegistrationNumber}" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource BrushPrimary}" FontSize="13" />
+                                        </Border>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- Vehicle Spec -->
+                        <DataGridTemplateColumn Header="Vehicle / Make" Width="180">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel VerticalAlignment="Center" Margin="8,0">
+                                        <TextBlock Text="{Binding Make}" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                        <TextBlock Text="{Binding Model}" FontSize="11" Foreground="{DynamicResource BrushTextMuted}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- Current Driver -->
+                        <DataGridTemplateColumn Header="Assigned Driver" Width="160">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel VerticalAlignment="Center" Margin="8,0">
+                                        <TextBlock Text="{Binding CurrentDriverName, TargetNullValue='(Unassigned)'}"
+                                                   FontWeight="Medium" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- Route & SACCO -->
+                        <DataGridTemplateColumn Header="Route &amp; SACCO" Width="180">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel VerticalAlignment="Center" Margin="8,0">
+                                        <TextBlock Text="{Binding RouteName, TargetNullValue='No Route'}"
+                                                   Foreground="{DynamicResource BrushTextPrimary}" />
+                                        <TextBlock Text="{Binding Sacco, TargetNullValue='Independent'}"
+                                                   FontSize="11" Foreground="{DynamicResource BrushTextMuted}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- Daily Target -->
+                        <DataGridTemplateColumn Header="Daily Target" Width="130">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding EffectiveDailyTarget, Converter={StaticResource CurrencyConverter}}"
+                                               VerticalAlignment="Center" Margin="8,0" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource BrushTextPrimary}" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- Today Recognized -->
+                        <DataGridTemplateColumn Header="Today Paid" Width="130">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding TodayRecognizedPayments, Converter={StaticResource CurrencyConverter}}"
+                                               VerticalAlignment="Center" Margin="8,0" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource BrushSuccess}" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- Today Outstanding / Surplus -->
+                        <DataGridTemplateColumn Header="Outstanding / Surplus" Width="160">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
+                                        <!-- Outstanding badge -->
+                                        <Border Visibility="{Binding TodayOutstanding, Converter={StaticResource NullToVisibilityConverter}}"
+                                                Background="#25EF4444" CornerRadius="4" Padding="6,2" Margin="0,0,4,0">
+                                            <TextBlock Text="{Binding TodayOutstanding, Converter={StaticResource CurrencyConverter}}"
+                                                       Foreground="{DynamicResource BrushDanger}" FontSize="12" FontWeight="SemiBold" />
+                                        </Border>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- Status -->
+                        <DataGridTemplateColumn Header="Status" Width="120">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="4" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <Border.Background>
+                                            <SolidColorBrush Color="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" Opacity="0.15" />
+                                        </Border.Background>
+                                        <TextBlock Text="{Binding Status}" FontWeight="SemiBold" FontSize="11"
+                                                   Foreground="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" />
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Border>
+        </Grid>
+
+        <!-- DETAIL VIEW -->
+        <ScrollViewer Visibility="{Binding IsDetailViewOpen, Converter={StaticResource NullToVisibilityConverter}}" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,0,30">
+                <!-- Detail Header -->
+                <Grid Margin="0,0,0,20">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <Button Command="{Binding BackToListCommand}" Style="{StaticResource ModernSecondaryButton}"
+                                Content="← Back to Matatu Fleet" HorizontalAlignment="Left" Margin="0,0,0,12" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SelectedVehicleDetail.RegistrationNumber}"
+                                       FontSize="28" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,16,0" />
+                            <Border CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
+                                <Border.Background>
+                                    <SolidColorBrush Color="{Binding SelectedVehicleDetail.Status, Converter={StaticResource StatusToBrushConverter}}" Opacity="0.15" />
+                                </Border.Background>
+                                <TextBlock Text="{Binding SelectedVehicleDetail.Status}" FontWeight="Bold" FontSize="13"
+                                           Foreground="{Binding SelectedVehicleDetail.Status, Converter={StaticResource StatusToBrushConverter}}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding SelectedVehicleDetail.Make, StringFormat='{}{0} '}" FontSize="14" Foreground="{DynamicResource BrushTextMuted}" Margin="0,4,0,0" />
+                    </StackPanel>
+
+                    <!-- Status Change Actions -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                        <Button Command="{Binding ChangeStatusCommand}" CommandParameter="{x:Static enums:VehicleStatus.Active}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Mark Active" Margin="0,0,8,0" />
+                        <Button Command="{Binding ChangeStatusCommand}" CommandParameter="{x:Static enums:VehicleStatus.UnderMaintenance}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Maintenance" Margin="0,0,8,0" />
+                        <Button Command="{Binding ChangeStatusCommand}" CommandParameter="{x:Static enums:VehicleStatus.Sold}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Mark as Sold" Margin="0,0,8,0" />
+                        <Button Command="{Binding SoftDeleteCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Deactivate" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Financial Metric Cards -->
+                <Grid Margin="0,0,0,20">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Card 1: Today Target -->
+                    <Border Grid.Column="0" Style="{StaticResource ModernCard}" Margin="0,0,12,0">
+                        <StackPanel>
+                            <TextBlock Text="TODAY EFFECTIVE TARGET" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <TextBlock Text="{Binding SelectedVehicleDetail.TodayFinancials.EffectiveTarget, Converter={StaticResource CurrencyConverter}}"
+                                       FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,8,0,0" />
+                            <TextBlock Text="{Binding SelectedVehicleDetail.CurrentDriverName, StringFormat='Driver: {0}', TargetNullValue='No driver'}"
+                                       FontSize="11" Foreground="{DynamicResource BrushPrimary}" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card 2: Today Paid -->
+                    <Border Grid.Column="1" Style="{StaticResource ModernCard}" Margin="0,0,12,0">
+                        <StackPanel>
+                            <TextBlock Text="TODAY RECOGNIZED PAID" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <TextBlock Text="{Binding SelectedVehicleDetail.TodayFinancials.RecognizedPayments, Converter={StaticResource CurrencyConverter}}"
+                                       FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushSuccess}" Margin="0,8,0,0" />
+                            <TextBlock Text="{Binding SelectedVehicleDetail.TodayFinancials.PaymentCount, StringFormat='{}{0} deposit transaction(s)'}"
+                                       FontSize="11" Foreground="{DynamicResource BrushTextMuted}" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card 3: Today Outstanding / Surplus -->
+                    <Border Grid.Column="2" Style="{StaticResource ModernCard}" Margin="0,0,12,0">
+                        <StackPanel>
+                            <TextBlock Text="OUTSTANDING DEFICIT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <TextBlock Text="{Binding SelectedVehicleDetail.TodayFinancials.Outstanding, Converter={StaticResource CurrencyConverter}}"
+                                       FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushDanger}" Margin="0,8,0,0" />
+                            <TextBlock Text="{Binding SelectedVehicleDetail.TodayFinancials.Surplus, StringFormat='Surplus: KES {0:N2}'}"
+                                       FontSize="11" Foreground="{DynamicResource BrushSuccess}" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card 4: Month Net Profit -->
+                    <Border Grid.Column="3" Style="{StaticResource ModernCard}">
+                        <StackPanel>
+                            <TextBlock Text="MONTH NET INCOME" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" />
+                            <TextBlock Text="{Binding SelectedVehicleDetail.MonthToDateNetProfit, Converter={StaticResource CurrencyConverter}}"
+                                       FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" Margin="0,8,0,0" />
+                            <TextBlock Text="{Binding SelectedVehicleDetail.MonthToDateExpenses, StringFormat='Expenses: KES {0:N2}'}"
+                                       FontSize="11" Foreground="{DynamicResource BrushTextMuted}" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Document Compliance Section -->
+                <TextBlock Text="Vehicle Documents &amp; Compliance" FontSize="18" FontWeight="Bold"
+                           Foreground="{DynamicResource BrushTextPrimary}" Margin="0,10,0,10" />
+                <Border Style="{StaticResource ModernCard}" Padding="0" Margin="0,0,0,20">
+                    <DataGrid ItemsSource="{Binding VehicleDocuments}" Style="{StaticResource ModernDataGrid}"
+                              AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Document Type" Binding="{Binding DocumentType}" Width="160" />
+                            <DataGridTextColumn Header="Document Number" Binding="{Binding DocumentNumber}" Width="180" />
+                            <DataGridTextColumn Header="Issue Date" Binding="{Binding IssueDate, StringFormat='{}{0:yyyy-MM-dd}'}" Width="120" />
+                            <DataGridTextColumn Header="Expiry Date" Binding="{Binding ExpiryDate, StringFormat='{}{0:yyyy-MM-dd}'}" Width="120" />
+                            <DataGridTemplateColumn Header="Days Remaining" Width="180">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="4" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <Border.Background>
+                                                <SolidColorBrush Color="{Binding DaysRemaining, Converter={StaticResource DaysRemainingToBrushConverter}}" Opacity="0.15" />
+                                            </Border.Background>
+                                            <TextBlock Text="{Binding DaysRemaining, Converter={StaticResource DaysRemainingToTextConverter}}"
+                                                       FontWeight="SemiBold" FontSize="12"
+                                                       Foreground="{Binding DaysRemaining, Converter={StaticResource DaysRemainingToBrushConverter}}" />
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Border>
+
+                <!-- Assignment History Timeline -->
+                <TextBlock Text="Driver Assignment History" FontSize="18" FontWeight="Bold"
+                           Foreground="{DynamicResource BrushTextPrimary}" Margin="0,10,0,10" />
+                <Border Style="{StaticResource ModernCard}" Padding="0">
+                    <DataGrid ItemsSource="{Binding VehicleAssignments}" Style="{StaticResource ModernDataGrid}"
+                              AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Driver Name" Binding="{Binding DriverName}" Width="200" />
+                            <DataGridTextColumn Header="Start Date" Binding="{Binding StartDate, StringFormat='{}{0:yyyy-MM-dd}'}" Width="140" />
+                            <DataGridTextColumn Header="End Date" Binding="{Binding EndDate, StringFormat='{}{0:yyyy-MM-dd}', TargetNullValue='Present'}" Width="140" />
+                            <DataGridTextColumn Header="Daily Target" Binding="{Binding DailyTarget, Converter={StaticResource CurrencyConverter}}" Width="140" />
+                            <DataGridTemplateColumn Header="Status" Width="120">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding IsActive, Converter={StaticResource BoolToVisConverter}}"
+                                                   Foreground="{DynamicResource BrushSuccess}" FontWeight="SemiBold" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- REGISTER VEHICLE MODAL DIALOG -->
+        <Grid Visibility="{Binding IsRegisterDialogOpen, Converter={StaticResource NullToVisibilityConverter}}"
+              Background="#88000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <Border Style="{StaticResource ModernCard}" Width="500" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28">
+                <StackPanel>
+                    <TextBlock Text="Register New Matatu" FontSize="20" FontWeight="Bold"
+                               Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                    <!-- Reg Number -->
+                    <TextBlock Text="Registration Number (e.g. KDA 123A)" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewRegNumber, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource ModernTextBox}" Margin="0,0,0,12" />
+
+                    <!-- Make & Model -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Make" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewMake, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Model" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewModel, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- SACCO & Type -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="SACCO Name" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewSacco, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Vehicle Type" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewVehicleType, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Daily Target & Capacity -->
+                    <Grid Margin="0,0,0,20">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Expected Daily Remittance" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewDailyRemittance, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Seating Capacity" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewCapacity, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Actions -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseRegisterDialogCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,12,0" />
+                        <Button Command="{Binding SaveVehicleCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Register Matatu" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

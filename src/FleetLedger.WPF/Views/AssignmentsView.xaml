@@ -1,0 +1,189 @@
+<UserControl x:Class="FleetLedger.WPF.Views.AssignmentsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             mc:Ignorable="d" 
+             d:DesignHeight="700" d:DesignWidth="1000">
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Top Action Bar -->
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <CheckBox IsChecked="{Binding ActiveOnlyFilter}" Content="Show Active Assignments Only"
+                          Foreground="{DynamicResource BrushTextPrimary}" VerticalAlignment="Center" Margin="0,0,16,0" />
+            </StackPanel>
+
+            <Button Grid.Column="1" Command="{Binding LoadAssignmentsCommand}"
+                    Style="{StaticResource ModernSecondaryButton}" Content="Refresh" Margin="0,0,12,0" />
+
+            <Button Grid.Column="2" Command="{Binding OpenCreateDialogCommand}"
+                    Style="{StaticResource ModernPrimaryButton}" Content="+ Assign Driver to Matatu" />
+        </Grid>
+
+        <!-- Assignments DataGrid -->
+        <Border Grid.Row="1" Style="{StaticResource ModernCard}" Padding="0">
+            <DataGrid ItemsSource="{Binding Assignments}"
+                      Style="{StaticResource ModernDataGrid}"
+                      AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <!-- Driver Name -->
+                    <DataGridTemplateColumn Header="Driver Name" Width="200">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding DriverName}" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource BrushTextPrimary}" VerticalAlignment="Center" Margin="8,0" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Vehicle Reg -->
+                    <DataGridTemplateColumn Header="Matatu Registration" Width="160">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource BrushPrimarySoft}" CornerRadius="6" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding VehicleRegistration}" FontWeight="SemiBold" Foreground="{DynamicResource BrushPrimary}" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Start Date -->
+                    <DataGridTextColumn Header="Start Date" Binding="{Binding StartDate, StringFormat='{}{0:yyyy-MM-dd}'}" Width="130" />
+
+                    <!-- End Date -->
+                    <DataGridTextColumn Header="End Date" Binding="{Binding EndDate, StringFormat='{}{0:yyyy-MM-dd}', TargetNullValue='Present (Active)'}" Width="150" />
+
+                    <!-- Daily Target -->
+                    <DataGridTextColumn Header="Daily Target" Binding="{Binding DailyTarget, Converter={StaticResource CurrencyConverter}}" Width="140" />
+
+                    <!-- Status -->
+                    <DataGridTemplateColumn Header="Status" Width="120">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border CornerRadius="4" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <Border.Background>
+                                        <SolidColorBrush Color="{Binding IsActive, Converter={StaticResource StatusToBrushConverter}}" Opacity="0.15" />
+                                    </Border.Background>
+                                    <TextBlock Text="{Binding IsActive, Converter={StaticResource BoolToVisConverter}}"
+                                               FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource BrushSuccess}" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Actions -->
+                    <DataGridTemplateColumn Header="Actions" Width="150">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Button Visibility="{Binding IsActive, Converter={StaticResource BoolToVisConverter}}"
+                                        Command="{Binding DataContext.OpenEndDialogCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding}"
+                                        Style="{StaticResource ModernSecondaryButton}" Content="End Assignment"
+                                        Padding="8,3" FontSize="11" Margin="8,0" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Notes -->
+                    <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- CREATE ASSIGNMENT MODAL DIALOG -->
+        <Grid Visibility="{Binding IsCreateDialogOpen, Converter={StaticResource NullToVisibilityConverter}}"
+              Background="#88000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Grid.RowSpan="2">
+            <Border Style="{StaticResource ModernCard}" Width="480" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28">
+                <StackPanel>
+                    <TextBlock Text="Assign Driver to Matatu" FontSize="20" FontWeight="Bold"
+                               Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                    <!-- Driver Picker -->
+                    <TextBlock Text="Select Driver" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding AvailableDrivers}" SelectedItem="{Binding SelectedDriverForAssign}"
+                              DisplayMemberPath="FullName" Margin="0,0,0,12" Height="36" />
+
+                    <!-- Vehicle Picker -->
+                    <TextBlock Text="Select Matatu (Active vehicles only)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding AvailableVehicles}" SelectedItem="{Binding SelectedVehicleForAssign}"
+                              DisplayMemberPath="RegistrationNumber" Margin="0,0,0,12" Height="36" />
+
+                    <!-- Dates -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Start Date" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <DatePicker SelectedDate="{Binding NewStartDate}" Height="34" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="End Date (optional)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <DatePicker SelectedDate="{Binding NewEndDate}" Height="34" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Daily Target -->
+                    <TextBlock Text="Negotiated Daily Remittance Target (KES)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewDailyTarget, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,12" />
+
+                    <!-- Notes -->
+                    <TextBlock Text="Notes / Terms" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewNotes, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,20" />
+
+                    <!-- Actions -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseCreateDialogCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,12,0" />
+                        <Button Command="{Binding SaveAssignmentCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Create Assignment" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- END ASSIGNMENT MODAL DIALOG -->
+        <Grid Visibility="{Binding IsEndDialogOpen, Converter={StaticResource NullToVisibilityConverter}}"
+              Background="#88000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Grid.RowSpan="2">
+            <Border Style="{StaticResource ModernCard}" Width="420" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28">
+                <StackPanel>
+                    <TextBlock Text="Conclude Driver Assignment" FontSize="18" FontWeight="Bold"
+                               Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,12" />
+
+                    <TextBlock Text="{Binding SelectedAssignment.DriverName, StringFormat='Ending assignment for driver: {0}'}"
+                               FontSize="13" Foreground="{DynamicResource BrushTextPrimary}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <TextBlock Text="{Binding SelectedAssignment.VehicleRegistration, StringFormat='Vehicle: {0}'}"
+                               FontSize="12" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,14" />
+
+                    <TextBlock Text="Effective End Date" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <DatePicker SelectedDate="{Binding EndAssignmentDate}" Height="34" Margin="0,0,0,12" />
+
+                    <TextBlock Text="Conclusion Reason / Notes" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding EndAssignmentNotes, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,20" />
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseEndDialogCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,12,0" />
+                        <Button Command="{Binding SaveEndAssignmentCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Conclude" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

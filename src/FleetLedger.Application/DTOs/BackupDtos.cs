@@ -1,0 +1,74 @@
+using System;
+using System.Collections.Generic;
+using FleetLedger.Domain.Enums;
+
+namespace FleetLedger.Application.DTOs;
+
+public class CreateBackupRequestDto
+{
+    public string? BackupDirectory { get; set; }
+    public string? CustomFileName { get; set; }
+    public string? EncryptionPassword { get; set; }
+    public BackupType BackupType { get; set; } = BackupType.FullManual;
+    public string CreatedBy { get; set; } = "Owner";
+}
+
+public class BackupMetadataDto
+{
+    public string FileName { get; set; } = string.Empty;
+    public string FullPath { get; set; } = string.Empty;
+    public long FileSizeBytes { get; set; }
+    public string FormattedSize { get; set; } = string.Empty;
+    public DateTime CreatedAtUtc { get; set; }
+    public BackupType BackupType { get; set; }
+    public bool IsEncrypted { get; set; }
+    public bool IsSafetySnapshot { get; set; }
+    public int SchemaVersion { get; set; }
+    public int TableCount { get; set; }
+    public string ChecksumSha256 { get; set; } = string.Empty;
+    public string ApplicationVersion { get; set; } = string.Empty;
+}
+
+public class BackupManifestDto
+{
+    public string ApplicationVersion { get; set; } = "1.0.0";
+    public string BuildNumber { get; set; } = "2026.09.22";
+    public int SchemaVersion { get; set; } = 1;
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    public string CreatedBy { get; set; } = "Owner";
+    public string DatabaseName { get; set; } = "fleetledgerdb";
+    public BackupType BackupType { get; set; } = BackupType.FullManual;
+    public string DatabaseEngine { get; set; } = "MySQL";
+    public string DatabaseEngineVersion { get; set; } = "8.0+";
+    public int TableCount { get; set; }
+    public string PayloadSha256 { get; set; } = string.Empty;
+}
+
+public class RestoreBackupRequestDto
+{
+    public string BackupFilePath { get; set; } = string.Empty;
+    public string? DecryptionPassword { get; set; }
+    public bool CreateSafetySnapshot { get; set; } = true;
+    public string RestoredBy { get; set; } = "Owner";
+}
+
+public class RestoreValidationResultDto
+{
+    public bool IsValid { get; set; }
+    public List<string> ValidationErrors { get; set; } = [];
+    public List<string> ValidationWarnings { get; set; } = [];
+    public int TablesVerified { get; set; }
+    public bool SchemaVersionMatched { get; set; }
+    public bool ReferentialIntegrityPassed { get; set; }
+    public bool FinancialLedgerInvariantsPassed { get; set; }
+}
+
+public class RestoreResultDto
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public long DurationMs { get; set; }
+    public int TablesRestored { get; set; }
+    public string? SafetySnapshotPath { get; set; }
+    public RestoreValidationResultDto? Validation { get; set; }
+}

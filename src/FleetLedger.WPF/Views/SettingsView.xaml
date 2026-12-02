@@ -1,0 +1,354 @@
+<UserControl x:Class="FleetLedger.WPF.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:viewmodels="clr-namespace:FleetLedger.WPF.ViewModels"
+             xmlns:DomainEnums="clr-namespace:FleetLedger.Domain.Enums;assembly=FleetLedger.Domain"
+             mc:Ignorable="d" 
+             d:DataContext="{d:DesignInstance Type=viewmodels:SettingsViewModel}"
+             d:DesignHeight="850" d:DesignWidth="1100">
+
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisConverter" />
+    </UserControl.Resources>
+
+    <Grid Background="{DynamicResource BrushBackground}">
+        <Grid Margin="24">
+            <Grid.RowDefinitions>
+                <!-- 0. Header & Version Info -->
+                <RowDefinition Height="Auto" />
+                <!-- 1. Tabs & Content -->
+                <RowDefinition Height="*" />
+                <!-- 2. Footer Action Bar -->
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 0. Header -->
+            <Grid Grid.Row="0" Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="System Configuration &amp; Database Backups" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                    <TextBlock Text="Manage operational defaults, secure local credentials, automated database backups, and health diagnostics." FontSize="13" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,0" />
+                </StackPanel>
+
+                <!-- Version Badge -->
+                <Border Grid.Column="1" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="6" Padding="12,6" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding AppVersionDisplay}" Foreground="{DynamicResource BrushTextSecondary}" FontSize="12" FontWeight="SemiBold" />
+                </Border>
+            </Grid>
+
+            <!-- 1. Main Tab Control -->
+            <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0">
+
+                <!-- Tab 1: Operations -->
+                <TabItem Header="⚙️ Fleet &amp; Operations" Padding="14,8" FontWeight="SemiBold">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <Border Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="20" Margin="0,12,0,0">
+                            <StackPanel MaxWidth="650" HorizontalAlignment="Left">
+                                <TextBlock Text="Operational Targets &amp; Defaults" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                                <TextBlock Text="Primary Operating Currency" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                <TextBox Text="{Binding Settings.DefaultCurrency, Mode=TwoWay}" Width="300" HorizontalAlignment="Left" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,14" />
+
+                                <TextBlock Text="Standard Daily Remittance Target (KES)" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                <TextBox Text="{Binding Settings.StandardDailyTarget, Mode=TwoWay, StringFormat=N2}" Width="300" HorizontalAlignment="Left" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,14" />
+
+                                <TextBlock Text="Default Monthly SACCO Fee (KES)" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                <TextBox Text="{Binding Settings.SaccoMonthlyFee, Mode=TwoWay, StringFormat=N2}" Width="300" HorizontalAlignment="Left" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,14" />
+
+                                <TextBlock Text="Document Expiry Warning Window (Days)" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                <TextBox Text="{Binding Settings.DocumentExpiryWarningDays, Mode=TwoWay}" Width="300" HorizontalAlignment="Left" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,14" />
+
+                                <TextBlock Text="Maintenance Overdue Mileage Buffer (KM)" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                <TextBox Text="{Binding Settings.MaintenanceOverdueMileageBuffer, Mode=TwoWay}" Width="300" HorizontalAlignment="Left" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,14" />
+                            </StackPanel>
+                        </Border>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- Tab 2: Banking & Reconciliation -->
+                <TabItem Header="🏦 Banking &amp; Matching" Padding="14,8" FontWeight="SemiBold">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <Border Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="20" Margin="0,12,0,0">
+                            <StackPanel MaxWidth="650" HorizontalAlignment="Left">
+                                <TextBlock Text="Reconciliation &amp; Pattern Matching Rules" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                                <TextBlock Text="Default Fleet Bank Account" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                <TextBox Text="{Binding Settings.DefaultBankName, Mode=TwoWay}" Width="350" HorizontalAlignment="Left" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,14" />
+
+                                <TextBlock Text="Minimum Matching Confidence Threshold (%)" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                <TextBlock Text="{Binding Settings.MatchingConfidenceThreshold, StringFormat='{}Threshold: {0}%'}" Foreground="#38BDF8" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <Slider Value="{Binding Settings.MatchingConfidenceThreshold, Mode=TwoWay}" Minimum="50" Maximum="95" TickFrequency="5" IsSnapToTickEnabled="True" Width="350" HorizontalAlignment="Left" Margin="0,0,0,14" />
+
+                                <TextBlock Text="Auto-Confirm Confidence Threshold (%)" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                <TextBlock Text="{Binding Settings.AutoConfirmConfidenceThreshold, StringFormat='{}Threshold: {0}%'}" Foreground="#10B981" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <Slider Value="{Binding Settings.AutoConfirmConfidenceThreshold, Mode=TwoWay}" Minimum="70" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Width="350" HorizontalAlignment="Left" Margin="0,0,0,20" />
+
+                                <TextBlock Text="Configured Database Connection (Masked)" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                <TextBox Text="{Binding Settings.MaskedConnectionString}" IsReadOnly="True" Width="450" HorizontalAlignment="Left" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextSecondary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,10" />
+
+                                <Button Style="{StaticResource SecondaryButton}" Command="{Binding TestConnectionCommand}" Content="🔌 Test Database Connection" Width="200" HorizontalAlignment="Left" Padding="10,6" />
+                            </StackPanel>
+                        </Border>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- Tab 3: Backups & Recovery -->
+                <TabItem Header="💾 Backups &amp; Disaster Recovery" Padding="14,8" FontWeight="SemiBold">
+                    <Grid Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="380" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left Panel: Policy & Actions -->
+                        <Border Grid.Column="0" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,14,0">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="Backup Automation Policy" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,14" />
+
+                                    <TextBlock Text="Backup Archive Directory" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,2" />
+                                    <TextBox Text="{Binding Settings.BackupDirectory, Mode=TwoWay}" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,10" />
+
+                                    <TextBlock Text="Automated Schedule" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                    <ComboBox SelectedValue="{Binding Settings.AutoBackupSchedule, Mode=TwoWay}" SelectedValuePath="Tag" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" Padding="8,6" Margin="0,0,0,12">
+                                        <ComboBoxItem Content="Disabled" Tag="{x:Static DomainEnums:AutoBackupSchedule.Disabled}" />
+                                        <ComboBoxItem Content="Daily on Application Startup" Tag="{x:Static DomainEnums:AutoBackupSchedule.DailyOnStartup}" />
+                                        <ComboBoxItem Content="Daily on Application Exit" Tag="{x:Static DomainEnums:AutoBackupSchedule.DailyOnExit}" />
+                                    </ComboBox>
+
+                                    <TextBlock Text="Keep Last N Backups (Retention)" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,4,0,2" />
+                                    <TextBox Text="{Binding Settings.BackupRetentionCount, Mode=TwoWay}" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,16" />
+
+                                    <Separator Background="{DynamicResource BrushBorder}" Margin="0,4,0,16" />
+
+                                    <!-- 1-Click Backup Action -->
+                                    <Button Style="{StaticResource PrimaryButton}" Command="{Binding CreateBackupNowCommand}" IsEnabled="{Binding IsBackupInProgress, Converter={StaticResource InverseBoolConverter}}" Padding="12,10" Margin="0,0,0,12">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <TextBlock Text="📦" Margin="0,0,8,0" />
+                                            <TextBlock Text="Create Backup Now (.flb)" FontWeight="Bold" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <!-- Status Message -->
+                                    <TextBlock Text="{Binding BackupStatusMessage}" Foreground="#38BDF8" TextWrapping="Wrap" Margin="0,0,0,16" />
+
+                                    <Separator Background="{DynamicResource BrushBorder}" Margin="0,4,0,16" />
+
+                                    <!-- Restore Selected -->
+                                    <TextBlock Text="Restore Selected Archive" FontSize="14" FontWeight="Bold" Foreground="#F59E0B" Margin="0,0,0,8" />
+                                    <TextBlock Text="Select a backup from the history table to restore. A verified safety snapshot is always taken first." FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" TextWrapping="Wrap" Margin="0,0,0,10" />
+
+                                    <TextBlock Text="Decryption Password (if encrypted):" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,2" />
+                                    <TextBox Text="{Binding RestorePassword, Mode=TwoWay}" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,12" />
+
+                                    <Button Command="{Binding RestoreSelectedBackupCommand}" Background="#7C2D12" Foreground="#FEF08A" BorderBrush="#B45309" BorderThickness="1" Padding="12,8" FontWeight="SemiBold" Margin="0,0,0,8">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <TextBlock Text="🔄" Margin="0,0,8,0" />
+                                            <TextBlock Text="Restore Selected Backup" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding DeleteSelectedBackupCommand}" Content="🗑️ Delete Selected Backup" Margin="0,0,0,4" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+
+                        <!-- Right Panel: History DataGrid -->
+                        <Border Grid.Column="1" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="16">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Text="Backup Archive History" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,12" />
+
+                                <DataGrid Grid.Row="1" ItemsSource="{Binding Backups}" SelectedItem="{Binding SelectedBackup}" AutoGenerateColumns="False" IsReadOnly="True" Background="Transparent" BorderThickness="0" RowHeaderWidth="0">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="File Name" Binding="{Binding FileName}" Width="*" />
+                                        <DataGridTextColumn Header="Size" Binding="{Binding FormattedSize}" Width="90" />
+                                        <DataGridTextColumn Header="Type" Binding="{Binding BackupType}" Width="130" />
+                                        <DataGridTemplateColumn Header="Encrypted" Width="90">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding IsEncrypted, Converter={StaticResource YesNoConverter}}" Foreground="{Binding IsEncrypted, Converter={StaticResource BoolToColorConverter}}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn Header="Created (UTC)" Binding="{Binding CreatedAtUtc, StringFormat='yyyy-MM-dd HH:mm'}" Width="130" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- Tab 4: Security & Passwords -->
+                <TabItem Header="🔐 Security &amp; Credentials" Padding="14,8" FontWeight="SemiBold">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left: Owner Login Password -->
+                            <Border Grid.Column="0" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="20" Margin="0,0,10,0">
+                                <StackPanel>
+                                    <TextBlock Text="Change Owner Login Password" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,6" />
+                                    <TextBlock Text="Updates your login and session unlock credentials. Does not invalidate existing encrypted backups." FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" TextWrapping="Wrap" Margin="0,0,0,16" />
+
+                                    <TextBlock Text="Current Password" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,2" />
+                                    <TextBox Text="{Binding CurrentPassword, Mode=TwoWay}" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,10" />
+
+                                    <TextBlock Text="New Password (min 6 chars)" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,2" />
+                                    <TextBox Text="{Binding NewPassword, Mode=TwoWay}" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,10" />
+
+                                    <TextBlock Text="Confirm New Password" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,2" />
+                                    <TextBox Text="{Binding ConfirmNewPassword, Mode=TwoWay}" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,16" />
+
+                                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding ChangePasswordCommand}" Content="Update Owner Password" Padding="12,8" HorizontalAlignment="Left" Margin="0,0,0,10" />
+
+                                    <TextBlock Text="{Binding PasswordChangeMessage}" Foreground="#10B981" FontWeight="SemiBold" TextWrapping="Wrap" />
+
+                                    <Separator Background="{DynamicResource BrushBorder}" Margin="0,16,0,16" />
+
+                                    <TextBlock Text="Session Auto-Lock Timeout" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,4" />
+                                    <TextBlock Text="Idle time before screen locks and obscures financial data." FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,8" />
+
+                                    <ComboBox SelectedValue="{Binding Settings.SessionAutoLockMinutes, Mode=TwoWay}" SelectedValuePath="Tag" Width="200" HorizontalAlignment="Left" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" Padding="8,6">
+                                        <ComboBoxItem Content="Disabled" Tag="0" />
+                                        <ComboBoxItem Content="5 Minutes" Tag="5" />
+                                        <ComboBoxItem Content="15 Minutes (Default)" Tag="15" />
+                                        <ComboBoxItem Content="30 Minutes" Tag="30" />
+                                        <ComboBoxItem Content="60 Minutes" Tag="60" />
+                                    </ComboBox>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Right: Portable Backup Encryption Password -->
+                            <Border Grid.Column="1" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="20" Margin="10,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Portable Backup Encryption Key" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,6" />
+                                    <TextBlock Text="Configures AES-256-GCM encryption for .flb archives. Stored locally via Windows DPAPI." FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" TextWrapping="Wrap" Margin="0,0,0,16" />
+
+                                    <CheckBox Content="Enable AES-256-GCM Backup Encryption" IsChecked="{Binding Settings.EnableBackupEncryption, Mode=TwoWay}" Foreground="{DynamicResource BrushTextPrimary}" FontWeight="SemiBold" Margin="0,0,0,14" />
+
+                                    <Border Background="{DynamicResource BrushInput}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,14">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Stored Credential Status: " Foreground="{DynamicResource BrushTextSecondary}" />
+                                            <TextBlock Text="{Binding Settings.HasStoredBackupCredential, Converter={StaticResource CredentialStatusConverter}}" FontWeight="Bold" Foreground="{Binding Settings.HasStoredBackupCredential, Converter={StaticResource BoolToColorConverter}}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <TextBlock Text="New Backup Encryption Password" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,2" />
+                                    <TextBox Text="{Binding NewBackupPassword, Mode=TwoWay}" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,10" />
+
+                                    <TextBlock Text="Confirm Backup Encryption Password" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,2" />
+                                    <TextBox Text="{Binding ConfirmBackupPassword, Mode=TwoWay}" Padding="8,6" Background="{DynamicResource BrushInput}" Foreground="{DynamicResource BrushTextPrimary}" BorderBrush="{DynamicResource BrushBorder}" Margin="0,0,0,16" />
+
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Style="{StaticResource SecondaryButton}" Command="{Binding SetBackupPasswordCommand}" Content="Save Backup Password" Padding="12,8" Margin="0,0,8,0" />
+                                        <Button Style="{StaticResource SecondaryButton}" Command="{Binding ClearBackupPasswordCommand}" Content="Clear Stored Secret" Padding="12,8" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="{Binding BackupPasswordMessage}" Foreground="#10B981" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- Tab 5: System Health Diagnostics -->
+                <TabItem Header="🩺 Health Diagnostics" Padding="14,8" FontWeight="SemiBold">
+                    <Grid Margin="0,12,0,0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Top Diagnostics Status Bar -->
+                        <Border Grid.Row="0" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,14">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="System Health Status: " FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <Border Background="{Binding DiagnosticsReport.OverallStatus, Converter={StaticResource StatusToBgBrushConverter}}" CornerRadius="4" Padding="10,4" Margin="8,0,16,0">
+                                        <TextBlock Text="{Binding DiagnosticsReport.OverallStatus}" Foreground="White" FontWeight="Bold" FontSize="13" />
+                                    </Border>
+                                    <TextBlock Text="{Binding DiagnosticsReport.DatabaseLatencyMs, StringFormat='{}Database Latency: {0} ms'}" Foreground="{DynamicResource BrushTextSecondary}" VerticalAlignment="Center" Margin="0,0,16,0" />
+                                    <TextBlock Text="{Binding DiagnosticsReport.FreeDiskSpaceMb, StringFormat='{}Free Disk: {0:N0} MB'}" Foreground="{DynamicResource BrushTextSecondary}" VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <Button Grid.Column="1" Style="{StaticResource PrimaryButton}" Command="{Binding RunDiagnosticsCommand}" Content="🔍 Run Full Diagnostics" Padding="14,8" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Checks Items List -->
+                        <Border Grid.Row="1" Background="{DynamicResource BrushCard}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="16">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding DiagnosticsReport.Checks}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource BrushInput}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,0,0,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <!-- Status Icon -->
+                                                    <Border Grid.Column="0" Background="{Binding Status, Converter={StaticResource StatusToBgBrushConverter}}" CornerRadius="4" Width="28" Height="28" Margin="0,0,12,0" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Status, Converter={StaticResource StatusToIconConverter}}" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold" />
+                                                    </Border>
+
+                                                    <!-- Details -->
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" FontSize="14" />
+                                                        <TextBlock Text="{Binding Details}" Foreground="{DynamicResource BrushTextSecondary}" FontSize="12" Margin="0,2,0,0" />
+                                                        <TextBlock Text="{Binding ResolutionSuggestion, StringFormat='{}💡 Suggestion: {0}'}" Foreground="#F59E0B" FontSize="11" Margin="0,4,0,0" Visibility="{Binding ResolutionSuggestion, Converter={StaticResource NullToVisConverter}}" />
+                                                    </StackPanel>
+
+                                                    <!-- Latency -->
+                                                    <TextBlock Grid.Column="2" Text="{Binding LatencyMs, StringFormat='{}{0} ms'}" Foreground="{DynamicResource BrushTextMuted}" FontSize="12" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </TabItem>
+            </TabControl>
+
+            <!-- 2. Footer Action Bar -->
+            <Grid Grid.Row="2" Margin="0,16,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" Foreground="#10B981" VerticalAlignment="Center" FontWeight="SemiBold" />
+
+                <Button Grid.Column="1" Style="{StaticResource PrimaryButton}" Command="{Binding SaveSettingsCommand}" Padding="20,10">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="💾" Margin="0,0,8,0" />
+                        <TextBlock Text="Save Settings" FontWeight="Bold" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

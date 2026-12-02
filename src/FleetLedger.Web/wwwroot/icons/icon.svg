@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#00B074" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#F59E0B" />
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <!-- Background Base -->
+  <rect width="512" height="512" rx="128" fill="url(#bgGrad)" />
+  <rect width="504" height="504" x="4" y="4" rx="124" fill="none" stroke="#334155" stroke-width="4" opacity="0.6"/>
+
+  <!-- Brand Symbol Container -->
+  <g filter="url(#shadow)">
+    <!-- Shield / Ledger Base -->
+    <path d="M 256,70 L 390,130 C 390,260 256,380 256,410 C 256,380 122,260 122,130 Z" 
+          fill="#14352B" stroke="url(#emeraldGrad)" stroke-width="12" stroke-linejoin="round"/>
+
+    <!-- Van / Matatu Fleet Silhouette Inside -->
+    <!-- Vehicle Roof & Body -->
+    <path d="M 175,230 L 205,175 L 307,175 L 337,230 L 345,280 C 345,288 338,294 330,294 L 320,294 C 320,280 308,268 294,268 C 280,268 268,280 268,294 L 244,294 C 244,280 232,268 218,268 C 204,268 192,280 192,294 L 182,294 C 174,294 167,288 167,280 Z" 
+          fill="url(#emeraldGrad)"/>
+
+    <!-- Windows -->
+    <path d="M 212,185 L 250,185 L 250,222 L 193,222 Z" fill="#0F172A" opacity="0.8"/>
+    <path d="M 262,185 L 300,185 L 319,222 L 262,222 Z" fill="#0F172A" opacity="0.8"/>
+
+    <!-- Wheels -->
+    <circle cx="218" cy="294" r="16" fill="#0F172A" stroke="#34D399" stroke-width="6"/>
+    <circle cx="294" cy="294" r="16" fill="#0F172A" stroke="#34D399" stroke-width="6"/>
+
+    <!-- Currency / Ledger Check Accent -->
+    <path d="M 220,335 L 245,360 L 305,300" fill="none" stroke="url(#goldGrad)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

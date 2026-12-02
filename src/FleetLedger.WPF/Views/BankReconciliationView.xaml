@@ -1,0 +1,435 @@
+<UserControl x:Class="FleetLedger.WPF.Views.BankReconciliationView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:enums="clr-namespace:FleetLedger.Domain.Enums;assembly=FleetLedger.Domain"
+             mc:Ignorable="d" 
+             d:DesignHeight="800" d:DesignWidth="1200">
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <!-- 0. Header & Metrics Summary -->
+            <RowDefinition Height="Auto" />
+            <!-- 1. Tabs & Actions Bar -->
+            <RowDefinition Height="Auto" />
+            <!-- 2. Main Data Area -->
+            <RowDefinition Height="*" />
+            <!-- 3. Status Bar -->
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 0. METRICS CARDS -->
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Card 1: Ready to Confirm -->
+            <Border Grid.Column="0" Style="{StaticResource ModernCard}" Margin="0,0,8,0" Background="{DynamicResource BrushCard}">
+                <StackPanel>
+                    <TextBlock Text="READY TO CONFIRM" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushSuccess}" />
+                    <TextBlock Text="{Binding Summary.MatchedPendingCount, FallbackValue='0'}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <TextBlock Text="Auto-matched; needs 1-click confirmation" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 2: Needs Attention -->
+            <Border Grid.Column="1" Style="{StaticResource ModernCard}" Margin="4,0,8,0" Background="{DynamicResource BrushCard}">
+                <StackPanel>
+                    <TextBlock Text="NEEDS ATTENTION" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushWarning}" />
+                    <TextBlock Text="{Binding Summary.NeedsReviewCount, FallbackValue='0'}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <TextBlock Text="Ambiguous or vehicle unassigned" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 3: Unmatched Deposits -->
+            <Border Grid.Column="2" Style="{StaticResource ModernCard}" Margin="4,0,8,0" Background="{DynamicResource BrushCard}">
+                <StackPanel>
+                    <TextBlock Text="UNMATCHED DEPOSITS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushDanger}" />
+                    <TextBlock Text="{Binding Summary.UnmatchedCount, FallbackValue='0'}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <TextBlock Text="Unrecognized depositor name" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 4: Total Pending -->
+            <Border Grid.Column="3" Style="{StaticResource ModernCard}" Margin="4,0,8,0" Background="{DynamicResource BrushCard}">
+                <StackPanel>
+                    <TextBlock Text="TOTAL PENDING" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushPrimary}" />
+                    <TextBlock Text="{Binding Summary.TotalPendingAmount, StringFormat='KES {0:N2}', FallbackValue='KES 0.00'}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <TextBlock Text="Not yet counted as revenue" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 5: Confirmed Today -->
+            <Border Grid.Column="4" Style="{StaticResource ModernCard}" Margin="4,0,0,0" Background="{DynamicResource BrushCard}">
+                <StackPanel>
+                    <TextBlock Text="CONFIRMED TODAY" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                    <TextBlock Text="{Binding Summary.ConfirmedTodayCount, FallbackValue='0'}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <TextBlock Text="Authoritative payments" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 1. TABS & ACTIONS BAR -->
+        <Grid Grid.Row="1" Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Sub-Tabs Navigation (0 to 4) -->
+            <Border Grid.Column="0" Background="{DynamicResource BrushCard}" CornerRadius="10" Padding="4" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1">
+                <StackPanel Orientation="Horizontal">
+                    <!-- Tab 0: Ready to Confirm -->
+                    <RadioButton Content="Ready to Confirm" IsChecked="{Binding SelectedTabIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=0}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <!-- Tab 1: Needs Attention -->
+                    <RadioButton Content="Needs Attention" IsChecked="{Binding SelectedTabIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=1}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <!-- Tab 2: Unmatched -->
+                    <RadioButton Content="Unmatched Deposits" IsChecked="{Binding SelectedTabIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=2}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <!-- Tab 3: Ignored -->
+                    <RadioButton Content="Ignored / Charges" IsChecked="{Binding SelectedTabIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=3}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <!-- Tab 4: All Bank Transactions -->
+                    <RadioButton Content="All Transactions" IsChecked="{Binding SelectedTabIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=4}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Search Field -->
+            <TextBox Grid.Column="1" Text="{Binding SearchTerm, UpdateSourceTrigger=PropertyChanged}"
+                     Style="{StaticResource ModernTextBox}"
+                     Tag="Search by depositor, reference, bank or narration..."
+                     Margin="16,0,16,0" VerticalAlignment="Center" />
+
+            <!-- Action Buttons -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- 1-Click Batch Confirm (only for tab 0) -->
+                <Button Command="{Binding BatchConfirmCommand}"
+                        Style="{StaticResource ModernSuccessButton}"
+                        Margin="0,0,8,0"
+                        Visibility="{Binding SelectedTabIndex, Converter={StaticResource EqualityToVisibilityConverter}, ConverterParameter=0}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="✓ Batch Confirm All Matched" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+
+                <!-- Ingest Bank CSV -->
+                <Button Command="{Binding OpenImportModalCommand}"
+                        Style="{StaticResource ModernPrimaryButton}"
+                        Margin="0,0,8,0" Content="📥 Ingest Statement CSV" />
+
+
+                <!-- Counter Deposit -->
+                <Button Command="{Binding OpenManualDepositCommand}"
+                        Style="{StaticResource ModernSecondaryButton}"
+                        Margin="0,0,8,0" Content="💵 Counter Deposit" />
+
+                <!-- Refresh -->
+                <Button Command="{Binding RefreshCommand}"
+                        Style="{StaticResource ModernSecondaryButton}"
+                        Content="🔄" ToolTip="Refresh Queue" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 2. MAIN QUEUE DATA TABLE -->
+        <Border Grid.Row="2" Style="{StaticResource ModernCard}" Padding="0">
+            <DataGrid ItemsSource="{Binding CurrentItems}" SelectedItem="{Binding SelectedItem}"
+                      Style="{StaticResource ModernDataGrid}"
+                      AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <!-- Date & Time -->
+                    <DataGridTemplateColumn Header="Date &amp; Time" Width="140">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding TransactionDate, StringFormat='dd/MM/yyyy'}" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <TextBlock Text="{Binding TransactionTime, StringFormat='hh\\:mm'}" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Source & Bank -->
+                    <DataGridTemplateColumn Header="Source &amp; Reference" Width="170">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding BankName}" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <TextBlock Text="{Binding ExternalTransactionReference}" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Depositor & Narration -->
+                    <DataGridTemplateColumn Header="Depositor / Raw Narration" Width="*">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding DepositorName}" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <TextBlock Text="{Binding RawNarration}" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" TextTrimming="CharacterEllipsis" MaxWidth="350" />
+                                    <!-- Human readable explanation when under NeedsReview -->
+                                    <Border Background="{DynamicResource BrushWarningSoft}" CornerRadius="4" Padding="6,2" Margin="0,4,0,0"
+                                            Visibility="{Binding ReviewReasonExplanation, Converter={StaticResource NullToVisibilityConverter}}">
+                                        <TextBlock Text="{Binding ReviewReasonExplanation}" FontSize="11" Foreground="{DynamicResource BrushWarning}" FontWeight="Medium" />
+                                    </Border>
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Amount & Direction -->
+                    <DataGridTemplateColumn Header="Amount" Width="130">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding Amount, StringFormat='KES {0:N2}'}" FontWeight="Bold" FontSize="13.5"
+                                               Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <TextBlock Text="{Binding Direction}" FontSize="11"
+                                               Foreground="{Binding Direction, Converter={StaticResource DirectionToBrushConverter}}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Resolved Driver & Matatu -->
+                    <DataGridTemplateColumn Header="Attribution" Width="170">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding MatchedDriverName, FallbackValue='Unassigned'}" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <Border Background="{DynamicResource BrushPrimarySoft}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left" Margin="0,2,0,0"
+                                            Visibility="{Binding MatchedVehicleRegistration, Converter={StaticResource NullToVisibilityConverter}}">
+                                        <TextBlock Text="{Binding MatchedVehicleRegistration}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" />
+                                    </Border>
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Status Badge -->
+                    <DataGridTemplateColumn Header="Status" Width="140">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource ModernBadgeBorder}" HorizontalAlignment="Left" Margin="10,4">
+                                    <TextBlock Text="{Binding Status}" FontSize="11" FontWeight="SemiBold" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Action Column -->
+                    <DataGridTemplateColumn Header="Actions" Width="170">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,4">
+                                    <!-- Confirm Action -->
+                                    <Button Command="{Binding DataContext.ConfirmSingleCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource ModernSuccessButton}" Padding="8,4" Margin="0,0,4,0"
+                                            ToolTip="Confirm into authoritative fleet revenue"
+                                            Visibility="{Binding Status, Converter={StaticResource CanConfirmVisibilityConverter}}">
+                                        <TextBlock Text="✓ Confirm" FontSize="11" />
+                                    </Button>
+
+                                    <!-- Override / Resolve Action -->
+                                    <Button Command="{Binding DataContext.OpenResolveModalCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource ModernSecondaryButton}" Padding="8,4" Margin="0,0,4,0"
+                                            ToolTip="Assign or correct driver and vehicle">
+                                        <TextBlock Text="✏ Resolve" FontSize="11" />
+                                    </Button>
+
+                                    <!-- Ignore Action -->
+                                    <Button Command="{Binding DataContext.IgnoreCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource ModernSecondaryButton}" Padding="6,4"
+                                            ToolTip="Exclude from reconciliation"
+                                            Visibility="{Binding Status, Converter={StaticResource CanIgnoreVisibilityConverter}}">
+                                        <TextBlock Text="✕" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                                    </Button>
+
+                                    <!-- Restore Action (only for Ignored) -->
+                                    <Button Command="{Binding DataContext.RestoreIgnoredCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource ModernSecondaryButton}" Padding="8,4"
+                                            ToolTip="Restore to active queue"
+                                            Visibility="{Binding Status, Converter={StaticResource IsIgnoredVisibilityConverter}}">
+                                        <TextBlock Text="Restore" FontSize="11" />
+                                    </Button>
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- 3. STATUS BAR -->
+        <StatusBar Grid.Row="3" Background="Transparent" Margin="0,8,0,0">
+            <StatusBarItem>
+                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" />
+            </StatusBarItem>
+        </StatusBar>
+
+        <!-- MODAL OVERLAY 1: RESOLVE / MANUAL CORRECTION -->
+        <Border Grid.RowSpan="4" Background="#80000000"
+                Visibility="{Binding IsResolveModalOpen, Converter={StaticResource BoolToVisConverter}}">
+            <Border Width="520" Background="{DynamicResource BrushCard}" CornerRadius="12" Padding="24"
+                    BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="Reconciliation Manual Match &amp; Override" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                    <!-- Transaction Summary Banner -->
+                    <Border Background="{DynamicResource BrushBackground}" CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{Binding SelectedItem.BankName, StringFormat='Bank: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                            <TextBlock Text="{Binding SelectedItem.ExternalTransactionReference, StringFormat='Reference: {0}'}" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                            <TextBlock Text="{Binding SelectedItem.DepositorName, StringFormat='Depositor: {0}'}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" Margin="0,4,0,0" />
+                            <TextBlock Text="{Binding SelectedItem.Amount, StringFormat='Amount: KES {0:N2}'}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Driver Selection -->
+                    <TextBlock Text="Select Driver *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding AvailableDrivers}" SelectedItem="{Binding SelectedDriver}"
+                              DisplayMemberPath="FullName"
+                              Style="{StaticResource ModernComboBox}" Margin="0,0,0,12" />
+
+                    <!-- Vehicle Selection -->
+                    <TextBlock Text="Select Vehicle (Matatu) *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding AvailableVehicles}" SelectedItem="{Binding SelectedVehicle}"
+                              DisplayMemberPath="RegistrationNumber"
+                              Style="{StaticResource ModernComboBox}" Margin="0,0,0,14" />
+
+                    <!-- Strictly Opt-In Alias Learning Checkbox (User Directive 10) -->
+                    <Border Background="{DynamicResource BrushPrimarySoft}" CornerRadius="6" Padding="10" Margin="0,0,0,14">
+                        <CheckBox IsChecked="{Binding RememberAlias}" VerticalAlignment="Center">
+                            <TextBlock Text="Remember this depositor as a recognized driver alias for future statements" FontSize="12" Foreground="{DynamicResource BrushTextPrimary}" TextWrapping="Wrap" />
+                        </CheckBox>
+                    </Border>
+
+                    <!-- Reason -->
+                    <TextBlock Text="Override Reason *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding ManualOverrideReason, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource ModernTextBox}"
+                             Tag="e.g. Deposit verified from slip; Paid by brother" Margin="0,0,0,20" />
+
+                    <!-- Actions -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseResolveModalCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,8,0" />
+                        <Button Command="{Binding ApplyManualCorrectionCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Save &amp; Queue for Confirmation" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- MODAL OVERLAY 2: INGEST STATEMENT CSV -->
+        <Border Grid.RowSpan="4" Background="#80000000"
+                Visibility="{Binding IsImportModalOpen, Converter={StaticResource BoolToVisConverter}}">
+            <Border Width="500" Background="{DynamicResource BrushCard}" CornerRadius="12" Padding="24"
+                    BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="Ingest Bank Statement File (CSV)" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                    <!-- Bank Profile Selector (Directive 5) -->
+                    <TextBlock Text="Bank Statement Profile *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding AvailableProfiles}" SelectedItem="{Binding SelectedProfile}"
+                              DisplayMemberPath="DisplayName"
+                              Style="{StaticResource ModernComboBox}" Margin="0,0,0,14" />
+
+                    <!-- File Selector -->
+                    <TextBlock Text="Select Statement File *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <Grid Margin="0,0,0,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Text="{Binding SelectedFilePath}" Style="{StaticResource ModernTextBox}" IsReadOnly="True" />
+                        <Button Grid.Column="1" Command="{Binding BrowseFileCommand}" Style="{StaticResource ModernSecondaryButton}" Content="Browse..." Margin="8,0,0,0" />
+                    </Grid>
+
+                    <TextBlock Text="Transactions will be deduplicated via external reference and SHA-256 fingerprinting. Debits and bank charges will be safely quarantined."
+                               FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" TextWrapping="Wrap" Margin="0,0,0,20" />
+
+                    <!-- Actions -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseImportModalCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,8,0" />
+                        <Button Command="{Binding ExecuteImportCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Ingest &amp; Reconcile" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- MODAL OVERLAY 4: MANUAL COUNTER DEPOSIT -->
+        <Border Grid.RowSpan="4" Background="#80000000"
+                Visibility="{Binding IsManualDepositModalOpen, Converter={StaticResource BoolToVisConverter}}">
+            <Border Width="500" Background="{DynamicResource BrushCard}" CornerRadius="12" Padding="24"
+                    BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="Record Manual / Counter Deposit" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                    <!-- Driver Selection -->
+                    <TextBlock Text="Driver *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding AvailableDrivers}" SelectedItem="{Binding ManualDepositDriver}"
+                              DisplayMemberPath="FullName"
+                              Style="{StaticResource ModernComboBox}" Margin="0,0,0,10" />
+
+                    <!-- Vehicle Selection -->
+                    <TextBlock Text="Vehicle (Matatu) *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding AvailableVehicles}" SelectedItem="{Binding ManualDepositVehicle}"
+                              DisplayMemberPath="RegistrationNumber"
+                              Style="{StaticResource ModernComboBox}" Margin="0,0,0,10" />
+
+                    <!-- Amount & Reference -->
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                            <TextBlock Text="Amount (KES) *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding ManualDepositAmount, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                            <TextBlock Text="Receipt Reference" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding ManualDepositReference, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Notes -->
+                    <TextBlock Text="Notes / Memo" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding ManualDepositNotes, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource ModernTextBox}" Margin="0,0,0,20" />
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseManualDepositCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,8,0" />
+                        <Button Command="{Binding ExecuteManualDepositCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Save Authoritative Deposit" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Grid>
+</UserControl>

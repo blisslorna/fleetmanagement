@@ -1,0 +1,553 @@
+<UserControl x:Class="FleetLedger.WPF.Views.RemittancesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:enums="clr-namespace:FleetLedger.Domain.Enums;assembly=FleetLedger.Domain"
+             mc:Ignorable="d" 
+             d:DesignHeight="850" d:DesignWidth="1200">
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <!-- 0. Date Selector & Toolbar -->
+            <RowDefinition Height="Auto" />
+            <!-- 1. KPI Summary Cards -->
+            <RowDefinition Height="Auto" />
+            <!-- 2. Filters & Action Bar -->
+            <RowDefinition Height="Auto" />
+            <!-- 3. Main DataGrid -->
+            <RowDefinition Height="*" />
+            <!-- 4. Status Bar -->
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 0. DATE CONTROLS & DAY STATUS BAR -->
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Date Navigation Controls -->
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Command="{Binding PreviousDayCommand}" Style="{StaticResource ModernSecondaryButton}"
+                        Content="◀" Width="36" Padding="0" Margin="0,0,6,0" ToolTip="Previous Operating Day" />
+                
+                <DatePicker SelectedDate="{Binding SelectedDate}" Height="36" Width="140" Margin="0,0,6,0"
+                            VerticalContentAlignment="Center" />
+
+                <Button Command="{Binding NextDayCommand}" Style="{StaticResource ModernSecondaryButton}"
+                        Content="▶" Width="36" Padding="0" Margin="0,0,12,0" ToolTip="Next Operating Day" />
+
+                <Button Command="{Binding TodayCommand}" Style="{StaticResource ModernSecondaryButton}"
+                        Content="Today" Margin="0,0,6,0" />
+
+                <Button Command="{Binding YesterdayCommand}" Style="{StaticResource ModernSecondaryButton}"
+                        Content="Yesterday" Margin="0,0,16,0" />
+
+                <!-- Operating Day Status Pill -->
+                <Border Background="{DynamicResource BrushCard}" CornerRadius="8" Padding="12,6" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="DAY STATUS: " FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                        <TextBlock Text="{Binding DailySummary.DayStatus, FallbackValue='Open'}" FontSize="11.5" FontWeight="Bold"
+                                   Foreground="{Binding DailySummary.DayStatus, Converter={StaticResource StatusToBrushConverter}}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Right Toolbar: Day Status Action & Cache Rebuild -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Command="{Binding ToggleDayStatusAsyncCommand}" Style="{StaticResource ModernSecondaryButton}"
+                        Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="🔒 Close / Reopen Day" FontSize="12.5" />
+                    </StackPanel>
+                </Button>
+
+                <Button Command="{Binding RebuildCacheCommand}" Style="{StaticResource ModernSecondaryButton}"
+                        ToolTip="Rebuild authoritative allocation caches" Margin="0,0,8,0">
+                    <TextBlock Text="🔄 Rebuild Cache" FontSize="12.5" />
+                </Button>
+
+                <Button Command="{Binding RefreshCommand}" Style="{StaticResource ModernSecondaryButton}"
+                        Content="🔄" ToolTip="Refresh Ledger" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 1. KPI SUMMARY CARDS -->
+        <Grid Grid.Row="1" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Card 1: Effective Target -->
+            <Border Grid.Column="0" Style="{StaticResource ModernCard}" Margin="0,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="EFFECTIVE TARGET" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                    <TextBlock Text="{Binding DailySummary.TotalEffectiveTarget, StringFormat='KES {0:N0}', FallbackValue='KES 0'}"
+                               FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding DailySummary.TotalVehicles, FallbackValue='0'}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" />
+                        <TextBlock Text=" active | " FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                        <TextBlock Text="{Binding DailySummary.ExemptedVehicles, FallbackValue='0'}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushWarning}" />
+                        <TextBlock Text=" exempt" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Card 2: Allocated Remittances -->
+            <Border Grid.Column="1" Style="{StaticResource ModernCard}" Margin="4,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="CONFIRMED REMITTANCES" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushSuccess}" />
+                    <TextBlock Text="{Binding DailySummary.TotalAllocatedRemittances, StringFormat='KES {0:N0}', FallbackValue='KES 0'}"
+                               FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushSuccess}" Margin="0,4,0,2" />
+                    <TextBlock Text="Authoritative allocated total" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 3: Outstanding Deficit -->
+            <Border Grid.Column="2" Style="{StaticResource ModernCard}" Margin="4,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="OUTSTANDING DEFICIT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushDanger}" />
+                    <TextBlock Text="{Binding DailySummary.TotalOutstandingDeficit, StringFormat='KES {0:N0}', FallbackValue='KES 0'}"
+                               FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushDanger}" Margin="0,4,0,2" />
+                    <TextBlock Text="Underpaid target shortfall" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 4: Daily Surplus -->
+            <Border Grid.Column="3" Style="{StaticResource ModernCard}" Margin="4,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="DAILY SURPLUS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushPrimary}" />
+                    <TextBlock Text="{Binding DailySummary.TotalDailySurplus, StringFormat='KES {0:N0}', FallbackValue='KES 0'}"
+                               FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" Margin="0,4,0,2" />
+                    <TextBlock Text="Paid in excess of target" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 5: Fleet Collection Rate -->
+            <Border Grid.Column="4" Style="{StaticResource ModernCard}" Margin="4,0,0,0">
+                <StackPanel>
+                    <TextBlock Text="COLLECTION RATE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                    <TextBlock Text="{Binding DailySummary.FleetCollectionRatePercentage, StringFormat='{}{0:F1}%', FallbackValue='0.0%'}"
+                               FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding DailySummary.FullyPaidCount, FallbackValue='0'}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushSuccess}" />
+                        <TextBlock Text=" paid | " FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                        <TextBlock Text="{Binding DailySummary.UnderpaidCount, FallbackValue='0'}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushDanger}" />
+                        <TextBlock Text=" short" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 2. TABS & ACTIONS BAR -->
+        <Grid Grid.Row="2" Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Status Filter Segmented Control -->
+            <Border Grid.Column="0" Background="{DynamicResource BrushCard}" CornerRadius="10" Padding="4" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Content="All" IsChecked="{Binding SelectedFilterIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=0}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <RadioButton Content="Fully Paid" IsChecked="{Binding SelectedFilterIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=1}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <RadioButton Content="Underpaid" IsChecked="{Binding SelectedFilterIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=2}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <RadioButton Content="Pending" IsChecked="{Binding SelectedFilterIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=3}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <RadioButton Content="Overpaid" IsChecked="{Binding SelectedFilterIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=4}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <RadioButton Content="Exempted" IsChecked="{Binding SelectedFilterIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=5}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Search Field -->
+            <TextBox Grid.Column="1" Text="{Binding SearchTerm, UpdateSourceTrigger=PropertyChanged}"
+                     Style="{StaticResource ModernTextBox}"
+                     Tag="Search by registration, assigned driver, or route..."
+                     Margin="16,0,16,0" VerticalAlignment="Center" />
+
+            <!-- Auto-Allocate Batch Button -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Command="{Binding AutoAllocateAllCommand}"
+                        Style="{StaticResource ModernSuccessButton}"
+                        ToolTip="Auto-match confirmed unallocated payments to vehicle arrears and target dates">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="⚡ Auto-Allocate Payments" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- 3. MAIN DATA TABLE -->
+        <Border Grid.Row="3" Style="{StaticResource ModernCard}" Padding="0">
+            <DataGrid ItemsSource="{Binding Remittances}" SelectedItem="{Binding SelectedRemittance}"
+                      Style="{StaticResource ModernDataGrid}"
+                      AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <!-- Matatu Registration -->
+                    <DataGridTemplateColumn Header="Matatu" Width="130">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <Border Background="{DynamicResource BrushPrimarySoft}" CornerRadius="6" Padding="6,3" HorizontalAlignment="Left">
+                                        <TextBlock Text="{Binding VehicleRegistration}" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource BrushPrimary}" />
+                                    </Border>
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Assigned Driver & Route -->
+                    <DataGridTemplateColumn Header="Driver / Route" Width="200">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding DriverName, FallbackValue='No Driver Assigned'}" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <TextBlock Text="{Binding RouteName, FallbackValue='Unassigned Route'}" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Target (Effective) -->
+                    <DataGridTemplateColumn Header="Target" Width="130">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding EffectiveTarget, StringFormat='KES {0:N0}'}" FontWeight="Bold" FontSize="13" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <TextBlock Text="{Binding OriginalTarget, StringFormat='Base: KES {0:N0}'}" FontSize="10.5" Foreground="{DynamicResource BrushTextSecondary}"
+                                               Visibility="{Binding HasAdjustments, Converter={StaticResource BoolToVisConverter}}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Received (Allocated) -->
+                    <DataGridTemplateColumn Header="Received" Width="130">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding AllocatedAmount, StringFormat='KES {0:N0}'}" FontWeight="Bold" FontSize="13"
+                                               Foreground="{DynamicResource BrushSuccess}" />
+                                    <TextBlock Text="{Binding AllocationCount, StringFormat='{}{0} payments'}" FontSize="10.5" Foreground="{DynamicResource BrushTextSecondary}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Outstanding Deficit -->
+                    <DataGridTemplateColumn Header="Deficit" Width="120">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding OutstandingDeficit, StringFormat='KES {0:N0}'}" FontWeight="SemiBold" FontSize="12.5"
+                                               Foreground="{DynamicResource BrushDanger}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Daily Surplus -->
+                    <DataGridTemplateColumn Header="Surplus" Width="120">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding DailySurplus, StringFormat='KES {0:N0}'}" FontWeight="SemiBold" FontSize="12.5"
+                                               Foreground="{DynamicResource BrushPrimary}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Status Badge -->
+                    <DataGridTemplateColumn Header="Status" Width="130">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource ModernBadgeBorder}" HorizontalAlignment="Left" Margin="10,4">
+                                    <TextBlock Text="{Binding Status}" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Actions -->
+                    <DataGridTemplateColumn Header="Actions" Width="*">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,4">
+                                    <!-- Allocate Payment Drawer Button -->
+                                    <Button Command="{Binding DataContext.OpenAllocationDrawerCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource ModernPrimaryButton}" Padding="8,4" Margin="0,0,4,0"
+                                            ToolTip="Allocate unallocated payment from this vehicle">
+                                        <TextBlock Text="💵 Allocate" FontSize="11" />
+                                    </Button>
+
+                                    <!-- Target Adjustment Button -->
+                                    <Button Command="{Binding DataContext.OpenTargetAdjustmentCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource ModernSecondaryButton}" Padding="8,4" Margin="0,0,4,0"
+                                            ToolTip="Adjust daily target (discount or increase)">
+                                        <TextBlock Text="🎯 Target" FontSize="11" />
+                                    </Button>
+
+                                    <!-- Breakdown / Audit Button -->
+                                    <Button Command="{Binding DataContext.OpenBreakdownCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource ModernSecondaryButton}" Padding="8,4" Margin="0,0,4,0"
+                                            ToolTip="View payment allocations &amp; target adjustment audit">
+                                        <TextBlock Text="📋 Details" FontSize="11" />
+                                    </Button>
+
+                                    <!-- Exempt / Unexempt Button -->
+                                    <Button Command="{Binding DataContext.ToggleExemptCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource ModernSecondaryButton}" Padding="6,4"
+                                            ToolTip="Exempt / Unexempt vehicle from daily remittance">
+                                        <TextBlock Text="🚫" FontSize="11" />
+                                    </Button>
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- 4. STATUS BAR -->
+        <StatusBar Grid.Row="4" Background="Transparent" Margin="0,8,0,0">
+            <StatusBarItem>
+                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" />
+            </StatusBarItem>
+        </StatusBar>
+
+        <!-- MODAL 1: ALLOCATION DRAWER (SAME-VEHICLE ISOLATION ENFORCED) -->
+        <Border Grid.RowSpan="5" Background="#80000000"
+                Visibility="{Binding IsAllocationModalOpen, Converter={StaticResource BoolToVisConverter}}">
+            <Border Width="600" Background="{DynamicResource BrushCard}" CornerRadius="12" Padding="24"
+                    BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="Manual Payment Allocation" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,6" />
+                    
+                    <!-- Vehicle & Target Banner -->
+                    <Border Background="{DynamicResource BrushBackground}" CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="VEHICLE" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                                <TextBlock Text="{Binding SelectedRemittance.VehicleRegistration}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="TARGET DATE" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                                <TextBlock Text="{Binding SelectedDate, StringFormat='dd/MM/yyyy'}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="OUTSTANDING" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                                <TextBlock Text="{Binding SelectedRemittance.OutstandingDeficit, StringFormat='KES {0:N0}'}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource BrushDanger}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Unallocated Payments List (Strict Same-Vehicle Constraint) -->
+                    <TextBlock Text="Select Unallocated Payment for this Vehicle *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding UnallocatedPayments}" SelectedItem="{Binding SelectedPayment}"
+                              Style="{StaticResource ModernComboBox}" Margin="0,0,0,12">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding PaymentDate, StringFormat='dd/MM/yyyy'}" FontWeight="SemiBold" Margin="0,0,8,0" />
+                                    <TextBlock Text="{Binding PaymentMethod}" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,8,0" />
+                                    <TextBlock Text="{Binding DepositorName}" Margin="0,0,8,0" />
+                                    <TextBlock Text="{Binding RemainingAmount, StringFormat='(Available: KES {0:N2})'}" FontWeight="Bold" Foreground="{DynamicResource BrushSuccess}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <!-- Amount to Allocate -->
+                    <TextBlock Text="Amount to Allocate (KES) *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding AllocationAmount, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource ModernTextBox}" Margin="0,0,0,12" />
+
+                    <!-- Notes -->
+                    <TextBlock Text="Allocation Notes / Reason" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding AllocationNotes, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource ModernTextBox}"
+                             Tag="e.g. Allocation for afternoon arrears deposit" Margin="0,0,0,20" />
+
+                    <!-- Actions -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseAllocationDrawerCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,8,0" />
+                        <Button Command="{Binding SubmitAllocationCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Confirm Allocation" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- MODAL 2: TARGET ADJUSTMENT (AUDITED & NON-DESTRUCTIVE) -->
+        <Border Grid.RowSpan="5" Background="#80000000"
+                Visibility="{Binding IsAdjustTargetModalOpen, Converter={StaticResource BoolToVisConverter}}">
+            <Border Width="500" Background="{DynamicResource BrushCard}" CornerRadius="12" Padding="24"
+                    BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="Audited Daily Target Adjustment" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,14" />
+
+                    <!-- Vehicle & Target Context -->
+                    <Border Background="{DynamicResource BrushBackground}" CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="MATATU" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                                <TextBlock Text="{Binding SelectedRemittance.VehicleRegistration}" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="CURRENT EFFECTIVE TARGET" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                                <TextBlock Text="{Binding SelectedRemittance.EffectiveTarget, StringFormat='KES {0:N0}'}" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Adjustment Delta Input -->
+                    <TextBlock Text="Adjustment Amount (+ for increase, - for discount) *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding TargetAdjustmentAmount, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource ModernTextBox}"
+                             Tag="e.g. -500 for breakdown discount, +300 for holiday surcharge" Margin="0,0,0,12" />
+
+                    <!-- Resulting Effective Target Preview -->
+                    <Border Background="{DynamicResource BrushPrimarySoft}" CornerRadius="6" Padding="10" Margin="0,0,0,14">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="New Effective Target: " FontSize="12.5" Foreground="{DynamicResource BrushTextPrimary}" />
+                            <TextBlock Text="{Binding PreviewEffectiveTarget, StringFormat='KES {0:N0}'}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource BrushPrimary}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Reason -->
+                    <TextBlock Text="Adjustment Reason *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding TargetAdjustmentReason, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource ModernTextBox}"
+                             Tag="e.g. Breakdown in morning; Fuel pump repair" Margin="0,0,0,20" />
+
+                    <!-- Actions -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseTargetAdjustmentCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,8,0" />
+                        <Button Command="{Binding SubmitTargetAdjustmentCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Apply Adjustment" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- MODAL 3: REMITTANCE BREAKDOWN & AUDIT TRAIL -->
+        <Border Grid.RowSpan="5" Background="#80000000"
+                Visibility="{Binding IsBreakdownModalOpen, Converter={StaticResource BoolToVisConverter}}">
+            <Border Width="650" MaxHeight="600" Background="{DynamicResource BrushCard}" CornerRadius="12" Padding="24"
+                    BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Header -->
+                    <StackPanel Grid.Row="0" Margin="0,0,0,14">
+                        <TextBlock Text="Remittance Ledger Breakdown" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" />
+                        <TextBlock Text="{Binding RemittanceDetail.VehicleRegistration, StringFormat='Vehicle: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushPrimary}" Margin="0,4,0,0" />
+                    </StackPanel>
+
+                    <!-- Content Scroll -->
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <!-- Allocations Sub-Table -->
+                            <TextBlock Text="PAYMENT ALLOCATIONS" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,6" />
+                            <Border Background="{DynamicResource BrushBackground}" CornerRadius="8" Padding="8" Margin="0,0,0,16">
+                                <ItemsControl ItemsSource="{Binding RemittanceDetail.Allocations}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,0,0,1" Padding="6,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="100" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="110" />
+                                                        <ColumnDefinition Width="90" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding PaymentDate, StringFormat='dd/MM/yyyy'}" FontSize="12" Foreground="{DynamicResource BrushTextPrimary}" />
+                                                    <StackPanel Grid.Column="1">
+                                                        <TextBlock Text="{Binding DepositorName, FallbackValue='Direct Payment'}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextPrimary}" />
+                                                        <TextBlock Text="{Binding ReferenceNumber}" FontSize="10.5" Foreground="{DynamicResource BrushTextSecondary}" />
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="2" Text="{Binding AllocatedAmount, StringFormat='KES {0:N2}'}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource BrushSuccess}" HorizontalAlignment="Right" />
+                                                    <TextBlock Grid.Column="3" Text="{Binding Status}" FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" HorizontalAlignment="Right" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+
+                            <!-- Target Adjustments Sub-Table -->
+                            <TextBlock Text="AUDITED TARGET ADJUSTMENTS" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,6" />
+                            <Border Background="{DynamicResource BrushBackground}" CornerRadius="8" Padding="8">
+                                <ItemsControl ItemsSource="{Binding RemittanceDetail.Adjustments}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,0,0,1" Padding="6,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="100" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="100" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding AdjustedAt, StringFormat='dd/MM/yyyy'}" FontSize="12" Foreground="{DynamicResource BrushTextPrimary}" />
+                                                    <StackPanel Grid.Column="1">
+                                                        <TextBlock Text="{Binding Reason}" FontSize="12" Foreground="{DynamicResource BrushTextPrimary}" TextWrapping="Wrap" />
+                                                        <TextBlock Text="{Binding AdjustedBy, StringFormat='By: {0}'}" FontSize="10.5" Foreground="{DynamicResource BrushTextSecondary}" />
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="2" Text="{Binding AdjustmentAmount, StringFormat='KES {0:N0}'}" FontSize="12" FontWeight="Bold" HorizontalAlignment="Right"
+                                                               Foreground="{DynamicResource BrushPrimary}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Close -->
+                    <Button Grid.Row="2" Command="{Binding CloseBreakdownCommand}"
+                            Style="{StaticResource ModernSecondaryButton}" Content="Close"
+                            HorizontalAlignment="Right" Margin="0,16,0,0" />
+                </Grid>
+            </Border>
+        </Border>
+    </Grid>
+</UserControl>

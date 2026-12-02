@@ -1,0 +1,210 @@
+<UserControl x:Class="FleetLedger.WPF.Views.DocumentsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             mc:Ignorable="d" 
+             d:DesignHeight="700" d:DesignWidth="1000">
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <!-- KPI Summary Cards -->
+            <RowDefinition Height="Auto" />
+            <!-- Action Bar -->
+            <RowDefinition Height="Auto" />
+            <!-- DataGrid -->
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- KPI EXPIRY SUMMARY CARDS -->
+        <Grid Grid.Row="0" Margin="0,0,0,20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Total -->
+            <Border Grid.Column="0" Style="{StaticResource ModernCard}" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock Text="TOTAL TRACKED" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" />
+                    <TextBlock Text="{Binding ExpirySummary.TotalDocuments, FallbackValue='0'}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,6,0,0" />
+                    <TextBlock Text="Fleet certificates &amp; permits" FontSize="11" Foreground="{DynamicResource BrushTextMuted}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Expired -->
+            <Border Grid.Column="1" Style="{StaticResource ModernCard}" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock Text="🔴 EXPIRED" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushDanger}" />
+                    <TextBlock Text="{Binding ExpirySummary.ExpiredCount, FallbackValue='0'}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushDanger}" Margin="0,6,0,0" />
+                    <TextBlock Text="Urgent renewal required" FontSize="11" Foreground="{DynamicResource BrushDanger}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Critical -->
+            <Border Grid.Column="2" Style="{StaticResource ModernCard}" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock Text="🟠 CRITICAL (≤ 7 DAYS)" FontSize="11" FontWeight="SemiBold" Foreground="#F97316" />
+                    <TextBlock Text="{Binding ExpirySummary.CriticalCount, FallbackValue='0'}" FontSize="24" FontWeight="Bold" Foreground="#F97316" Margin="0,6,0,0" />
+                    <TextBlock Text="Impound risk" FontSize="11" Foreground="#F97316" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Expiring Soon -->
+            <Border Grid.Column="3" Style="{StaticResource ModernCard}" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock Text="🟡 EXPIRING SOON (≤ 30 DAYS)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushWarning}" />
+                    <TextBlock Text="{Binding ExpirySummary.ExpiringSoonCount, FallbackValue='0'}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushWarning}" Margin="0,6,0,0" />
+                    <TextBlock Text="Schedule inspection" FontSize="11" Foreground="{DynamicResource BrushWarning}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Valid -->
+            <Border Grid.Column="4" Style="{StaticResource ModernCard}">
+                <StackPanel>
+                    <TextBlock Text="🟢 COMPLIANT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushSuccess}" />
+                    <TextBlock Text="{Binding ExpirySummary.ValidCount, FallbackValue='0'}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrushSuccess}" Margin="0,6,0,0" />
+                    <TextBlock Text="Fully valid" FontSize="11" Foreground="{DynamicResource BrushSuccess}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ACTION BAR -->
+        <Grid Grid.Row="1" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0" Text="All Vehicle Compliance Certificates &amp; Documents"
+                       FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" VerticalAlignment="Center" />
+
+            <Button Grid.Column="1" Command="{Binding LoadDataCommand}"
+                    Style="{StaticResource ModernSecondaryButton}" Content="Refresh" Margin="0,0,12,0" />
+
+            <Button Grid.Column="2" Command="{Binding OpenAddDialogCommand}"
+                    Style="{StaticResource ModernPrimaryButton}" Content="+ Add Document" />
+        </Grid>
+
+        <!-- DOCUMENTS TABLE -->
+        <Border Grid.Row="2" Style="{StaticResource ModernCard}" Padding="0">
+            <DataGrid ItemsSource="{Binding Documents}"
+                      Style="{StaticResource ModernDataGrid}"
+                      AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <!-- Matatu Reg -->
+                    <DataGridTemplateColumn Header="Matatu" Width="140">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource BrushPrimarySoft}" CornerRadius="6" Padding="6,4" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
+                                    <TextBlock Text="{Binding RegistrationNumber}" FontWeight="SemiBold" Foreground="{DynamicResource BrushPrimary}" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Document Type -->
+                    <DataGridTextColumn Header="Document Type" Binding="{Binding DocumentType}" Width="160" />
+
+                    <!-- Certificate / Policy No -->
+                    <DataGridTextColumn Header="Certificate / Policy Number" Binding="{Binding DocumentNumber}" Width="200" />
+
+                    <!-- Issue Date -->
+                    <DataGridTextColumn Header="Issue Date" Binding="{Binding IssueDate, StringFormat='{}{0:yyyy-MM-dd}'}" Width="120" />
+
+                    <!-- Expiry Date -->
+                    <DataGridTextColumn Header="Expiry Date" Binding="{Binding ExpiryDate, StringFormat='{}{0:yyyy-MM-dd}'}" Width="120" />
+
+                    <!-- Days Remaining -->
+                    <DataGridTemplateColumn Header="Days Remaining &amp; Status" Width="200">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border CornerRadius="4" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
+                                    <Border.Background>
+                                        <SolidColorBrush Color="{Binding DaysRemaining, Converter={StaticResource DaysRemainingToBrushConverter}}" Opacity="0.15" />
+                                    </Border.Background>
+                                    <TextBlock Text="{Binding DaysRemaining, Converter={StaticResource DaysRemainingToTextConverter}}"
+                                               FontWeight="SemiBold" FontSize="11"
+                                               Foreground="{Binding DaysRemaining, Converter={StaticResource DaysRemainingToBrushConverter}}" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Actions -->
+                    <DataGridTemplateColumn Header="Actions" Width="100">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Button Command="{Binding DataContext.DeleteDocumentCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding Id}"
+                                        Style="{StaticResource ModernSecondaryButton}" Content="Delete"
+                                        Padding="6,3" FontSize="11" Margin="8,0" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Notes -->
+                    <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- ADD DOCUMENT MODAL DIALOG -->
+        <Grid Visibility="{Binding IsAddDialogOpen, Converter={StaticResource NullToVisibilityConverter}}"
+              Background="#88000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Grid.RowSpan="3">
+            <Border Style="{StaticResource ModernCard}" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28">
+                <StackPanel>
+                    <TextBlock Text="Add Compliance Document" FontSize="20" FontWeight="Bold"
+                               Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                    <!-- Vehicle -->
+                    <TextBlock Text="Select Matatu" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding Vehicles}" SelectedValue="{Binding SelectedVehicleId}"
+                              SelectedValuePath="Id" DisplayMemberPath="RegistrationNumber"
+                              Margin="0,0,0,12" Height="36" />
+
+                    <!-- Doc Type -->
+                    <TextBlock Text="Document Type" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewDocType, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,12" />
+
+                    <!-- Doc Number -->
+                    <TextBlock Text="Certificate / Policy / Sticker Number" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewDocNumber, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,12" />
+
+                    <!-- Dates -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Issue Date" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <DatePicker SelectedDate="{Binding NewIssueDate}" Height="34" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Expiry Date" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <DatePicker SelectedDate="{Binding NewExpiryDate}" Height="34" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Notes -->
+                    <TextBlock Text="Notes / Issuing Authority" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewNotes, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,20" />
+
+                    <!-- Actions -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseAddDialogCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,12,0" />
+                        <Button Command="{Binding SaveDocumentCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Save Document" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

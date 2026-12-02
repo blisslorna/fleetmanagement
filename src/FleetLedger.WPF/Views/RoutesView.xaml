@@ -1,0 +1,160 @@
+<UserControl x:Class="FleetLedger.WPF.Views.RoutesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             mc:Ignorable="d" 
+             d:DesignHeight="700" d:DesignWidth="1000">
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Action Bar -->
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBox Grid.Column="0" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                     Style="{StaticResource ModernTextBox}"
+                     Tag="Search routes by name, terminus or SACCO..."
+                     Margin="0,0,16,0" />
+
+            <Button Grid.Column="1" Command="{Binding LoadRoutesCommand}"
+                    Style="{StaticResource ModernSecondaryButton}" Content="Refresh" Margin="0,0,12,0" />
+
+            <Button Grid.Column="2" Command="{Binding OpenCreateDialogCommand}"
+                    Style="{StaticResource ModernPrimaryButton}" Content="+ Add Route" />
+        </Grid>
+
+        <!-- Routes Table -->
+        <Border Grid.Row="1" Style="{StaticResource ModernCard}" Padding="0">
+            <DataGrid ItemsSource="{Binding Routes}"
+                      Style="{StaticResource ModernDataGrid}"
+                      AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <!-- Route Name -->
+                    <DataGridTemplateColumn Header="Route Name" Width="200">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding RouteName}" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource BrushTextPrimary}" VerticalAlignment="Center" Margin="8,0" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Termini -->
+                    <DataGridTextColumn Header="Starting Point" Binding="{Binding StartingPoint}" Width="160" />
+                    <DataGridTextColumn Header="Destination" Binding="{Binding Destination}" Width="160" />
+
+                    <!-- SACCO -->
+                    <DataGridTextColumn Header="SACCO" Binding="{Binding Sacco, TargetNullValue='Independent'}" Width="160" />
+
+                    <!-- Standard Target -->
+                    <DataGridTextColumn Header="Standard Target" Binding="{Binding StandardDailyTarget, Converter={StaticResource CurrencyConverter}}" Width="140" />
+
+                    <!-- Active Matatus -->
+                    <DataGridTemplateColumn Header="Active Matatus" Width="140">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource BrushPrimarySoft}" CornerRadius="6" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
+                                    <TextBlock Text="{Binding ActiveVehiclesCount, StringFormat='{}{0} Matatus'}"
+                                               Foreground="{DynamicResource BrushPrimary}" FontWeight="SemiBold" FontSize="11" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Status -->
+                    <DataGridTemplateColumn Header="Status" Width="120">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border CornerRadius="4" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
+                                    <Border.Background>
+                                        <SolidColorBrush Color="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" Opacity="0.15" />
+                                    </Border.Background>
+                                    <TextBlock Text="{Binding Status}" FontWeight="SemiBold" FontSize="11"
+                                               Foreground="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Actions -->
+                    <DataGridTemplateColumn Header="Actions" Width="120">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Button Command="{Binding DataContext.DeactivateRouteCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding Id}"
+                                        Style="{StaticResource ModernSecondaryButton}" Content="Deactivate"
+                                        Padding="6,3" FontSize="11" Margin="8,0" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- ADD ROUTE MODAL DIALOG -->
+        <Grid Visibility="{Binding IsCreateDialogOpen, Converter={StaticResource NullToVisibilityConverter}}"
+              Background="#88000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Grid.RowSpan="2">
+            <Border Style="{StaticResource ModernCard}" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28">
+                <StackPanel>
+                    <TextBlock Text="Add New Route" FontSize="20" FontWeight="Bold"
+                               Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                    <!-- Route Name -->
+                    <TextBlock Text="Route Name (e.g. Nairobi - Kitengela)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding NewRouteName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" Margin="0,0,0,12" />
+
+                    <!-- Termini -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Starting Point" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewStartingPoint, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Destination" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewDestination, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- SACCO & Target -->
+                    <Grid Margin="0,0,0,20">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Associated SACCO" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewSacco, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Standard Daily Target (KES)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding NewStandardDailyTarget, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Actions -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseCreateDialogCommand}"
+                                Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,12,0" />
+                        <Button Command="{Binding SaveRouteCommand}"
+                                Style="{StaticResource ModernPrimaryButton}" Content="Create Route" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

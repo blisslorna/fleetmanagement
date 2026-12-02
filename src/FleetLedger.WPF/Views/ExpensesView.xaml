@@ -1,0 +1,477 @@
+<UserControl x:Class="FleetLedger.WPF.Views.ExpensesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:enums="clr-namespace:FleetLedger.Domain.Enums;assembly=FleetLedger.Domain"
+             mc:Ignorable="d" 
+             d:DesignHeight="850" d:DesignWidth="1200">
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <!-- 0. Header & Metrics Summary -->
+            <RowDefinition Height="Auto" />
+            <!-- 1. Filters & Action Bar -->
+            <RowDefinition Height="Auto" />
+            <!-- 2. Main DataGrid -->
+            <RowDefinition Height="*" />
+            <!-- 3. Status Bar -->
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 0. METRICS CARDS -->
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Card 1: Total Active Expenses -->
+            <Border Grid.Column="0" Style="{StaticResource ModernCard}" Margin="0,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="TOTAL EXPENSES" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushDanger}" />
+                    <TextBlock Text="{Binding Summary.TotalExpenses, StringFormat='KES {0:N0}', FallbackValue='KES 0'}"
+                               FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushDanger}" Margin="0,4,0,2" />
+                    <TextBlock Text="Active operational costs" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 2: Vehicle-Specific Expenses -->
+            <Border Grid.Column="1" Style="{StaticResource ModernCard}" Margin="4,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="VEHICLE DIRECT COSTS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushPrimary}" />
+                    <TextBlock Text="{Binding Summary.VehicleExpenses, StringFormat='KES {0:N0}', FallbackValue='KES 0'}"
+                               FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <TextBlock Text="Fuel, maintenance &amp; crew" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 3: Fleet General Overhead -->
+            <Border Grid.Column="2" Style="{StaticResource ModernCard}" Margin="4,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="FLEET OVERHEAD" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushWarning}" />
+                    <TextBlock Text="{Binding Summary.FleetGeneralExpenses, StringFormat='KES {0:N0}', FallbackValue='KES 0'}"
+                               FontSize="22" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <TextBlock Text="Office, licenses &amp; general" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Card 4: Top Category -->
+            <Border Grid.Column="3" Style="{StaticResource ModernCard}" Margin="4,0,0,0">
+                <StackPanel>
+                    <TextBlock Text="HIGHEST EXPENSE AREA" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                    <TextBlock Text="{Binding Summary.TopCategoryName, FallbackValue='None'}"
+                               FontSize="20" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,4,0,2" />
+                    <TextBlock Text="{Binding Summary.TopCategoryAmount, StringFormat='KES {0:N0}', FallbackValue='KES 0'}"
+                               FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextSecondary}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 1. FILTERS & ACTION BAR -->
+        <Grid Grid.Row="1" Margin="0,0,0,14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Scope Tabs (All, Vehicle, Fleet) -->
+            <Border Grid.Column="0" Background="{DynamicResource BrushCard}" CornerRadius="10" Padding="4" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Content="All Scopes" IsChecked="{Binding SelectedScopeFilterIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=0}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <RadioButton Content="Vehicle Direct" IsChecked="{Binding SelectedScopeFilterIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=1}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                    <RadioButton Content="Fleet Overhead" IsChecked="{Binding SelectedScopeFilterIndex, Converter={StaticResource EqualityToBoolConverter}, ConverterParameter=2}"
+                                 Style="{StaticResource SegmentedTabButton}" Margin="2,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Vehicle Filter Dropdown -->
+            <ComboBox Grid.Column="1" ItemsSource="{Binding Vehicles}" SelectedItem="{Binding SelectedVehicleFilter}"
+                      DisplayMemberPath="RegistrationNumber"
+                      Style="{StaticResource ModernComboBox}" Width="140" Margin="10,0,0,0"
+                      ToolTip="Filter by specific vehicle" />
+
+            <!-- Category Filter Dropdown -->
+            <ComboBox Grid.Column="2" SelectedValue="{Binding SelectedCategoryFilter}" SelectedValuePath="Content"
+                      Style="{StaticResource ModernComboBox}" Width="150" Margin="8,0,0,0">
+                <ComboBoxItem Content="All Categories" IsSelected="True" />
+                <ComboBoxItem Content="Fuel" />
+                <ComboBoxItem Content="Repairs" />
+                <ComboBoxItem Content="Maintenance" />
+                <ComboBoxItem Content="Tyres" />
+                <ComboBoxItem Content="Insurance" />
+                <ComboBoxItem Content="Inspection" />
+                <ComboBoxItem Content="Licence" />
+                <ComboBoxItem Content="Parking" />
+                <ComboBoxItem Content="Cleaning" />
+                <ComboBoxItem Content="SpareParts" />
+                <ComboBoxItem Content="SaccoFee" />
+                <ComboBoxItem Content="LoanAmortization" />
+                <ComboBoxItem Content="AdminOverhead" />
+                <ComboBoxItem Content="Other" />
+            </ComboBox>
+
+            <!-- Search Field & Show Voided -->
+            <Grid Grid.Column="3" Margin="12,0,12,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBox Grid.Column="0" Text="{Binding SearchTerm, UpdateSourceTrigger=PropertyChanged}"
+                         Style="{StaticResource ModernTextBox}"
+                         Tag="Search by description, supplier, receipt..." VerticalAlignment="Center" />
+
+                <CheckBox Grid.Column="1" IsChecked="{Binding IncludeVoided}" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <TextBlock Text="Show Voided" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" />
+                </CheckBox>
+            </Grid>
+
+            <!-- Actions: Record Expense & Refresh -->
+            <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Command="{Binding OpenRecordModalCommand}"
+                        Style="{StaticResource ModernPrimaryButton}"
+                        Margin="0,0,8,0" Content="+ Record Expense" />
+
+                <Button Command="{Binding RefreshCommand}"
+                        Style="{StaticResource ModernSecondaryButton}"
+                        Content="🔄" ToolTip="Refresh Expenses" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 2. MAIN DATA TABLE -->
+        <Border Grid.Row="2" Style="{StaticResource ModernCard}" Padding="0">
+            <DataGrid ItemsSource="{Binding Expenses}"
+                      Style="{StaticResource ModernDataGrid}"
+                      AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <!-- Date -->
+                    <DataGridTemplateColumn Header="Date" Width="100">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding ExpenseDate, StringFormat='dd/MM/yyyy'}" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource BrushTextPrimary}" VerticalAlignment="Center" Margin="10,4" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Scope & Matatu -->
+                    <DataGridTemplateColumn Header="Scope / Matatu" Width="140">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <!-- When Vehicle Specific -->
+                                    <Border Background="{DynamicResource BrushPrimarySoft}" CornerRadius="6" Padding="6,2" HorizontalAlignment="Left"
+                                            Visibility="{Binding VehicleRegistration, Converter={StaticResource NullToVisibilityConverter}}">
+                                        <TextBlock Text="{Binding VehicleRegistration}" FontWeight="Bold" FontSize="11.5" Foreground="{DynamicResource BrushPrimary}" />
+                                    </Border>
+                                    <!-- When Fleet General -->
+                                    <Border Background="{DynamicResource BrushCardHover}" CornerRadius="6" Padding="6,2" HorizontalAlignment="Left"
+                                            Visibility="{Binding VehicleRegistration, Converter={StaticResource InverseNullToVisibilityConverter}}">
+                                        <TextBlock Text="Fleet Overhead" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" />
+                                    </Border>
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Category -->
+                    <DataGridTemplateColumn Header="Category" Width="130">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource ModernBadgeBorder}" HorizontalAlignment="Left" Margin="10,4">
+                                    <TextBlock Text="{Binding Category}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Description & Supplier -->
+                    <DataGridTemplateColumn Header="Description / Supplier" Width="*">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding Description}" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <TextBlock Text="{Binding Supplier, StringFormat='Vendor: {0}'}" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}"
+                                               Visibility="{Binding Supplier, Converter={StaticResource NullToVisibilityConverter}}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Method & Reference -->
+                    <DataGridTemplateColumn Header="Payment Info" Width="140">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel VerticalAlignment="Center" Margin="10,4">
+                                    <TextBlock Text="{Binding PaymentMethod}" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    <TextBlock Text="{Binding ReferenceNumber}" FontSize="10.5" Foreground="{DynamicResource BrushTextSecondary}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Amount -->
+                    <DataGridTemplateColumn Header="Amount" Width="130">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Amount, StringFormat='KES {0:N2}'}" FontWeight="Bold" FontSize="13"
+                                           Foreground="{DynamicResource BrushTextPrimary}" VerticalAlignment="Center" Margin="10,4" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Status -->
+                    <DataGridTemplateColumn Header="Status" Width="100">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource ModernBadgeBorder}" HorizontalAlignment="Left" Margin="10,4">
+                                    <TextBlock Text="{Binding Status}" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{Binding Status, Converter={StaticResource StatusToBrushConverter}}" />
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- Actions -->
+                    <DataGridTemplateColumn Header="Actions" Width="100">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,4">
+                                    <!-- Void Button (enabled only for Active status) -->
+                                    <Button Command="{Binding DataContext.OpenVoidModalCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource ModernDangerButton}" Padding="8,4"
+                                            ToolTip="Void expense with audit note"
+                                            Visibility="{Binding CanBeVoided, Converter={StaticResource BoolToVisConverter}}">
+                                        <TextBlock Text="✕ Void" FontSize="11" />
+                                    </Button>
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- 3. STATUS BAR -->
+        <StatusBar Grid.Row="3" Background="Transparent" Margin="0,8,0,0">
+            <StatusBarItem>
+                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{DynamicResource BrushTextSecondary}" />
+            </StatusBarItem>
+        </StatusBar>
+
+        <!-- MODAL 1: RECORD EXPENSE -->
+        <Border Grid.RowSpan="4" Background="#80000000"
+                Visibility="{Binding IsRecordModalOpen, Converter={StaticResource BoolToVisConverter}}">
+            <Border Width="600" MaxHeight="720" Background="{DynamicResource BrushCard}" CornerRadius="12" Padding="24"
+                    BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Text="Record Operating Expense" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}" Margin="0,0,0,16" />
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,0,16">
+                        <StackPanel>
+                            <!-- Scope Selector -->
+                            <TextBlock Text="Expense Scope *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <RadioButton Content="Vehicle Specific" IsChecked="{Binding IsVehicleScopeSelected}"
+                                             Style="{StaticResource SegmentedTabButton}" Margin="0,0,8,0" />
+                                <RadioButton Content="Fleet General Overhead" IsChecked="{Binding IsFleetGeneralScopeSelected}"
+                                             Style="{StaticResource SegmentedTabButton}" />
+                            </StackPanel>
+
+                            <!-- Vehicle Selector (only when Vehicle Specific) -->
+                            <StackPanel Visibility="{Binding IsVehicleScopeSelected, Converter={StaticResource BoolToVisConverter}}" Margin="0,0,0,12">
+                                <TextBlock Text="Vehicle (Matatu) *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                <ComboBox ItemsSource="{Binding Vehicles}" SelectedItem="{Binding FormSelectedVehicle}"
+                                          DisplayMemberPath="RegistrationNumber"
+                                          Style="{StaticResource ModernComboBox}" />
+                            </StackPanel>
+
+                            <!-- Category & Date Row -->
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Category *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                    <ComboBox SelectedValue="{Binding FormCategory}" SelectedValuePath="Tag"
+                                              Style="{StaticResource ModernComboBox}">
+                                        <ComboBoxItem Content="Fuel" Tag="{x:Static enums:ExpenseCategory.Fuel}" IsSelected="True" />
+                                        <ComboBoxItem Content="Repairs" Tag="{x:Static enums:ExpenseCategory.Repairs}" />
+                                        <ComboBoxItem Content="Maintenance" Tag="{x:Static enums:ExpenseCategory.Maintenance}" />
+                                        <ComboBoxItem Content="Tyres" Tag="{x:Static enums:ExpenseCategory.Tyres}" />
+                                        <ComboBoxItem Content="Insurance" Tag="{x:Static enums:ExpenseCategory.Insurance}" />
+                                        <ComboBoxItem Content="Inspection" Tag="{x:Static enums:ExpenseCategory.Inspection}" />
+                                        <ComboBoxItem Content="Licence" Tag="{x:Static enums:ExpenseCategory.Licence}" />
+                                        <ComboBoxItem Content="Parking" Tag="{x:Static enums:ExpenseCategory.Parking}" />
+                                        <ComboBoxItem Content="Cleaning" Tag="{x:Static enums:ExpenseCategory.Cleaning}" />
+                                        <ComboBoxItem Content="Spare Parts" Tag="{x:Static enums:ExpenseCategory.SpareParts}" />
+                                        <ComboBoxItem Content="SACCO Fee" Tag="{x:Static enums:ExpenseCategory.SaccoFee}" />
+                                        <ComboBoxItem Content="Loan Amortization" Tag="{x:Static enums:ExpenseCategory.LoanAmortization}" />
+                                        <ComboBoxItem Content="Admin Overhead" Tag="{x:Static enums:ExpenseCategory.AdminOverhead}" />
+                                        <ComboBoxItem Content="Other" Tag="{x:Static enums:ExpenseCategory.Other}" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="Expense Date *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                    <DatePicker SelectedDate="{Binding FormExpenseDate}" Height="36" VerticalContentAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Amount & Payment Method -->
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Amount (KES) *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding FormAmount, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="Payment Method *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                    <ComboBox SelectedValue="{Binding FormPaymentMethod}" SelectedValuePath="Content" Style="{StaticResource ModernComboBox}">
+                                        <ComboBoxItem Content="Cash" IsSelected="True" />
+                                        <ComboBoxItem Content="Bank Transfer" />
+                                        <ComboBoxItem Content="Cheque" />
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Description -->
+                            <TextBlock Text="Description *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding FormDescription, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource ModernTextBox}"
+                                     Tag="e.g. Shell Petrol station fill-up, brake pad replacement..." Margin="0,0,0,12" />
+
+                            <!-- Supplier & Reference Number -->
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Vendor / Supplier" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding FormSupplier, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="Receipt / Invoice Reference" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding FormReference, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Fuel Specific Fields (Optional) -->
+                            <Border Background="{DynamicResource BrushBackground}" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="FUEL DETAILS (OPTIONAL)" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,8" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                            <TextBlock Text="Odometer (KM)" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding FormOdometerReading, TargetNullValue='', UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="6,0,6,0">
+                                            <TextBlock Text="Litres" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding FormFuelLitres, TargetNullValue='', UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Margin="6,0,0,0">
+                                            <TextBlock Text="Price / Litre" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                            <TextBox Text="{Binding FormPricePerLitre, TargetNullValue='', UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Opt-in Maintenance Record Creation -->
+                            <Border Background="{DynamicResource BrushBackground}" CornerRadius="8" Padding="12" Margin="0,0,0,12"
+                                    Visibility="{Binding IsVehicleScopeSelected, Converter={StaticResource BoolToVisConverter}}">
+                                <StackPanel>
+                                    <CheckBox IsChecked="{Binding FormAlsoCreateMaintenanceRecord}" VerticalAlignment="Center">
+                                        <TextBlock Text="Also register this as a formal Vehicle Maintenance log" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                                    </CheckBox>
+                                    <StackPanel Visibility="{Binding FormAlsoCreateMaintenanceRecord, Converter={StaticResource BoolToVisConverter}}" Margin="0,10,0,0">
+                                        <TextBlock Text="Garage / Workshop Name" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                                        <TextBox Text="{Binding FormGarage, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Notes -->
+                            <TextBlock Text="Additional Notes" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding FormNotes, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ModernTextBox}" />
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Actions -->
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseRecordModalCommand}" Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,8,0" />
+                        <Button Command="{Binding SaveExpenseCommand}" Style="{StaticResource ModernPrimaryButton}" Content="Save Expense" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- MODAL 2: VOID EXPENSE (NON-DESTRUCTIVE AUDIT) -->
+        <Border Grid.RowSpan="4" Background="#80000000"
+                Visibility="{Binding IsVoidModalOpen, Converter={StaticResource BoolToVisConverter}}">
+            <Border Width="480" Background="{DynamicResource BrushCard}" CornerRadius="12" Padding="24"
+                    BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="Void Expense Record" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource BrushDanger}" Margin="0,0,0,12" />
+
+                    <Border Background="{DynamicResource BrushBackground}" CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{Binding SelectedExpenseForVoid.Description, StringFormat='Description: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}" />
+                            <TextBlock Text="{Binding SelectedExpenseForVoid.Amount, StringFormat='Amount: KES {0:N2}'}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource BrushDanger}" Margin="0,2,0,0" />
+                            <TextBlock Text="{Binding SelectedExpenseForVoid.Category, StringFormat='Category: {0}'}" FontSize="11" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="Voiding is non-destructive: it preserves the audit history but excludes this expense from all financial and P&amp;L calculations."
+                               FontSize="11.5" Foreground="{DynamicResource BrushTextSecondary}" TextWrapping="Wrap" Margin="0,0,0,14" />
+
+                    <!-- Reason -->
+                    <TextBlock Text="Reason for Voiding *" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource BrushTextSecondary}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding VoidReason, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource ModernTextBox}"
+                             Tag="e.g. Duplicate entry; Wrong amount entered; Cancelled service" Margin="0,0,0,20" />
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Command="{Binding CloseVoidModalCommand}" Style="{StaticResource ModernSecondaryButton}" Content="Cancel" Margin="0,0,8,0" />
+                        <Button Command="{Binding ConfirmVoidCommand}" Style="{StaticResource ModernDangerButton}" Content="Confirm Void" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Grid>
+</UserControl>

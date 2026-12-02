@@ -1,0 +1,3 @@
+﻿<Project>
+  <Import Project="..\build\FleetLedger.Web.props" />
+</Project>
