@@ -66,7 +66,9 @@ public class JournalService(
             return Result<JournalEntryDto>.Failure("Journal entry description is required.");
 
         if (string.IsNullOrWhiteSpace(request.SourceRecordId))
-            return Result<JournalEntryDto>.Failure("Source record identifier is required.");
+            return Result<JournalEntryDto>.Failure(request.SourceType == AccountingSourceType.Manual
+                ? "Reference / Voucher # is required for manual journal entries."
+                : "Source record identifier is required.");
 
         foreach (var line in request.Lines)
         {

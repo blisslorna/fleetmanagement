@@ -51,7 +51,7 @@ namespace FleetLedger.WPF.Views {
                 return;
             }
             _contentLoaded = true;
-            System.Uri resourceLocater = new System.Uri("/FleetLedger.WPF;component/views/documentsview.xaml", System.UriKind.Relative);
+            System.Uri resourceLocater = new System.Uri("/FleetLedger.WPF;V1.0.0.0;component/views/documentsview.xaml", System.UriKind.Relative);
             
             #line 1 "..\..\..\..\Views\DocumentsView.xaml"
             System.Windows.Application.LoadComponent(this, resourceLocater);

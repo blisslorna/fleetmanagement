@@ -8,6 +8,7 @@
 // </auto-generated>
 //------------------------------------------------------------------------------
 
+using FleetLedger.Domain.Enums;
 using FleetLedger.WPF.ViewModels;
 using System;
 using System.Diagnostics;
@@ -52,7 +53,7 @@ namespace FleetLedger.WPF.Views {
                 return;
             }
             _contentLoaded = true;
-            System.Uri resourceLocater = new System.Uri("/FleetLedger.WPF;component/views/firstrunsetupview.xaml", System.UriKind.Relative);
+            System.Uri resourceLocater = new System.Uri("/FleetLedger.WPF;V1.0.0.0;component/views/firstrunsetupview.xaml", System.UriKind.Relative);
             
             #line 1 "..\..\..\..\Views\FirstRunSetupView.xaml"
             System.Windows.Application.LoadComponent(this, resourceLocater);

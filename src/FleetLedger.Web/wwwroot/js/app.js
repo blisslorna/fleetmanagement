@@ -11914,7 +11914,7 @@
         const opts = (coa || []).map(a => `<option value="${a.code}">${a.code} - ${a.name}</option>`).join('');
         ['mj-dr-acct', 'mj-cr-acct'].forEach(id => { const s = document.getElementById(id); if (s && !s.options.length) s.innerHTML = opts; });
         const body = document.getElementById('acct-journals-body');
-        if (body) body.innerHTML = (journals || []).map(j => `<tr><td>${j.journalReference}</td><td>${j.accountingDate.slice(0, 10)}</td><td>${j.sourceType}</td><td>${j.description}</td><td class="num">${fmt(j.totalDebits)}</td><td class="num">${fmt(j.totalCredits)}</td><td>${j.status}</td><td>${j.status === 'Posted' ? `<button class="btn btn-sm btn-secondary" onclick="FleetLedger.reverseJournalEntry(${j.id})">Reverse</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;">No journals in range.</td></tr>';
+        if (body) body.innerHTML = (journals || []).map(j => `<tr><td><div>${this.escapeHtml(j.journalReference || '')}</div>${j.sourceRecordId ? `<div style="font-size:0.75rem;color:var(--text-muted);">Ref: ${this.escapeHtml(j.sourceRecordId)}</div>` : ''}</td><td>${(j.accountingDate || '').slice(0, 10)}</td><td>${this.escapeHtml(j.sourceType)}</td><td>${this.escapeHtml(j.description)}</td><td class="num">${fmt(j.totalDebits)}</td><td class="num">${fmt(j.totalCredits)}</td><td>${this.escapeHtml(j.status)}</td><td>${j.status === 'Posted' ? `<button class="btn btn-sm btn-secondary" onclick="FleetLedger.reverseJournalEntry(${j.id})">Reverse</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;">No journals in range.</td></tr>';
       } else if (section === 'accounting-gl') {
         this._initDateRange('acct-gl-from', 'acct-gl-to');
         const coa = await fetch('/api/accounting/accounts').then(r => r.json());
@@ -12381,13 +12381,13 @@
           { accountCode: '1020', debit: '', credit: '', description: 'Cash deposited into bank' },
           { accountCode: '1010', debit: '', credit: '', description: 'Cash withdrawn from cash drawer' }
         ];
-        if (descEl && !descEl.value.trim()) descEl.value = 'Transfer cash collections to bank account';
+        if (descEl) descEl.value = 'Transfer cash collections to bank account';
       } else if (preset === 'bank_fee') {
         this._mjLines = [
           { accountCode: '5120', debit: '', credit: '', description: 'Bank / M-Pesa transaction fee' },
           { accountCode: '1020', debit: '', credit: '', description: 'Deducted from bank account' }
         ];
-        if (descEl && !descEl.value.trim()) descEl.value = 'Record bank / M-Pesa statement charge';
+        if (descEl) descEl.value = 'Record bank / M-Pesa statement charge';
       } else {
         this._mjLines = [
           { accountCode: '1010', debit: '', credit: '', description: '' },
@@ -12447,7 +12447,12 @@
       const desc = document.getElementById('mj-desc').value.trim();
       const acctDate = document.getElementById('mj-date')?.value || new Date().toISOString().slice(0, 10);
       const refVal = (document.getElementById('mj-ref')?.value || '').trim();
-      const sourceRecordId = refVal || `MANUAL-${Date.now()}`;
+      if (!refVal) {
+        this.showToast('Reference / Voucher # is required.', 'warning');
+        document.getElementById('mj-ref')?.focus();
+        return;
+      }
+      const sourceRecordId = refVal;
       const lines = this._mjLines
         .filter(l => (parseFloat(l.debit) || 0) > 0 || (parseFloat(l.credit) || 0) > 0)
         .map(l => ({
@@ -13210,7 +13215,7 @@
         const data = res.ok ? await res.json() : { items: [], totalCount: 0, page: 1, totalPages: 1 };
         const items = data.items || [];
         document.getElementById('acct-journals-body').innerHTML = items.length ? items.map(j =>
-          `<tr><td>${this.escapeHtml(j.journalReference || '')}</td><td>${(j.accountingDate || '').slice(0, 10)}</td><td>${this.escapeHtml(j.sourceType)}</td><td>${this.escapeHtml(j.description)}</td><td class="num">${this.fmtKes(j.totalDebits)}</td><td class="num">${this.fmtKes(j.totalCredits)}</td><td>${this.escapeHtml(j.status)}</td><td>${canEdit && j.status === 'Posted' ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.reverseJournalEntry(${j.id})">Reverse</button>` : '-'}</td></tr>`
+          `<tr><td><div>${this.escapeHtml(j.journalReference || '')}</div>${j.sourceRecordId ? `<div style="font-size:0.75rem;color:var(--text-muted);">Ref: ${this.escapeHtml(j.sourceRecordId)}</div>` : ''}</td><td>${(j.accountingDate || '').slice(0, 10)}</td><td>${this.escapeHtml(j.sourceType)}</td><td>${this.escapeHtml(j.description)}</td><td class="num">${this.fmtKes(j.totalDebits)}</td><td class="num">${this.fmtKes(j.totalCredits)}</td><td>${this.escapeHtml(j.status)}</td><td>${canEdit && j.status === 'Posted' ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.reverseJournalEntry(${j.id})">Reverse</button>` : '-'}</td></tr>`
         ).join('') : '<tr><td colspan="8" style="text-align:center;">No matching journal entries.</td></tr>';
         const pag = document.getElementById('acct-jrn-pagination');
         if (pag) {

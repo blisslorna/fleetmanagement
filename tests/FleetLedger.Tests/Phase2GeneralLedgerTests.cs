@@ -111,6 +111,13 @@ public class Phase2GeneralLedgerTests
         var (jrnSvc, _, _, _, _, _, _) = CreateServices(db);
         var today = BusinessTime.GetCurrentBusinessDateEat();
 
+        // Reject blank Reference / Voucher # for manual journal entries
+        var missingRef = await jrnSvc.PostJournalAsync(new PostJournalRequestDto(
+            today, "Missing reference test", AccountingSourceType.Manual, "   ",
+            [new(AccountingCodes.CashOnHand, 1000m, 0m), new(AccountingCodes.OwnerCapital, 0m, 1000m)]));
+        Assert.False(missingRef.IsSuccess);
+        Assert.Contains("Reference / Voucher # is required", missingRef.ErrorMessage);
+
         // 2. Reject unbalanced journal
         var unbal = await jrnSvc.PostJournalAsync(new PostJournalRequestDto(
             today, "Unbalanced test", AccountingSourceType.Manual, "MAN-1",
