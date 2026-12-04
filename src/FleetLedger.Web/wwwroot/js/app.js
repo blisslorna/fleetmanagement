@@ -907,15 +907,18 @@
     },
 
     toggleAuditRowDetails: function (id, event) {
-      if (event && event.target && event.target.closest('a,button')) {
-        if (!event.target.closest('.audit-expand-btn')) return;
+      if (event) {
+        if (event.target && event.target.closest('a,button') && !event.target.closest('.audit-expand-btn')) {
+          return;
+        }
+        if (typeof event.stopPropagation === 'function') event.stopPropagation();
       }
       const detailRow = document.getElementById(`audit-detail-row-${id}`);
       const btn = document.getElementById(`audit-expand-btn-${id}`);
       if (!detailRow) return;
-      const isOpen = detailRow.style.display !== 'none';
-      detailRow.style.display = isOpen ? 'none' : 'table-row';
-      if (btn) btn.textContent = isOpen ? 'Details ▾' : 'Hide ▴';
+      const isHidden = detailRow.style.display === 'none' || window.getComputedStyle(detailRow).display === 'none';
+      detailRow.style.display = isHidden ? 'table-row' : 'none';
+      if (btn) btn.textContent = isHidden ? 'Hide ▴' : 'Details ▾';
     },
 
     _renderAuditRows: function (list, emptyMessage = 'No audit logs recorded yet.') {
@@ -974,8 +977,8 @@
                 <span class="badge badge-info">${this.escapeHtml(a.action || '')}</span>${outcomeBadge}
               </div>
             </td>
-            <td style="max-width:420px;">
-              <div style="font-size:0.84rem; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${this.escapeHtml(summary)}">${this.escapeHtml(summary)}</div>
+            <td>
+              <div style="font-size:0.84rem; color:var(--text-primary); line-height:1.35;" title="${this.escapeHtml(summary)}">${this.escapeHtml(summary)}</div>
             </td>
             <td style="text-align:right; white-space:nowrap;">
               <div style="display:inline-flex; align-items:center; gap:8px;">
