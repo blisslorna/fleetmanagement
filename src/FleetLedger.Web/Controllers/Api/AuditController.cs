@@ -46,7 +46,8 @@ public class AuditController(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 50,
         [FromQuery] string? category = null,
-        [FromQuery] string? severity = null)
+        [FromQuery] string? severity = null,
+        [FromQuery] string? presetGroup = null)
     {
         string? role = User?.FindFirstValue(ClaimTypes.Role);
         if (!string.IsNullOrWhiteSpace(role) && !RolePermissions.CanViewAudit(role))
@@ -63,6 +64,7 @@ public class AuditController(
             ToDate = NormalizeToDate(toDate),
             Category = string.IsNullOrWhiteSpace(category) ? null : category.Trim(),
             Severity = string.IsNullOrWhiteSpace(severity) ? null : severity.Trim(),
+            PresetGroup = string.IsNullOrWhiteSpace(presetGroup) ? null : presetGroup.Trim(),
             PageNumber = Math.Max(1, page),
             PageSize = Math.Clamp(pageSize, 1, 100)
         };
@@ -113,29 +115,39 @@ public class AuditController(
     [HttpGet("summary")]
     public async Task<IActionResult> GetAuditSummary(
         [FromQuery] DateTime? fromDate = null,
-        [FromQuery] DateTime? toDate = null)
+        [FromQuery] DateTime? toDate = null,
+        [FromQuery] string? user = null,
+        [FromQuery] string? entity = null)
     {
         var filter = new AuditFilterDto
         {
-            FromDate = fromDate,
-            ToDate = toDate,
+            FromDate = fromDate?.Date,
+            ToDate = NormalizeToDate(toDate),
+            PerformedBy = string.IsNullOrWhiteSpace(user) ? null : user.Trim(),
+            EntityType = string.IsNullOrWhiteSpace(entity) ? null : entity.Trim(),
             PageNumber = 1,
             PageSize = 5000
         };
 
         var result = await _auditService.GetAuditLogsAsync(filter);
-        var logs = result.Items;
+        var logs = result.Items.ToList();
 
         int totalCount = result.TotalCount;
         int successfulMutations = logs.Count(l => l.Outcome == "Success");
         int authorizationDenials = logs.Count(l => l.Outcome == "Denied");
         int failedOperations = logs.Count(l => l.Outcome == "Failed");
+        int criticalAndWarnings = logs.Count(l => FleetLedger.Infrastructure.Services.AuditService.MatchesPresetGroup(l, "critical_warnings"));
+        int financialAndLoans = logs.Count(l => FleetLedger.Infrastructure.Services.AuditService.MatchesPresetGroup(l, "financial_loans"));
+        int shiftsHolidaysAndFleet = logs.Count(l => FleetLedger.Infrastructure.Services.AuditService.MatchesPresetGroup(l, "shifts_holidays_fleet"));
 
         return Ok(new AuditSummaryResultDto(
             totalCount,
             successfulMutations,
             authorizationDenials,
-            failedOperations
+            failedOperations,
+            criticalAndWarnings,
+            financialAndLoans,
+            shiftsHolidaysAndFleet
         ));
     }
 
@@ -151,7 +163,8 @@ public class AuditController(
         [FromQuery] DateTime? dateFrom = null,
         [FromQuery] DateTime? dateTo = null,
         [FromQuery] string? category = null,
-        [FromQuery] string? severity = null)
+        [FromQuery] string? severity = null,
+        [FromQuery] string? presetGroup = null)
     {
         string? role = User.FindFirstValue(ClaimTypes.Role);
         if (!RolePermissions.CanExportAudit(role))
@@ -183,6 +196,7 @@ public class AuditController(
             ToDate = resolvedTo,
             Category = string.IsNullOrWhiteSpace(category) ? null : category.Trim(),
             Severity = string.IsNullOrWhiteSpace(severity) ? null : severity.Trim(),
+            PresetGroup = string.IsNullOrWhiteSpace(presetGroup) ? null : presetGroup.Trim(),
             PageNumber = 1,
             PageSize = 10_000
         };
@@ -190,7 +204,7 @@ public class AuditController(
         var result = await _auditService.GetAuditLogsAsync(filter);
 
         var sb = new StringBuilder();
-        sb.AppendLine("Category,Severity,Timestamp,Action,Entity Type,Entity ID,Performed By,Actor Role,Source,Outcome,Description,Previous Value,New Value");
+        sb.AppendLine("Category,Severity,SubjectTag,Timestamp,Action,Entity Type,Entity ID,CorrelationId,Performed By,Actor Role,Source,Outcome,Summary,Description,Previous Value,New Value");
 
         foreach (var log in result.Items)
         {
@@ -198,14 +212,17 @@ public class AuditController(
             sb.AppendLine(string.Join(",",
                 $"\"{EscapeCsv(redacted.Category)}\"",
                 $"\"{EscapeCsv(redacted.Severity)}\"",
+                $"\"{EscapeCsv(redacted.SubjectTag)}\"",
                 $"\"{redacted.Timestamp:yyyy-MM-dd HH:mm:ss}\"",
                 $"\"{EscapeCsv(redacted.Action)}\"",
                 $"\"{EscapeCsv(redacted.Entity)}\"",
                 $"\"{EscapeCsv(redacted.EntityId?.ToString() ?? "")}\"",
+                $"\"{EscapeCsv(redacted.CorrelationId)}\"",
                 $"\"{EscapeCsv(redacted.PerformedBy)}\"",
                 $"\"{EscapeCsv(redacted.ActorRole)}\"",
                 $"\"{EscapeCsv(redacted.Source)}\"",
                 $"\"{EscapeCsv(redacted.Outcome)}\"",
+                $"\"{EscapeCsv(redacted.Summary)}\"",
                 $"\"{EscapeCsv(redacted.Description)}\"",
                 $"\"{EscapeCsv(redacted.PreviousValue)}\"",
                 $"\"{EscapeCsv(redacted.NewValue)}\""
@@ -240,6 +257,9 @@ public class AuditController(
             Source = item.Source,
             Category = item.Category,
             Severity = item.Severity,
+            SubjectTag = item.SubjectTag,
+            Summary = RedactSecrets(item.Summary) ?? string.Empty,
+            CorrelationId = item.CorrelationId,
             Description = RedactSecrets(item.Description),
             PreviousValue = RedactSecrets(item.PreviousValue),
             NewValue = RedactSecrets(item.NewValue),

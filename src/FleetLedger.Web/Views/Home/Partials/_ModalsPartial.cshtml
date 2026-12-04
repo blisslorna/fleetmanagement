@@ -714,21 +714,46 @@
   </div>
 
   <div id="modal-manual-journal" class="modal-backdrop">
-    <div class="modal-card" style="max-width:740px; width:95%;">
-      <div class="modal-header"><h2 class="card-title">New Balanced Journal Entry</h2><button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModals()">✕</button></div>
+    <div class="modal-card" style="max-width:780px; width:95%; max-height:92vh; overflow-y:auto;">
+      <div class="modal-header">
+        <div>
+          <h2 class="card-title" style="margin:0;">New Balanced Journal Entry</h2>
+          <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">Double-entry adjustment: Total Debits must equal Total Credits (Difference = KES 0.00).</div>
+        </div>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModals()">✕</button>
+      </div>
       <form onsubmit="FleetLedger.submitManualJournal(event)">
         <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div style="padding:10px 12px; border-radius:6px; background:rgba(59,130,246,0.08); border-left:3px solid #3B82F6; font-size:0.8rem; color:var(--text-secondary); line-height:1.45;">
+            <strong>How it works:</strong> Use manual journals for transfers or adjustments (e.g., moving Cash to Bank, recording bank fees). Pick an <strong>Account</strong> on each row and enter either a <strong>Debit</strong> <em>or</em> a <strong>Credit</strong> amount &mdash; never both on the same row.
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+              <span style="font-size:0.74rem; color:var(--text-muted); align-self:center;">Quick Examples:</span>
+              <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.applyManualJournalTemplate('cash_to_bank')">💵 Cash &rarr; Bank Transfer</button>
+              <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.applyManualJournalTemplate('bank_fee')">🏦 Bank / M-Pesa Fee</button>
+              <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.applyManualJournalTemplate('clear')">⚖️ Blank 2-Line Entry</button>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px;">
+            <div>
+              <label class="form-label">Accounting Date *</label>
+              <input type="date" id="mj-date" class="form-control" required>
+            </div>
+            <div>
+              <label class="form-label">Reference / Voucher #</label>
+              <input type="text" id="mj-ref" class="form-control" placeholder="Auto-generated if blank">
+            </div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <span id="mj-balance-summary" style="font-size:0.88rem; font-weight:600;">Dr: 0.00 | Cr: 0.00 | Diff: 0.00</span>
             <button type="button" class="btn btn-secondary" style="padding:4px 10px;" onclick="FleetLedger.addManualJournalLine()">+ Add Line</button>
           </div>
           <div class="table-responsive">
             <table class="data-table">
-              <thead><tr><th>Account</th><th>Debit (KES)</th><th>Credit (KES)</th><th>Memo</th><th></th></tr></thead>
+              <thead><tr><th>Account</th><th>Debit (KES)</th><th>Credit (KES)</th><th>Memo (Optional)</th><th></th></tr></thead>
               <tbody id="mj-lines-body"></tbody>
             </table>
           </div>
-          <div><label class="form-label">Journal Description</label><input type="text" id="mj-desc" class="form-control" placeholder="Mandatory description" required></div>
+          <div><label class="form-label">Journal Description *</label><input type="text" id="mj-desc" class="form-control" placeholder="e.g. Deposited daily cash collections into Equity Bank" required></div>
         </div>
         <div class="modal-footer"><button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModals()">Cancel</button><button type="submit" id="mj-submit-btn" class="btn btn-primary">Post Journal</button></div>
       </form>
@@ -1850,12 +1875,12 @@
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px;">
               <div class="form-group" style="margin:0;">
                 <label class="form-label">Full Name *</label>
-                <input type="text" id="add-user-fullname" class="form-control" placeholder="e.g. Jane Mwangi" required oninput="suggestUsernameFromFullName()">
+                <input type="text" id="add-user-fullname" class="form-control" placeholder="e.g. Jane Mwangi" required>
               </div>
               <div class="form-group" style="margin:0;">
                 <label class="form-label">Username *</label>
-                <input type="text" id="add-user-username" class="form-control" placeholder="e.g. jane.mwangi" autocomplete="off" required oninput="markUsernameManuallyEdited(); checkAddUsernameAvailability();">
-                <div id="add-user-username-hint" style="font-size:0.73rem; margin-top:3px; color:var(--text-muted);">Auto-suggested from full name; used to sign in.</div>
+                <input type="text" id="add-user-username" class="form-control" placeholder="e.g. jane.mwangi" autocomplete="off" required oninput="checkAddUsernameAvailability()">
+                <div id="add-user-username-hint" style="font-size:0.73rem; margin-top:3px; color:var(--text-muted);">Type a unique login handle (used to sign in).</div>
               </div>
               <div class="form-group" style="margin:0;">
                 <label class="form-label">Email Address *</label>
@@ -1974,6 +1999,96 @@
         <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
           <button type="button" class="btn btn-secondary" onclick="document.getElementById('reset-user-password-modal').style.display='none'">Cancel</button>
           <button type="submit" class="btn btn-primary">Save New Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- View User Details Modal -->
+  <div id="view-user-modal" class="modal-backdrop" style="display: none; align-items: center; justify-content: center; position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 1005; padding: 16px;">
+    <div class="modal-card" style="width: 100%; max-width: 600px; max-height: 90vh; overflow-y: auto; background: var(--bg-card); border-radius: 10px; padding: 24px; border: 1px solid var(--border-color);">
+      <div class="modal-header" style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 14px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px;">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div id="view-user-avatar" style="width:44px; height:44px; border-radius:50%; background:rgba(59,130,246,0.16); color:#3B82F6; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:1.15rem;">U</div>
+          <div>
+            <h2 id="view-user-fullname" style="margin:0; font-size:1.2rem;">User Profile</h2>
+            <div id="view-user-handle-role" style="font-size:0.82rem; color:var(--text-muted); margin-top:2px;">-</div>
+          </div>
+        </div>
+        <button type="button" class="btn-icon-subtle" onclick="document.getElementById('view-user-modal').style.display='none'" title="Close" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:14px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; padding:12px; border:1px solid var(--border-color); border-radius:8px; background:rgba(148,163,184,0.04);">
+          <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">Username</div><div id="view-user-username" style="font-weight:600;">-</div></div>
+          <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">Email</div><div id="view-user-email" style="font-weight:500;">-</div></div>
+          <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">Phone</div><div id="view-user-phone" style="font-weight:500;">-</div></div>
+          <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">Last Login</div><div id="view-user-lastlogin" style="font-weight:500;">-</div></div>
+        </div>
+        <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:rgba(148,163,184,0.04);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="font-size:0.84rem;">Granted Role Permissions</strong>
+            <span id="view-user-perm-count" class="badge badge-info" style="font-size:0.72rem;">-</span>
+          </div>
+          <div id="view-user-role-desc" style="font-size:0.78rem; color:var(--text-muted); margin-bottom:10px;"></div>
+          <div id="view-user-permissions-list" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:16px; border-top:1px solid var(--border-color); padding-top:12px;">
+        <div id="view-user-quick-actions" style="display:flex; gap:8px;"></div>
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('view-user-modal').style.display='none'">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit System User Modal -->
+  <div id="edit-user-modal" class="modal-backdrop" style="display: none; align-items: center; justify-content: center; position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 1005; padding: 16px;">
+    <div class="modal-card" style="width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; background: var(--bg-card); border-radius: 10px; padding: 24px; border: 1px solid var(--border-color);">
+      <div class="modal-header" style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 14px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px;">
+        <div>
+          <h2 style="margin:0; font-size:1.2rem;">Edit System User</h2>
+          <div id="edit-user-subtitle" style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Update user account profile, contact info, or role assignment.</div>
+        </div>
+        <button type="button" class="btn-icon-subtle" onclick="document.getElementById('edit-user-modal').style.display='none'" title="Close" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <form id="edit-user-form" onsubmit="handleUserEdit(event)">
+        <input type="hidden" id="edit-user-id">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="edit-user-error" style="display:none; padding:10px 12px; border-radius:6px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.84rem;"></div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Full Name *</label>
+              <input type="text" id="edit-user-fullname" class="form-control" required>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Username *</label>
+              <input type="text" id="edit-user-username" class="form-control" autocomplete="off" required>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Email Address</label>
+              <input type="email" id="edit-user-email" class="form-control">
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Phone Number</label>
+              <input type="tel" id="edit-user-phone" class="form-control" placeholder="e.g. 0712 345 678">
+            </div>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Assigned Role</label>
+            <select id="edit-user-role" class="form-control">
+              <option value="FinanceOfficer">💼 Finance Officer</option>
+              <option value="FleetManager">🚗 Fleet Manager</option>
+              <option value="OperationsOfficer">📋 Operations Officer</option>
+              <option value="Auditor">🔍 Auditor (Read-Only)</option>
+              <option value="Owner">👑 Owner (Superuser)</option>
+              <option value="Admin">Admin (Legacy)</option>
+              <option value="Viewer">Viewer (Legacy)</option>
+            </select>
+            <div id="edit-user-role-note" style="font-size:0.74rem; color:var(--text-muted); margin-top:4px;"></div>
+          </div>
+        </div>
+        <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px; border-top:1px solid var(--border-color); padding-top:12px;">
+          <button type="button" class="btn btn-secondary" onclick="document.getElementById('edit-user-modal').style.display='none'">Cancel</button>
+          <button type="submit" id="edit-user-submit-btn" class="btn btn-primary">Save Changes</button>
         </div>
       </form>
     </div>

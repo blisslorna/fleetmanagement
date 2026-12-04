@@ -143,7 +143,7 @@
         banner = document.createElement('div');
         banner.id = 'offline-status-banner';
         banner.style.cssText = 'display:none; position:sticky; top:0; z-index:9999; background:#FEF3C7; color:#92400E; border-bottom:1px solid #F59E0B; padding:8px 16px; font-size:0.84rem; font-weight:600; text-align:center;';
-        banner.textContent = 'âš ï¸ You are offline â€” read-only cached views available; financial submissions paused until connection returns.';
+        banner.textContent = '⚠️ You are offline — read-only cached views available; financial submissions paused until connection returns.';
         const main = document.querySelector('.main-content') || document.body;
         main.prepend(banner);
       }
@@ -506,13 +506,13 @@
       const avatarEl = document.getElementById('user-avatar');
       if (nameEl) nameEl.textContent = user.fullName || user.username;
       const roleMap = {
-        'Owner': 'ðŸ‘‘ Fleet Owner',
-        'FinanceOfficer': 'ðŸ’¼ Finance Officer',
-        'FleetManager': 'ðŸš— Fleet Manager',
-        'OperationsOfficer': 'ðŸ“‹ Operations Officer',
-        'Auditor': 'ðŸ” Auditor',
-        'Admin': 'âš™ï¸ Administrator',
-        'Viewer': 'ðŸ‘ï¸ Viewer'
+        'Owner': '👑 Fleet Owner',
+        'FinanceOfficer': '💼 Finance Officer',
+        'FleetManager': '🚗 Fleet Manager',
+        'OperationsOfficer': '📋 Operations Officer',
+        'Auditor': '🔍 Auditor',
+        'Admin': '⚙️ Administrator',
+        'Viewer': '👁️ Viewer'
       };
       if (roleEl) roleEl.textContent = roleMap[user.role] || user.role || 'Fleet Owner';
       if (avatarEl) {
@@ -814,6 +814,8 @@
       } catch (_) { }
     },
 
+    _auditPresetGroup: '',
+
     _buildAuditFilterParams: function () {
       const p = new URLSearchParams();
       const f = document.getElementById('audit-filter-from')?.value;
@@ -828,53 +830,180 @@
       if (c) p.set('category', c);
       if (s) p.set('severity', s);
       if (e) p.set('entity', e);
+      if (this._auditPresetGroup) p.set('presetGroup', this._auditPresetGroup);
       return p;
+    },
+
+    _loadAuditSummaryChips: async function () {
+      try {
+        const p = new URLSearchParams();
+        const f = document.getElementById('audit-filter-from')?.value;
+        const t = document.getElementById('audit-filter-to')?.value;
+        const u = document.getElementById('audit-filter-user')?.value?.trim();
+        const e = document.getElementById('audit-filter-entity')?.value;
+        if (f) p.set('fromDate', f);
+        if (t) p.set('toDate', t);
+        if (u) p.set('user', u);
+        if (e) p.set('entity', e);
+        const qs = p.toString();
+        const res = await fetch(qs ? `/api/audit/summary?${qs}` : '/api/audit/summary');
+        if (!res.ok) return;
+        const s = await res.json();
+        const allEl = document.getElementById('audit-chip-count-all');
+        const critEl = document.getElementById('audit-chip-count-critical');
+        const finEl = document.getElementById('audit-chip-count-financial');
+        const opsEl = document.getElementById('audit-chip-count-ops');
+        if (allEl) allEl.textContent = String(s.totalEvents ?? 0);
+        if (critEl) critEl.textContent = String(s.criticalAndWarnings ?? 0);
+        if (finEl) finEl.textContent = String(s.financialAndLoans ?? 0);
+        if (opsEl) opsEl.textContent = String(s.shiftsHolidaysAndFleet ?? 0);
+      } catch (err) {
+        console.error('Failed to load audit summary chips:', err);
+      }
+    },
+
+    setAuditPresetGroup: function (group) {
+      this._auditPresetGroup = group || '';
+      document.querySelectorAll('#audit-summary-chips .audit-chip').forEach(btn => {
+        btn.classList.toggle('active', (btn.dataset.auditChip || '') === this._auditPresetGroup);
+      });
+      this.filterAccountingAuditLogs();
+    },
+
+    applyAuditQuickPreset: function (preset) {
+      const toLocalDateStr = (d) => {
+        const yr = d.getFullYear();
+        const mo = String(d.getMonth() + 1).padStart(2, '0');
+        const dy = String(d.getDate()).padStart(2, '0');
+        return `${yr}-${mo}-${dy}`;
+      };
+      const now = new Date();
+      const fromEl = document.getElementById('audit-filter-from');
+      const toEl = document.getElementById('audit-filter-to');
+      const sevEl = document.getElementById('audit-filter-severity');
+
+      document.querySelectorAll('.audit-preset-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.auditPreset === preset);
+      });
+
+      if (preset === 'today') {
+        const today = toLocalDateStr(now);
+        if (fromEl) fromEl.value = today;
+        if (toEl) toEl.value = today;
+      } else if (preset === 'last7') {
+        const start = new Date(now);
+        start.setDate(start.getDate() - 6);
+        if (fromEl) fromEl.value = toLocalDateStr(start);
+        if (toEl) toEl.value = toLocalDateStr(now);
+      } else if (preset === 'critical') {
+        if (sevEl) sevEl.value = 'Critical';
+        this._auditPresetGroup = '';
+        document.querySelectorAll('#audit-summary-chips .audit-chip').forEach(btn => {
+          btn.classList.toggle('active', (btn.dataset.auditChip || '') === '');
+        });
+      }
+
+      this.filterAccountingAuditLogs();
+    },
+
+    toggleAuditRowDetails: function (id, event) {
+      if (event && event.target && event.target.closest('a,button')) {
+        if (!event.target.closest('.audit-expand-btn')) return;
+      }
+      const detailRow = document.getElementById(`audit-detail-row-${id}`);
+      const btn = document.getElementById(`audit-expand-btn-${id}`);
+      if (!detailRow) return;
+      const isOpen = detailRow.style.display !== 'none';
+      detailRow.style.display = isOpen ? 'none' : 'table-row';
+      if (btn) btn.textContent = isOpen ? 'Details ▾' : 'Hide ▴';
     },
 
     _renderAuditRows: function (list, emptyMessage = 'No audit logs recorded yet.') {
       const tbody = document.getElementById('audit-table-body');
       if (!tbody) return;
       if (!Array.isArray(list) || list.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:20px;">${this.escapeHtml(emptyMessage)}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:24px;">${this.escapeHtml(emptyMessage)}</td></tr>`;
         return;
       }
 
-      tbody.innerHTML = list.map(a => {
-        const ts = a.timestamp ? a.timestamp.substring(0, 19).replace('T', ' ') : (a.timestampUtc ? a.timestampUtc.substring(0, 19).replace('T', ' ') : '-');
+      const subjectStyleMap = {
+        Vehicle: 'audit-subject-vehicle',
+        Driver: 'audit-subject-driver',
+        Account: 'audit-subject-account',
+        Period: 'audit-subject-period',
+        System: 'audit-subject-system'
+      };
+
+      tbody.innerHTML = list.map((a, idx) => {
+        const rowId = a.id || `row-${idx}`;
+        const ts = a.formattedTimestamp
+          || (a.timestamp ? a.timestamp.substring(0, 19).replace('T', ' ') : (a.timestampUtc ? a.timestampUtc.substring(0, 19).replace('T', ' ') : '-'));
+
         let outcomeBadge = '';
         if (a.outcome === 'Failed') outcomeBadge = '<span class="badge badge-danger" style="margin-left:4px;">Failed</span>';
         else if (a.outcome === 'Denied') outcomeBadge = '<span class="badge badge-warning" style="margin-left:4px;">Denied</span>';
+        else if (a.outcome === 'Pending') outcomeBadge = '<span class="badge badge-primary" style="margin-left:4px;">Pending</span>';
 
         const sev = a.severity || 'Info';
         const sevClass = sev === 'Critical' ? 'badge-danger'
           : (sev === 'Warning' ? 'badge-warning'
             : (sev === 'Notice' ? 'badge-info' : 'badge-secondary'));
         const cat = a.category || 'System & Backups';
-        const diffHtml = (a.previousValue || a.newValue)
-          ? `<div style="font-size:0.75rem; color:var(--text-muted); margin-top:4px;"><code>${this.escapeHtml(a.previousValue || '—')}</code> &rarr; <code>${this.escapeHtml(a.newValue || '—')}</code></div>`
-          : '';
+        const subject = a.subjectTag || 'System';
+        const subjectCls = subjectStyleMap[subject] || 'audit-subject-system';
+        const summary = a.summary || a.description || `${a.action || 'Event'} on ${a.entity || 'System'}`;
+        const corrId = a.correlationId || (a.entityId ? `REF-${a.entityId}` : `EVT-${rowId}`);
+
+        const hasDiff = !!(a.previousValue || a.newValue);
+        const diffHtml = hasDiff
+          ? `<code>${this.escapeHtml(a.previousValue || '—')}</code> &rarr; <code>${this.escapeHtml(a.newValue || '—')}</code>`
+          : '<span style="color:var(--text-muted);">No field diff recorded</span>';
 
         return `
-          <tr>
-            <td style="white-space:nowrap; font-size:0.82rem;">${ts}</td>
+          <tr class="audit-main-row" onclick="FleetLedger.toggleAuditRowDetails('${this.escapeHtml(String(rowId))}', event)">
+            <td style="white-space:nowrap; font-size:0.82rem;"><code>${this.escapeHtml(ts)}</code></td>
             <td>
-              <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
+              <div style="display:flex; flex-direction:column; gap:3px; align-items:flex-start;">
                 <span class="badge ${sevClass}">${this.escapeHtml(sev)}</span>
-                <span style="font-size:0.75rem; color:var(--text-muted);">${this.escapeHtml(cat)}</span>
+                <span style="font-size:0.73rem; color:var(--text-muted);">${this.escapeHtml(cat)}</span>
               </div>
             </td>
-            <td><span class="badge badge-info">${this.escapeHtml(a.action || '')}</span>${outcomeBadge}</td>
             <td>
-              <div>${this.escapeHtml(a.entity || a.entityType || '-')} (${this.escapeHtml(a.entityId || '-')})</div>
-              <div style="font-size:0.74rem; color:var(--text-muted);">${this.escapeHtml(a.source || 'Web UI / API')}</div>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="audit-subject-badge ${subjectCls}">${this.escapeHtml(subject)}</span>
+                <span class="badge badge-info">${this.escapeHtml(a.action || '')}</span>${outcomeBadge}
+              </div>
             </td>
-            <td>
-              <strong>${this.escapeHtml(a.performedBy || 'System')}</strong>
-              <div style="font-size:0.74rem; color:var(--text-muted);">${this.escapeHtml(a.actorRole || '-')}</div>
+            <td style="max-width:420px;">
+              <div style="font-size:0.84rem; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${this.escapeHtml(summary)}">${this.escapeHtml(summary)}</div>
             </td>
-            <td>
-              <div>${this.escapeHtml(a.description || '-')}</div>
-              ${diffHtml}
+            <td style="text-align:right; white-space:nowrap;">
+              <div style="display:inline-flex; align-items:center; gap:8px;">
+                <span style="font-weight:600; font-size:0.82rem;">${this.escapeHtml(a.performedBy || 'System')}</span>
+                <button type="button" id="audit-expand-btn-${this.escapeHtml(String(rowId))}" class="btn btn-secondary btn-sm audit-expand-btn" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.toggleAuditRowDetails('${this.escapeHtml(String(rowId))}', event)">Details ▾</button>
+              </div>
+            </td>
+          </tr>
+          <tr id="audit-detail-row-${this.escapeHtml(String(rowId))}" class="audit-detail-row" style="display:none;">
+            <td colspan="5">
+              <div class="audit-detail-drawer">
+                <div>
+                  <div class="audit-detail-label">Full Description</div>
+                  <div style="color:var(--text-primary);">${this.escapeHtml(a.description || summary)}</div>
+                </div>
+                <div>
+                  <div class="audit-detail-label">Before &rarr; After Diff</div>
+                  <div>${diffHtml}</div>
+                </div>
+                <div>
+                  <div class="audit-detail-label">Actor Role &amp; Source</div>
+                  <div><strong>${this.escapeHtml(a.actorRole || '-')}</strong> &bull; ${this.escapeHtml(a.source || 'Web UI / API')}</div>
+                </div>
+                <div>
+                  <div class="audit-detail-label">Entity &amp; Reference ID</div>
+                  <div><code>${this.escapeHtml(a.entity || a.entityType || '-')} (${this.escapeHtml(a.entityId || '-')})</code> &bull; <code>${this.escapeHtml(corrId)}</code></div>
+                </div>
+              </div>
             </td>
           </tr>
         `;
@@ -882,6 +1011,7 @@
     },
 
     filterAccountingAuditLogs: async function () {
+      this._loadAuditSummaryChips();
       const p = this._buildAuditFilterParams();
       const qs = p.toString();
       const res = await fetch(qs ? `/api/audit?${qs}` : '/api/audit');
@@ -907,6 +1037,11 @@
     },
 
     resetAuditFilters: function () {
+      this._auditPresetGroup = '';
+      document.querySelectorAll('#audit-summary-chips .audit-chip').forEach(btn => {
+        btn.classList.toggle('active', (btn.dataset.auditChip || '') === '');
+      });
+      document.querySelectorAll('.audit-preset-btn').forEach(b => b.classList.remove('active'));
       ['audit-filter-from', 'audit-filter-to', 'audit-filter-user', 'audit-filter-category', 'audit-filter-severity', 'audit-filter-entity'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
@@ -929,13 +1064,13 @@
         el.style.display = 'block';
         el.innerHTML = `
           <div style="padding:12px 16px; border-radius:8px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.08); display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-            <strong style="font-size:0.86rem; color:#D97706;">âš ï¸ Compliance &amp; Renewal Alerts (${alerts.length}):</strong>
+            <strong style="font-size:0.86rem; color:#D97706;">⚠️ Compliance &amp; Renewal Alerts (${alerts.length}):</strong>
             ${alerts.map(a => {
           const bg = (a.severity === 'Expired' || a.severity === 'Critical7') ? 'rgba(239,68,68,0.16); color:#EF4444; border:1px solid rgba(239,68,68,0.4)'
             : (a.severity === 'Warning14' ? 'rgba(249,115,22,0.16); color:#EA580C; border:1px solid rgba(249,115,22,0.4)'
               : 'rgba(245,158,11,0.16); color:#D97706; border:1px solid rgba(245,158,11,0.4)');
           const lbl = a.daysRemaining < 0 ? `EXPIRED (${Math.abs(a.daysRemaining)}d ago)` : `${a.daysRemaining}d left`;
-          return `<span class="badge" style="${bg}; font-size:0.76rem; padding:3px 8px;">${this.escapeHtml(a.registrationNumber)} â€¢ ${this.escapeHtml(a.documentType)}: ${lbl} (${a.expiryDate})</span>`;
+          return `<span class="badge" style="${bg}; font-size:0.76rem; padding:3px 8px;">${this.escapeHtml(a.registrationNumber)} • ${this.escapeHtml(a.documentType)}: ${lbl} (${a.expiryDate})</span>`;
         }).join('')}
           </div>
         `;
@@ -1099,22 +1234,22 @@
           docAlertsList.innerHTML = alerts.map(a => {
             let badgeHtml = '';
             let cardBorder = 'var(--color-danger, #ef4444)';
-            let icon = 'âš ï¸';
+            let icon = '⚠️';
 
             if (a.status === 'Expired') {
-              icon = 'ðŸš¨';
+              icon = '🚨';
               badgeHtml = `<span class="badge badge-danger" style="font-size:0.72rem; font-weight:700;">EXPIRED</span>`;
               cardBorder = 'var(--color-danger, #ef4444)';
             } else if (a.status === 'Today') {
-              icon = 'ðŸš¨';
+              icon = '🚨';
               badgeHtml = `<span class="badge badge-danger" style="font-size:0.72rem; font-weight:700; animation: pulse 1.5s infinite;">EXPIRES TODAY</span>`;
               cardBorder = 'var(--color-danger, #ef4444)';
             } else if (a.status === 'TwoDays') {
-              icon = 'âš ï¸';
+              icon = '⚠️';
               badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:700; background:#ea580c; color:white;">2 DAYS LEFT</span>`;
               cardBorder = '#ea580c';
             } else { // OneWeek
-              icon = 'âš ï¸';
+              icon = '⚠️';
               badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:600;">1 WEEK LEFT</span>`;
               cardBorder = 'var(--color-warning, #f59e0b)';
             }
@@ -1277,7 +1412,7 @@
             `).join('') : `<div style="line-height:1.35; font-weight:500;">${v.currentDriverName}</div>`) : '<span style="color:var(--text-muted);">Unassigned</span>'}</td>
             <td>${v.routeName || 'Unassigned'}</td>
             <td>${v.sacco || '-'}</td>
-            <td class="num">${v.expectedDailyRemittance > 0 ? this.fmtMoney(v.expectedDailyRemittance) : '<span class="badge badge-secondary" title="Personal or Non-Revenue Vehicle â€” No daily remittance expected">KES 0 (Non-Revenue)</span>'}</td>
+            <td class="num">${v.expectedDailyRemittance > 0 ? this.fmtMoney(v.expectedDailyRemittance) : '<span class="badge badge-secondary" title="Personal or Non-Revenue Vehicle — No daily remittance expected">KES 0 (Non-Revenue)</span>'}</td>
             <td class="num">
               <strong style="color:${(v.todayRecognizedPayments || 0) >= (v.effectiveDailyTarget || v.expectedDailyRemittance) && (v.effectiveDailyTarget || v.expectedDailyRemittance) > 0 ? '#10B981' : ((v.todayRecognizedPayments || 0) > 0 ? '#3B82F6' : 'var(--text-muted)')};">
                 ${this.fmtMoney(v.todayRecognizedPayments || 0)}
@@ -1288,8 +1423,8 @@
             <td>
               <div class="table-actions" style="display:inline-flex; gap:6px; flex-wrap:nowrap; align-items:center; white-space:nowrap;">
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.viewVehicleDetails(${v.id})" title="View Details">${UI_ICONS.view}</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleOverviewModal(${v.id})" title="Vehicle 360Â° Overview">360Â°</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleMileageModal(${v.id}, '${this.escapeHtml(v.registrationNumber)}', ${v.currentOdometerKm || v.currentMileage || 0})" title="Log Weekly Mileage">ðŸ›£ï¸ km</button>
+                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleOverviewModal(${v.id})" title="Vehicle 360° Overview">360°</button>
+                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleMileageModal(${v.id}, '${this.escapeHtml(v.registrationNumber)}', ${v.currentOdometerKm || v.currentMileage || 0})" title="Log Weekly Mileage">🛣️ km</button>
                 ${this.hasPermission('fleet.manage') ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.editVehicle(${v.id})" title="Edit Vehicle">${UI_ICONS.edit}</button>
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleStatusModal(${v.id}, '${v.status}')" title="Change Status / Decommission">
                   ${v.status === 'Decommissioned' ? UI_ICONS.refresh : UI_ICONS.status}
@@ -1384,10 +1519,10 @@
             </td>
             <td data-label="Type / Exp">
               <span class="badge badge-info">${this.escapeHtml(drvType)}</span>
-              <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">${expYrs} yr${expYrs === 1 ? '' : 's'} exp${d.licenseClasses ? ' â€¢ ' + this.escapeHtml(d.licenseClasses) : ''}</div>
+              <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">${expYrs} yr${expYrs === 1 ? '' : 's'} exp${d.licenseClasses ? ' • ' + this.escapeHtml(d.licenseClasses) : ''}</div>
             </td>
             <td data-label="Route">
-              ${d.primaryRouteName ? `<span class="badge badge-secondary">ðŸ›£ï¸ ${this.escapeHtml(d.primaryRouteName)}</span>` : '<span style="color:var(--text-muted);">-</span>'}
+              ${d.primaryRouteName ? `<span class="badge badge-secondary">🛣️ ${this.escapeHtml(d.primaryRouteName)}</span>` : '<span style="color:var(--text-muted);">-</span>'}
             </td>
             <td data-label="Assigned Vehicle">${assignedVehHtml}</td>
             <td data-label="Assigned Since">${assignedSinceHtml}</td>
@@ -1497,7 +1632,7 @@
         tbody.innerHTML = list.map(r => `
           <tr>
             <td><strong>${r.routeName}</strong></td>
-            <td>${r.startingPoint} â†’ ${r.destination}</td>
+            <td>${r.startingPoint} → ${r.destination}</td>
             <td class="num">${this.fmtMoney(r.standardDailyTarget)}</td>
             <td><span class="badge badge-success">${r.status}</span></td>
             <td>
@@ -1575,7 +1710,7 @@
         const unmatchedCount = d.pendingReconciliationsCount ?? 0;
         const unmatchedAmount = d.unmatchedDepositsAmount ?? 0;
         if (unmatchedEl) {
-          unmatchedEl.textContent = `${unmatchedCount} Â· ${this.fmtMoney(unmatchedAmount)}`;
+          unmatchedEl.textContent = `${unmatchedCount} · ${this.fmtMoney(unmatchedAmount)}`;
         }
         const unmatchedBadge = document.getElementById('fin-tab-badge-unmatched');
         if (unmatchedBadge) {
@@ -2064,11 +2199,11 @@
       const urlInput = document.getElementById('bank-webhook-url');
       if (!urlInput) return;
       navigator.clipboard.writeText(urlInput.value).then(() => {
-        alert('ðŸ“‹ Webhook URL copied to clipboard!\n\nProvide this URL to your bank or payment gateway: ' + urlInput.value);
+        alert('📋 Webhook URL copied to clipboard!\n\nProvide this URL to your bank or payment gateway: ' + urlInput.value);
       }).catch(() => {
         urlInput.select();
         document.execCommand('copy');
-        alert('ðŸ“‹ Webhook URL copied to clipboard!');
+        alert('📋 Webhook URL copied to clipboard!');
       });
     },
 
@@ -2077,7 +2212,7 @@
       const account = document.getElementById('config-bank-account')?.value || '';
       localStorage.setItem('fl_bank_provider', provider);
       localStorage.setItem('fl_bank_account', account);
-      alert(`âœ… Bank API Configuration Saved!\n\nProvider: ${provider}\nAccount: ${account || 'Configured'}\n\nIncoming payment notifications sent to your Webhook URL will now be received and processed automatically.`);
+      alert(`✅ Bank API Configuration Saved!\n\nProvider: ${provider}\nAccount: ${account || 'Configured'}\n\nIncoming payment notifications sent to your Webhook URL will now be received and processed automatically.`);
       this.closeModals();
     },
 
@@ -2113,9 +2248,9 @@
 
         if (res.ok) {
           if (data.autoMatched) {
-            alert(`âœ… Payment Auto-Matched!\n\nDepositor: ${data.depositorName}\nAmount: KES ${this.fmtMoney(data.amount)}\nMatched Driver: ${data.driverName}\nAssigned Vehicle: ${data.vehicleRegistration}\n\nThe payment has been automatically credited to the driver and assigned vehicle's daily ledger.`);
+            alert(`✅ Payment Auto-Matched!\n\nDepositor: ${data.depositorName}\nAmount: KES ${this.fmtMoney(data.amount)}\nMatched Driver: ${data.driverName}\nAssigned Vehicle: ${data.vehicleRegistration}\n\nThe payment has been automatically credited to the driver and assigned vehicle's daily ledger.`);
           } else {
-            alert(`âš ï¸ Action Required!\n\nPayment of KES ${this.fmtMoney(data.amount)} received from '${data.depositorName}', but no registered driver matches this name.\n\nIt has been placed under 'Action Required' for you to assign.`);
+            alert(`⚠️ Action Required!\n\nPayment of KES ${this.fmtMoney(data.amount)} received from '${data.depositorName}', but no registered driver matches this name.\n\nIt has been placed under 'Action Required' for you to assign.`);
           }
           await this.loadBankRecon();
           if (this.loadRemittances) this.loadRemittances();
@@ -2147,7 +2282,7 @@
       const filterBadge = document.getElementById('recon-current-filter-badge');
       const clearBtn = document.getElementById('recon-clear-filter-btn');
       if (filterBadge) {
-        filterBadge.textContent = status ? (status === 'NeedsReview' ? 'âš ï¸ Action Required' : (status === 'AutoReconciled' ? 'âœ… Auto-Matched' : status)) : 'All Payments';
+        filterBadge.textContent = status ? (status === 'NeedsReview' ? '⚠️ Action Required' : (status === 'AutoReconciled' ? '✅ Auto-Matched' : status)) : 'All Payments';
       }
       if (clearBtn) {
         clearBtn.style.display = status ? 'inline-block' : 'none';
@@ -2279,7 +2414,7 @@
         }
 
         if (!list || list.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:28px; color:var(--text-muted); font-size:0.9rem;">No bank payments found. Use <strong>âš¡ Test Bank API Payment</strong> to simulate an incoming bank transaction.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:28px; color:var(--text-muted); font-size:0.9rem;">No bank payments found. Use <strong>⚡ Test Bank API Payment</strong> to simulate an incoming bank transaction.</td></tr>';
           return;
         }
 
@@ -2294,27 +2429,27 @@
 
           const driverHtml = driver
             ? `<strong>${this.escapeHtml(driver)}</strong>`
-            : `<span style="color:#EF4444; font-size:0.8rem; font-weight:600;">âš ï¸ Unmatched</span>`;
+            : `<span style="color:#EF4444; font-size:0.8rem; font-weight:600;">⚠️ Unmatched</span>`;
 
           const vehicleHtml = vehicle
             ? `<code>${this.escapeHtml(vehicle)}</code>`
             : `<span style="color:var(--text-muted); font-size:0.8rem;">-</span>`;
 
           const statusBadge = isMatched
-            ? `<span class="badge badge-success">âœ… Auto-Matched &amp; Credited</span>`
-            : (isActionNeeded ? `<span class="badge badge-warning">âš ï¸ Action Required</span>` : `<span class="badge ${this.getReconBadgeClass(t.status)}">${this.formatReconStatus(t.status)}</span>`);
+            ? `<span class="badge badge-success">✅ Auto-Matched &amp; Credited</span>`
+            : (isActionNeeded ? `<span class="badge badge-warning">⚠️ Action Required</span>` : `<span class="badge ${this.getReconBadgeClass(t.status)}">${this.formatReconStatus(t.status)}</span>`);
 
           let actions = isActionNeeded ? '<span class="badge badge-warning">Needs Review</span>' : '-';
           if (isActionNeeded && this.hasPermission('financial.reconcile')) {
-            actions = `<button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.8rem; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; font-weight:600;" onclick="FleetLedger.openCandidateReview(${t.id})" title="Inspect deposit, identify driver, verify vehicle, and confirm allocation">ðŸ” Review &amp; Match</button>`;
+            actions = `<button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.8rem; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; font-weight:600;" onclick="FleetLedger.openCandidateReview(${t.id})" title="Inspect deposit, identify driver, verify vehicle, and confirm allocation">🔍 Review &amp; Match</button>`;
           } else if (isMatched) {
             const targetId = t.paymentId || t.id;
             const targetType = t.paymentId ? 'Payment' : 'BankTransaction';
             actions = `
               <div style="display:flex; align-items:center; gap:6px;">
-                <span style="color:#10B981; font-size:0.82rem; font-weight:600;">âœ“ In Ledger</span>
+                <span style="color:#10B981; font-size:0.82rem; font-weight:600;">✓ In Ledger</span>
                 <button type="button" class="btn btn-secondary" data-perm-any="financial.reverse_allocation,financial.initiate_high_risk" style="padding:3px 8px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openReversalModal('${targetType}', ${targetId}, { ref: '${this.escapeHtml(t.externalTransactionReference || 'TX-' + t.id)}', entity: '${this.escapeHtml(depositor)} (${this.escapeHtml(vehicle || 'Unassigned')})', amount: ${t.amount || 0}, eligibleAmount: ${t.amount || 0} })" title="Reverse payment receipt &amp; cascade to allocations">
-                  ðŸš« Reverse
+                  🚫 Reverse
                 </button>
               </div>
             `;
@@ -2419,10 +2554,10 @@
           const actionBtn = isAct
             ? `<div style="display:flex; gap:6px; align-items:center;">
                  <button type="button" class="btn btn-secondary" style="padding:4px 8px; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px;" onclick="FleetLedger.openReallocateModal(${a.id}, '${a.vehicleRegistration || ''}', ${a.allocatedAmount}, '${a.remittanceDate ? a.remittanceDate.substring(0, 10) : ''}', '${a.sourceReference || ''}')" title="Reassign to another date (e.g. yesterday)">
-                   ðŸ”„ Move Date
+                   🔄 Move Date
                  </button>
                  <button type="button" class="btn btn-secondary" style="padding:4px 8px; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openReversalModal('PaymentAllocation', ${a.id}, { ref: '${a.sourceReference || 'ALLOC-' + a.id}', entity: '${a.vehicleRegistration || 'Vehicle'} (${a.remittanceDate ? a.remittanceDate.substring(0, 10) : ''})', amount: ${a.allocatedAmount}, eligibleAmount: ${a.allocatedAmount} })" title="Financially reverse this allocation (restores unallocated balance)">
-                   ðŸš« Reverse
+                   🚫 Reverse
                  </button>
                </div>`
             : `<span style="color:var(--text-muted); font-size:0.75rem;">${a.status || 'Reversed'}</span>`;
@@ -2538,9 +2673,9 @@
           if (isActive && (canPayExpense || canReverseExpense)) {
             actions = `
               <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                ${isCreditUnpaid ? `<button type="button" class="btn btn-primary" style="padding:3px 10px; font-size:0.75rem;" onclick="FleetLedger.openSettleExpenseModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.description || '')}')" title="Pay this unpaid Credit bill">ðŸ’³ Pay Bill</button>` : ''}
+                ${isCreditUnpaid ? `<button type="button" class="btn btn-primary" style="padding:3px 10px; font-size:0.75rem;" onclick="FleetLedger.openSettleExpenseModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.description || '')}')" title="Pay this unpaid Credit bill">💳 Pay Bill</button>` : ''}
                 <button type="button" class="btn btn-secondary" style="padding:3px 10px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openExpenseReversalModeModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.category || '')}', '${this.escapeHtml(e.vehicleRegistration || 'Fleet General')}')" title="Guided cancel, reverse, or supplier refund">
-                  ðŸš« Reverse / Refund
+                  🚫 Reverse / Refund
                 </button>
               </div>
             `;
@@ -2582,7 +2717,7 @@
 
         tbody.innerHTML = list.map(m => {
           const svcType = m.maintenanceType || m.serviceType || 'Service';
-          const desc = m.description ? ` <span style="color:var(--text-muted); font-size:0.8rem;">â€” ${this.escapeHtml(m.description)}</span>` : '';
+          const desc = m.description ? ` <span style="color:var(--text-muted); font-size:0.8rem;">— ${this.escapeHtml(m.description)}</span>` : '';
           const odo = m.mileage ?? m.odometerAtService ?? 0;
           const garage = m.garage || m.garageOrVendor || '-';
           const totalCost = m.cost ?? m.totalCost ?? 0;
@@ -2796,11 +2931,11 @@
 
         const revSub = document.getElementById('report-revenue-sub');
         if (revSub) {
-          revSub.textContent = `Expected: ${this.fmtMoney(totalExpected)} â€¢ Arrears: ${this.fmtMoney(totalArrears)}`;
+          revSub.textContent = `Expected: ${this.fmtMoney(totalExpected)} • Arrears: ${this.fmtMoney(totalArrears)}`;
         }
         const expSub = document.getElementById('report-expenses-sub');
         if (expSub) {
-          expSub.textContent = `Vehicle Direct: ${this.fmtMoney(vehDirectExp)} â€¢ Fleet General: ${this.fmtMoney(fleetGenExp)}`;
+          expSub.textContent = `Vehicle Direct: ${this.fmtMoney(vehDirectExp)} • Fleet General: ${this.fmtMoney(fleetGenExp)}`;
         }
         const marginSub = document.getElementById('report-margin-sub');
         if (marginSub) {
@@ -3197,6 +3332,7 @@
 
     loadAudit: async function () {
       try {
+        this._loadAuditSummaryChips();
         this.loadWebhookAuditLogs();
         const qs = this._buildAuditFilterParams().toString();
         const res = await fetch(qs ? `/api/audit?${qs}` : '/api/audit');
@@ -3857,7 +3993,7 @@
           const routeSel = document.getElementById('veh-route');
           if (routeSel) {
             routeSel.innerHTML = '<option value="">-- None (Unassigned) --</option>' +
-              routes.map(r => `<option value="${r.id}">${r.routeName} (${r.startingPoint} â†’ ${r.destination})</option>`).join('');
+              routes.map(r => `<option value="${r.id}">${r.routeName} (${r.startingPoint} → ${r.destination})</option>`).join('');
           }
         }
       } catch (err) {
@@ -3901,7 +4037,7 @@
             if (rRes.ok) {
               const routes = await rRes.json();
               routeSel.innerHTML = '<option value="">-- None (Unassigned) --</option>' +
-                routes.map(r => `<option value="${r.id}">${r.routeName} (${r.startingPoint} â†’ ${r.destination})</option>`).join('');
+                routes.map(r => `<option value="${r.id}">${r.routeName} (${r.startingPoint} → ${r.destination})</option>`).join('');
             }
           } catch (e) {
             console.error("Failed to load routes", e);
@@ -4294,7 +4430,7 @@
       if (!res.ok) return;
       const st = await res.json();
       const title = document.getElementById('ds-modal-title');
-      if (title) title.textContent = `Driver Statement â€” ${st.driverName} (${st.phoneNumber})`;
+      if (title) title.textContent = `Driver Statement — ${st.driverName} (${st.phoneNumber})`;
       document.getElementById('ds-kpi-shifts').textContent = `${st.shiftsWorked} / ${st.publicHolidaysCount} / ${st.daysOffCount}`;
       document.getElementById('ds-kpi-target').textContent = this.fmtMoney(st.totalIndicativeTarget);
       document.getElementById('ds-kpi-paid').textContent = this.fmtMoney(st.totalRemittancesCollected);
@@ -4304,7 +4440,7 @@
       if (sBody) {
         sBody.innerHTML = (st.shifts || []).length === 0
           ? '<tr><td colspan="6" style="text-align:center; color:var(--text-muted);">No shifts in period.</td></tr>'
-          : st.shifts.map(s => `<tr><td>${(s.date || '').substring(0, 10)}</td><td>${this.escapeHtml(s.vehicleRegistration)}</td><td>${this.escapeHtml(s.shiftType)}</td><td>${s.isPublicHoliday ? `ðŸŸ¡ ${this.escapeHtml(s.publicHolidayName || 'Holiday')}` : this.escapeHtml(s.status)}</td><td class="num">${this.fmtMoney(s.indicativeTarget)}</td><td class="num">${this.fmtMoney(s.remittedAmount)}</td></tr>`).join('');
+          : st.shifts.map(s => `<tr><td>${(s.date || '').substring(0, 10)}</td><td>${this.escapeHtml(s.vehicleRegistration)}</td><td>${this.escapeHtml(s.shiftType)}</td><td>${s.isPublicHoliday ? `🟡 ${this.escapeHtml(s.publicHolidayName || 'Holiday')}` : this.escapeHtml(s.status)}</td><td class="num">${this.fmtMoney(s.indicativeTarget)}</td><td class="num">${this.fmtMoney(s.remittedAmount)}</td></tr>`).join('');
       }
       const lBody = document.getElementById('ds-loans-body');
       if (lBody) {
@@ -5083,7 +5219,7 @@
         const detail = await res.json();
         const r = detail.remittance;
 
-        document.getElementById('remit-modal-title').textContent = `Remittance Details â€” ${r.vehicleRegistration}`;
+        document.getElementById('remit-modal-title').textContent = `Remittance Details — ${r.vehicleRegistration}`;
         document.getElementById('adjust-remit-id').value = r.id;
         document.getElementById('adjust-amount').value = '';
         document.getElementById('adjust-reason').value = '';
@@ -5093,11 +5229,11 @@
         const deficit = r.outstandingDeficit || 0;
         const isPaid = deficit <= 0 && paid > 0;
         const statusBadge = isPaid
-          ? `<span class="badge badge-success" style="font-size:0.8rem; padding:4px 10px;">âœ… Fully Paid</span>`
+          ? `<span class="badge badge-success" style="font-size:0.8rem; padding:4px 10px;">✅ Fully Paid</span>`
           : deficit > 0 && paid > 0
-            ? `<span class="badge badge-warning" style="font-size:0.8rem; padding:4px 10px;">âš ï¸ Underpaid</span>`
+            ? `<span class="badge badge-warning" style="font-size:0.8rem; padding:4px 10px;">⚠️ Underpaid</span>`
             : deficit > 0
-              ? `<span class="badge badge-danger" style="font-size:0.8rem; padding:4px 10px;">â³ Unpaid</span>`
+              ? `<span class="badge badge-danger" style="font-size:0.8rem; padding:4px 10px;">⏳ Unpaid</span>`
               : `<span class="badge badge-secondary" style="font-size:0.8rem; padding:4px 10px;">Exempted</span>`;
 
         const summaryBox = document.getElementById('remit-summary-container');
@@ -5148,7 +5284,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:var(--bg-card); border:1px solid var(--border-color); border-radius:8px; margin-bottom:8px; gap:12px; flex-wrap:wrap;">
               <div style="display:flex; align-items:center; gap:12px;">
                 <div style="width:38px; height:38px; border-radius:8px; background:rgba(16, 185, 129, 0.12); color:#10B981; display:flex; align-items:center; justify-content:center; font-size:1.2rem; flex-shrink:0;">
-                  ðŸ’µ
+                  💵
                 </div>
                 <div>
                   <div style="display:flex; align-items:center; gap:8px;">
@@ -5164,10 +5300,10 @@
               <div style="display:flex; gap:6px; align-items:center;">
                 ${isActive ? `
                   <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.8rem; padding:6px 12px; display:inline-flex; align-items:center; gap:6px; font-weight:500;" onclick="FleetLedger.closeModals(); FleetLedger.openReallocateModal(${a.allocationId || a.id}, '${r.vehicleRegistration || ''}', ${a.allocatedAmount}, '${r.remittanceDate.substring(0, 10)}', '${sourceLabel}')" title="Move this payment to yesterday or another date">
-                    ðŸ”„ Move Date
+                    🔄 Move Date
                   </button>
                   <button type="button" class="btn btn-danger btn-sm" style="font-size:0.8rem; padding:6px 12px; display:inline-flex; align-items:center; gap:6px; font-weight:500; background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);" onclick="FleetLedger.openReversalModal('PaymentAllocation', ${a.allocationId || a.id}, { ref: '${sourceLabel} (#${a.allocationId || a.id})', entity: '${r.vehicleRegistration || 'Vehicle'} (${r.remittanceDate.substring(0, 10)})', amount: ${a.allocatedAmount}, eligibleAmount: ${a.allocatedAmount} })" title="Financially reverse this allocation (restores unallocated balance)">
-                    ðŸš« Reverse
+                    🚫 Reverse
                   </button>
                 ` : (a.status === 'Reversed' ? '<span class="badge badge-secondary" style="font-size:0.75rem;">Reversed</span>' : '<span style="font-size:0.8rem; color:var(--text-muted);">Reassigned</span>')}
               </div>
@@ -5178,7 +5314,7 @@
           if (countSpan) countSpan.textContent = '0 payments';
           allocContainer.innerHTML = `
             <div style="text-align:center; padding:20px 16px; background:var(--bg-card); border:1px dashed var(--border-color); border-radius:8px; color:var(--text-muted);">
-              <div style="font-size:1.6rem; margin-bottom:4px;">ðŸ“­</div>
+              <div style="font-size:1.6rem; margin-bottom:4px;">📭</div>
               <div style="font-weight:600; font-size:0.9rem; color:var(--text-primary);">No payments credited for this shift yet</div>
               <div style="font-size:0.8rem; margin-top:2px;">Bank deposits and M-Pesa receipts matching this driver/vehicle will appear here.</div>
             </div>
@@ -5339,7 +5475,7 @@
           <div class="shift-row-target-preview" style="font-size:0.84rem; font-weight:700; color:var(--color-primary); padding:5px 4px;">KES 0</div>
         </div>
         <div style="padding-top:16px;">
-          <button type="button" class="btn btn-icon-subtle" onclick="this.closest('.shift-row').remove(); FleetLedger.recalculateShiftConfigTotals();" title="Remove" style="color:#EF4444;">âœ•</button>
+          <button type="button" class="btn btn-icon-subtle" onclick="this.closest('.shift-row').remove(); FleetLedger.recalculateShiftConfigTotals();" title="Remove" style="color:#EF4444;">✕</button>
         </div>
       `;
 
@@ -5627,7 +5763,7 @@
 
         const metaEl = document.getElementById('dh-driver-meta');
         if (metaEl) {
-          metaEl.textContent = `Phone: ${data.driverPhoneNumber} â€¢ Current Matatu: ${data.activeVehicleRegistration || 'Unassigned'}`;
+          metaEl.textContent = `Phone: ${data.driverPhoneNumber} • Current Matatu: ${data.activeVehicleRegistration || 'Unassigned'}`;
         }
 
         const routineLabel = document.getElementById('dh-routine-day-label');
@@ -5715,22 +5851,22 @@
           borderColor = 'rgba(245, 158, 11, 0.55)';
           badgeBg = 'rgba(245, 158, 11, 0.16)';
           badgeColor = '#D97706';
-          badgeText = `ðŸŸ¡ ${day.publicHolidayName || 'Holiday'}`;
-          subText = `${day.status === 'Scheduled' || day.status === 'Worked' ? 'Working â€¢ ' : ''}KES 0 Target`;
+          badgeText = `🟡 ${day.publicHolidayName || 'Holiday'}`;
+          subText = `${day.status === 'Scheduled' || day.status === 'Worked' ? 'Working • ' : ''}KES 0 Target`;
         } else if (day.status === 'Worked') {
           borderColor = 'rgba(16, 185, 129, 0.4)';
           badgeBg = 'rgba(16, 185, 129, 0.15)';
           badgeColor = '#10B981';
-          const shiftSuffix = day.shiftType && day.shiftType !== 'FullDay' ? ` â€¢ ${day.shiftType}` : '';
+          const shiftSuffix = day.shiftType && day.shiftType !== 'FullDay' ? ` • ${day.shiftType}` : '';
           badgeText = (day.vehicleRegistration || 'Worked') + shiftSuffix;
           subText = `Target: ${this.fmtMoney(day.expectedRemittance)}`;
         } else if (day.status === 'Scheduled') {
           borderColor = 'rgba(16, 185, 129, 0.28)';
           badgeBg = 'rgba(16, 185, 129, 0.1)';
           badgeColor = '#10B981';
-          const shiftSuffix = day.shiftType && day.shiftType !== 'FullDay' ? ` â€¢ ${day.shiftType}` : '';
+          const shiftSuffix = day.shiftType && day.shiftType !== 'FullDay' ? ` • ${day.shiftType}` : '';
           badgeText = (day.vehicleRegistration || 'Scheduled') + shiftSuffix;
-          subText = `Scheduled â€¢ ${this.fmtMoney(day.expectedRemittance)}`;
+          subText = `Scheduled • ${this.fmtMoney(day.expectedRemittance)}`;
         } else if (day.status === 'RoutineDayOff') {
           borderColor = 'rgba(139, 92, 246, 0.4)';
           badgeBg = 'rgba(139, 92, 246, 0.15)';
@@ -5753,14 +5889,14 @@
           borderColor = 'rgba(239, 68, 68, 0.4)';
           badgeBg = 'rgba(239, 68, 68, 0.15)';
           badgeColor = '#EF4444';
-          badgeText = 'âš ï¸ Grounded';
+          badgeText = '⚠️ Grounded';
           subText = day.occurrenceReason || 'Vehicle Downtime';
         }
 
         const todayIndicator = isToday ? '<span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--color-primary); margin-left:4px;"></span>' : '';
 
         html += `
-          <div class="calendar-day-tile" onclick="FleetLedger.inspectCalendarDay('${day.date}')" style="min-width:0; overflow:hidden; min-height:76px; padding:6px 8px; background:${cardBg}; border:1px solid ${borderColor}; border-radius:6px; cursor:pointer; transition:transform 0.15s ease, box-shadow 0.15s ease; display:flex; flex-direction:column; justify-content:space-between; text-align:left;" title="${this.escapeHtml(badgeText)}${subText ? ' â€” ' + this.escapeHtml(subText) : ''}">
+          <div class="calendar-day-tile" onclick="FleetLedger.inspectCalendarDay('${day.date}')" style="min-width:0; overflow:hidden; min-height:76px; padding:6px 8px; background:${cardBg}; border:1px solid ${borderColor}; border-radius:6px; cursor:pointer; transition:transform 0.15s ease, box-shadow 0.15s ease; display:flex; flex-direction:column; justify-content:space-between; text-align:left;" title="${this.escapeHtml(badgeText)}${subText ? ' — ' + this.escapeHtml(subText) : ''}">
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <span style="font-weight:700; font-size:0.85rem; color:var(--text-primary);">${day.day}${todayIndicator}</span>
               <span style="font-size:0.68rem; color:var(--text-muted);">${day.dayOfWeek.substring(0, 3)}</span>
@@ -5796,44 +5932,44 @@
       const driverId = this._currentDriverHistoryData.driverId;
       const driverName = this._currentDriverHistoryData.driverName;
 
-      let icon = 'ðŸ“…';
+      let icon = '📅';
       let title = `${dayData.dayOfWeek}, ${dayData.date}`;
       let sub = '';
       let actions = '';
 
       if (dayData.status === 'Worked' || dayData.status === 'Scheduled') {
-        icon = 'ðŸŸ¢';
+        icon = '🟢';
         const stateWord = dayData.status === 'Scheduled' ? 'Scheduled on' : 'Working on';
-        sub = `${stateWord} ${dayData.vehicleRegistration || 'Vehicle'} â€¢ Target: ${this.fmtMoney(dayData.expectedRemittance)} â€¢ Shift: ${dayData.shiftType || 'FullDay'}`;
+        sub = `${stateWord} ${dayData.vehicleRegistration || 'Vehicle'} • Target: ${this.fmtMoney(dayData.expectedRemittance)} • Shift: ${dayData.shiftType || 'FullDay'}`;
         actions = `
           <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openChangeDriverDayShift('${dateStr}')">
-            âœï¸ Change Shift Type
+            ✏️ Change Shift Type
           </button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${driverId}, '${dateStr}')">
-            â˜• Grant Day Off
+            ☕ Grant Day Off
           </button>
         `;
       } else if (dayData.status === 'RoutineDayOff' || dayData.status === 'SwappedDayOff' || dayData.status === 'AdHocDayOff') {
-        icon = 'ðŸŸ£';
-        sub = `Approved Day Off (${dayData.status === 'RoutineDayOff' ? 'Weekly Routine' : (dayData.status === 'SwappedDayOff' ? 'Swapped for this week' : 'Ad-Hoc Approved')}) â€¢ Remittance Target Exempted`;
+        icon = '🟣';
+        sub = `Approved Day Off (${dayData.status === 'RoutineDayOff' ? 'Weekly Routine' : (dayData.status === 'SwappedDayOff' ? 'Swapped for this week' : 'Ad-Hoc Approved')}) • Remittance Target Exempted`;
         actions = `
           <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openSwapDayOffModal(${driverId}, '${dateStr}')">
-            ðŸ”„ Swap Rest Day
+            🔄 Swap Rest Day
           </button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.cancelDriverDayOff(${driverId}, '${dateStr}')" style="color:var(--color-danger);">
             Restore Duty
           </button>
         `;
       } else if (dayData.status === 'VehicleDowntime') {
-        icon = 'ðŸ”´';
-        sub = `Vehicle Grounded: ${dayData.occurrenceReason || 'Breakdown / Maintenance'} â€¢ Remittance Target Exempted`;
+        icon = '🔴';
+        sub = `Vehicle Grounded: ${dayData.occurrenceReason || 'Breakdown / Maintenance'} • Remittance Target Exempted`;
         actions = `
           <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${driverId}, '${dateStr}')">
             Set Approved Day Off
           </button>
         `;
       } else {
-        icon = 'âšª';
+        icon = '⚪';
         sub = `No scheduled shift recorded on ${dateStr}.`;
         actions = `
           <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${driverId}, '${dateStr}')">
@@ -5887,7 +6023,7 @@
             statusBadge = `<span class="badge" style="background:rgba(236, 72, 153, 0.15); color:#EC4899; border:1px solid rgba(236, 72, 153, 0.3);">Approved Day Off</span>`;
           }
         } else if (item.isVehicleOffRoad) {
-          statusBadge = `<span class="badge" style="background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);">âš ï¸ Grounded / Downtime</span>`;
+          statusBadge = `<span class="badge" style="background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);">⚠️ Grounded / Downtime</span>`;
         } else if (item.scheduleStatus === 'Completed') {
           statusBadge = `<span class="badge badge-success">Completed</span>`;
         } else if (item.scheduleStatus === 'Cancelled') {
@@ -5898,7 +6034,7 @@
 
         let detailsText = item.notes || '-';
         if (item.occurrenceReason) {
-          detailsText = `<strong style="color:#EF4444;">âš ï¸ ${item.occurrenceReason}</strong>` + (item.notes ? `<br><small style="color:var(--text-muted);">${item.notes}</small>` : '');
+          detailsText = `<strong style="color:#EF4444;">⚠️ ${item.occurrenceReason}</strong>` + (item.notes ? `<br><small style="color:var(--text-muted);">${item.notes}</small>` : '');
         }
 
         let remText = '';
@@ -5913,7 +6049,7 @@
           actionButtons = `
             <div style="display:flex; justify-content:flex-end; gap:6px;">
               <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openSwapDayOffModal(${data.driverId}, '${dateStr}')" title="Swap this rest day for another day this week" style="font-size:0.75rem; padding:3px 8px;">
-                ðŸ”„ Swap Day
+                🔄 Swap Day
               </button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.cancelDriverDayOff(${data.driverId}, '${dateStr}')" title="Cancel rest day and restore driver to duty" style="font-size:0.75rem; padding:3px 8px; color:var(--color-danger);">
                 Restore Duty
@@ -5924,7 +6060,7 @@
           actionButtons = `
             <div style="display:flex; justify-content:flex-end; gap:6px;">
               <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openEditShiftModal(${item.shiftId})" title="Change shift type (Full Day, Half Day, Morning, Evening...)" style="font-size:0.75rem; padding:3px 8px;">
-                âœï¸ Change Shift
+                ✏️ Change Shift
               </button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${data.driverId}, '${dateStr}')" title="Give driver day off on this date" style="font-size:0.75rem; padding:3px 8px;">
                 Set Day Off
@@ -6367,7 +6503,7 @@
       }
       if (hintEl) {
         const targetLabel = exemptTarget ? 'Exempts Daily Target (KES 0)' : 'Custom / Reduced Daily Target';
-        hintEl.textContent = `Default policy for this type: ${targetLabel} â€¢ Vehicle Status â†’ ${vehicleStatus}`;
+        hintEl.textContent = `Default policy for this type: ${targetLabel} • Vehicle Status → ${vehicleStatus}`;
       }
     },
 
@@ -6616,10 +6752,10 @@
                ${this.escapeHtml(inc.startDayOfWeek)} &bull; <span class="badge badge-secondary" style="font-size:0.68rem; padding:1px 6px;">1 Day</span>
                ${inc.isActiveToday ? ' &bull; <strong style="color:#F59E0B;">Today</strong>' : ''}
              </div>`
-          : `<div><strong>${this.escapeHtml(inc.startDate)}</strong> <span style="color:var(--text-muted);">â†’</span> <strong>${this.escapeHtml(inc.endDate)}</strong></div>
+          : `<div><strong>${this.escapeHtml(inc.startDate)}</strong> <span style="color:var(--text-muted);">→</span> <strong>${this.escapeHtml(inc.endDate)}</strong></div>
              <div style="font-size:0.75rem; color:var(--text-muted); margin-top:3px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                <span class="badge badge-info" style="font-size:0.7rem; padding:1px 7px; font-weight:700;">${inc.daysCount} Days</span>
-               <span>${this.escapeHtml(inc.startDayOfWeek.substring(0, 3))} â€“ ${this.escapeHtml(inc.endDayOfWeek.substring(0, 3))}</span>
+               <span>${this.escapeHtml(inc.startDayOfWeek.substring(0, 3))} – ${this.escapeHtml(inc.endDayOfWeek.substring(0, 3))}</span>
                ${inc.isActiveToday ? '<span class="badge badge-warning" style="font-size:0.68rem; padding:1px 6px;">Active Today</span>' : ''}
              </div>`;
 
@@ -6630,8 +6766,8 @@
              <div style="font-size:0.72rem; color:#F59E0B; margin-top:2px;">Waived: -${this.fmtMoney(inc.totalExemptedAmount)}</div>`;
 
         const impactBadge = inc.isFullExemption
-          ? `<span class="badge badge-danger" style="font-size:0.74rem;">ðŸ”´ Grounded (${inc.daysCount}d) &bull; Target Waived</span>`
-          : `<span class="badge badge-warning" style="font-size:0.74rem;">ðŸŸ  Partial (${inc.daysCount}d) &bull; Target Reduced</span>`;
+          ? `<span class="badge badge-danger" style="font-size:0.74rem;">🔴 Grounded (${inc.daysCount}d) &bull; Target Waived</span>`
+          : `<span class="badge badge-warning" style="font-size:0.74rem;">🟠 Partial (${inc.daysCount}d) &bull; Target Reduced</span>`;
 
         const driverCell = inc.driverId
           ? `<button type="button" class="btn-link" onclick="FleetLedger.viewDriverDetails(${inc.driverId})" style="padding:0; background:none; border:none; color:var(--color-primary); font-weight:600; cursor:pointer; text-decoration:underline;">${this.escapeHtml(inc.driverName)}</button>`
@@ -6662,7 +6798,7 @@
             <td data-label="Actions" style="text-align:right;">
               <div class="table-actions" style="display:inline-flex; gap:6px; align-items:center; justify-content:flex-end; white-space:nowrap;">
                 <button type="button" class="btn btn-primary btn-sm" style="font-size:0.76rem; padding:5px 11px; display:inline-flex; align-items:center; gap:5px;" onclick="FleetLedger.viewVehicleOccurrenceDetails('${inc.incidentId}')" title="View full incident details and affected daily breakdown">
-                  ðŸ‘ï¸ View
+                  👁️ View
                 </button>
                 <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.76rem; padding:5px 10px;" onclick="FleetLedger.restoreVehicleOccurrenceIncident('${inc.incidentId}')" title="Restore entire incident to active service">
                   Restore
@@ -6695,7 +6831,7 @@
       const activeBadge = document.getElementById('voc-detail-active-badge');
       const subtitleEl = document.getElementById('voc-detail-subtitle');
 
-      if (titleEl) titleEl.textContent = `${inc.vehicleRegistration} â€” ${inc.occurrenceType}`;
+      if (titleEl) titleEl.textContent = `${inc.vehicleRegistration} — ${inc.occurrenceType}`;
       if (statusBadge) {
         statusBadge.textContent = inc.vehicleStatus || 'UnderMaintenance';
         statusBadge.className = inc.vehicleStatus === 'Active' ? 'badge badge-success' : 'badge badge-warning';
@@ -6704,7 +6840,7 @@
         activeBadge.style.display = inc.isActiveToday ? 'inline-block' : 'none';
       }
       if (subtitleEl) {
-        subtitleEl.textContent = `${inc.vehicleMakeModel || 'Fleet Vehicle'} â€¢ ${inc.daysCount === 1 ? inc.startDate : `${inc.startDate} to ${inc.endDate}`} (${inc.daysCount} ${inc.daysCount === 1 ? 'Day' : 'Days'})`;
+        subtitleEl.textContent = `${inc.vehicleMakeModel || 'Fleet Vehicle'} • ${inc.daysCount === 1 ? inc.startDate : `${inc.startDate} to ${inc.endDate}`} (${inc.daysCount} ${inc.daysCount === 1 ? 'Day' : 'Days'})`;
       }
 
       const durEl = document.getElementById('voc-detail-duration');
@@ -6719,9 +6855,9 @@
       const daysBadge = document.getElementById('voc-detail-days-badge');
 
       if (durEl) durEl.textContent = `${inc.daysCount} ${inc.daysCount === 1 ? 'Day' : 'Days'}`;
-      if (datesEl) datesEl.textContent = inc.daysCount === 1 ? `${inc.startDate} (${inc.startDayOfWeek})` : `${inc.startDate} â†’ ${inc.endDate}`;
+      if (datesEl) datesEl.textContent = inc.daysCount === 1 ? `${inc.startDate} (${inc.startDayOfWeek})` : `${inc.startDate} → ${inc.endDate}`;
       if (drvEl) drvEl.textContent = inc.driverName || 'Unassigned';
-      if (impEl) impEl.textContent = inc.isFullExemption ? 'Off-Road (Grounded â€¢ Target Waived)' : 'Partial Shift (Target Reduced)';
+      if (impEl) impEl.textContent = inc.isFullExemption ? 'Off-Road (Grounded • Target Waived)' : 'Partial Shift (Target Reduced)';
       if (stdEl) stdEl.textContent = this.fmtMoney(inc.totalStandardTarget);
       if (adjEl) adjEl.textContent = `Adjusted Target: ${this.fmtMoney(inc.totalAdjustedTarget)}`;
       if (exmEl) exmEl.textContent = this.fmtMoney(inc.totalExemptedAmount);
@@ -6765,8 +6901,8 @@
       if (daysTbody) {
         daysTbody.innerHTML = (inc.days || []).map(day => {
           const dayStatusBadge = day.isFullExemption
-            ? '<span class="badge badge-danger" style="font-size:0.72rem;">ðŸ”´ Grounded (Target Exempted)</span>'
-            : `<span class="badge badge-warning" style="font-size:0.72rem;">ðŸŸ  ${this.escapeHtml(day.shiftStatus || 'Reduced Shift')}</span>`;
+            ? '<span class="badge badge-danger" style="font-size:0.72rem;">🔴 Grounded (Target Exempted)</span>'
+            : `<span class="badge badge-warning" style="font-size:0.72rem;">🟠 ${this.escapeHtml(day.shiftStatus || 'Reduced Shift')}</span>`;
 
           const dayDriverCell = day.driverId
             ? `<button type="button" class="btn-link" onclick="FleetLedger.viewDriverDetails(${day.driverId})" style="padding:0; background:none; border:none; color:var(--color-primary); font-weight:600; cursor:pointer; text-decoration:underline;">${this.escapeHtml(day.driverName)}</button>`
@@ -6890,7 +7026,7 @@
         ? inc.startDate
         : `${inc.startDate} to ${inc.endDate} (${inc.daysCount} days)`;
 
-      if (!confirm(`Restore ${inc.vehicleRegistration} to active service for ${periodLabel}?\n\nThis will:\nâ€¢ Restore standard daily remittance targets across all ${inc.daysCount} day(s)\nâ€¢ Restore the assigned driver's shift schedule back to normal duty\nâ€¢ Set the vehicle status back to Active`)) {
+      if (!confirm(`Restore ${inc.vehicleRegistration} to active service for ${periodLabel}?\n\nThis will:\n• Restore standard daily remittance targets across all ${inc.daysCount} day(s)\n• Restore the assigned driver's shift schedule back to normal duty\n• Set the vehicle status back to Active`)) {
         return;
       }
 
@@ -6918,7 +7054,7 @@
     },
 
     restoreVehicleOccurrence: async function (remittanceId, vehicleReg, dateStr) {
-      if (!confirm(`Restore ${vehicleReg} to active service on ${dateStr}?\n\nThis will:\nâ€¢ Restore the vehicle's standard daily remittance target\nâ€¢ Restore the assigned driver's shift back to normal duty\nâ€¢ Set the vehicle status back to Active`)) {
+      if (!confirm(`Restore ${vehicleReg} to active service on ${dateStr}?\n\nThis will:\n• Restore the vehicle's standard daily remittance target\n• Restore the assigned driver's shift back to normal duty\n• Set the vehicle status back to Active`)) {
         return;
       }
 
@@ -7218,7 +7354,7 @@
       const vehicleId = parseInt(document.getElementById('shift-form-vehicle')?.value);
 
       if (type === 'DayOff' || status === 'DayOff') {
-        hintEl.textContent = 'Day Off â€¢ Target Portion: KES 0 (0%)';
+        hintEl.textContent = 'Day Off • Target Portion: KES 0 (0%)';
         return;
       }
 
@@ -7429,8 +7565,8 @@
 
       const exemptTarget = confirm(
         'Do you also want to exempt the vehicle payment target for this day?\n\n' +
-        'â€¢ Click OK: Vehicle is grounded (Target set to KES 0 / Exempted, no arrears accrued).\n' +
-        'â€¢ Click Cancel: Keep payment target intact (e.g. if a relief driver will operate it).'
+        '• Click OK: Vehicle is grounded (Target set to KES 0 / Exempted, no arrears accrued).\n' +
+        '• Click Cancel: Keep payment target intact (e.g. if a relief driver will operate it).'
       );
 
       try {
@@ -7545,7 +7681,7 @@
         const headingEl = document.getElementById('shifts-page-main-heading');
         const subheadingEl = document.getElementById('shifts-page-main-subheading');
         if (headingEl) headingEl.textContent = 'Shifts & Schedule';
-        if (subheadingEl) subheadingEl.textContent = 'Fleet Operations â€¢ Driver working shifts, rest day routines & vehicle downtime';
+        if (subheadingEl) subheadingEl.textContent = 'Fleet Operations • Driver working shifts, rest day routines & vehicle downtime';
 
         await this.loadDailyShifts();
       } else if (this._selectedHistoryDriverId) {
@@ -7688,7 +7824,7 @@
           tbody.innerHTML = `
             <tr>
               <td colspan="5" style="text-align:center; padding:40px 20px;">
-                <div style="font-size:2rem; margin-bottom:8px;">ðŸš—</div>
+                <div style="font-size:2rem; margin-bottom:8px;">🚗</div>
                 <h4 style="margin:0 0 6px; font-size:1.05rem; color:var(--text-primary);">No Drivers or Shifts Found</h4>
                 <p style="color:var(--text-muted); font-size:0.85rem; max-width:420px; margin:0 auto 16px;">
                   No driver schedule records match the current filter criteria for <strong>${date}</strong>.
@@ -7731,7 +7867,7 @@
                   ${this.escapeHtml(item.driverName)}
                 </a>
                 <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px; display:flex; align-items:center; gap:5px;">
-                  <span>ðŸ“ž</span>
+                  <span>📞</span>
                   <span>${item.driverPhone ? this.escapeHtml(item.driverPhone) : 'No phone'}</span>
                 </div>
               </div>
@@ -7764,11 +7900,11 @@
           if (item.isDayOff) {
             timesStr = 'Off Duty (Rest Day)';
           } else if (item.startTime && item.endTime) {
-            timesStr = `${item.startTime.substring(0, 5)} â€“ ${item.endTime.substring(0, 5)}`;
+            timesStr = `${item.startTime.substring(0, 5)} – ${item.endTime.substring(0, 5)}`;
           } else if (item.shiftType === 'Unscheduled') {
             timesStr = 'No shift scheduled';
           } else {
-            timesStr = 'Full Day Operations (06:00 â€“ 20:00)';
+            timesStr = 'Full Day Operations (06:00 – 20:00)';
           }
 
           const shiftCol = `
@@ -7778,7 +7914,7 @@
                 <span style="font-weight:700; font-size:0.84rem; color:${shiftTypeColor};">${item.shiftType || 'FullDay'}</span>
               </div>
               <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">
-                <span>â° ${timesStr}</span>
+                <span>⏰ ${timesStr}</span>
               </div>
               ${item.isPublicHoliday ? `<div style="font-size:0.74rem; color:#D97706; font-weight:700; margin-top:2px;">KES 0 (Holiday Exempt)</div>` : ''}
               ${item.notes ? `<div style="font-size:0.73rem; color:var(--text-muted); font-style:italic; margin-top:2px;">"${this.escapeHtml(item.notes)}"</div>` : ''}
@@ -7788,13 +7924,13 @@
           // Status / Activity Column
           let statusCol = '';
           if (item.isPublicHoliday) {
-            const holLabel = item.publicHolidayName ? `Holiday â€” ${this.escapeHtml(item.publicHolidayName)}` : 'Public Holiday';
+            const holLabel = item.publicHolidayName ? `Holiday — ${this.escapeHtml(item.publicHolidayName)}` : 'Public Holiday';
             const subWorking = (!item.isDayOff && item.shiftType !== 'Unscheduled' && item.scheduleStatus !== 'Cancelled')
-              ? '<span style="font-size:0.72rem; color:#10B981; font-weight:600; margin-left:6px;">â€¢ Working</span>'
+              ? '<span style="font-size:0.72rem; color:#10B981; font-weight:600; margin-left:6px;">• Working</span>'
               : '';
             statusCol = `
               <span class="badge badge-holiday" style="display:inline-flex; align-items:center; gap:5px;">
-                ðŸŸ¡ ${holLabel}
+                🟡 ${holLabel}
               </span>${subWorking}
             `;
           } else if (item.isDayOff) {
@@ -7803,13 +7939,13 @@
               : (item.dayOffType === 'Swapped' ? 'Swapped Day Off' : 'Approved Day Off');
             statusCol = `
               <span class="badge" style="background:rgba(139, 92, 246, 0.15); color:#8B5CF6; border:1px solid rgba(139, 92, 246, 0.3); font-weight:700; display:inline-flex; align-items:center; gap:5px;">
-                â˜• ${dayOffLabel}
+                ☕ ${dayOffLabel}
               </span>
             `;
           } else if (item.scheduleStatus === 'Cancelled') {
             statusCol = `<span class="badge badge-secondary" style="font-size:0.75rem;">Cancelled</span>`;
           } else if (item.shiftType === 'Unscheduled') {
-            statusCol = `<span class="badge" style="background:rgba(156, 163, 175, 0.15); color:var(--text-muted); border:1px solid var(--border-color); font-weight:600;">âšª Unscheduled</span>`;
+            statusCol = `<span class="badge" style="background:rgba(156, 163, 175, 0.15); color:var(--text-muted); border:1px solid var(--border-color); font-weight:600;">⚪ Unscheduled</span>`;
           } else {
             statusCol = `
               <span class="badge" style="background:rgba(16, 185, 129, 0.15); color:#10B981; border:1px solid rgba(16, 185, 129, 0.3); font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -7823,10 +7959,10 @@
           const actionsCol = `
             <div style="display:flex; justify-content:flex-end; align-items:center; gap:6px;">
               <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverShiftHistoryView(${item.driverId}, '${this.escapeHtml(item.driverName)}')" title="View complete shift history for this driver" style="display:inline-flex; align-items:center; gap:4px; font-size:0.78rem; font-weight:600; padding:5px 11px;">
-                ðŸ‘ï¸ View
+                👁️ View
               </button>
               <button type="button" class="btn btn-primary btn-sm" data-perm-any="fleet.shifts" onclick="FleetLedger.openEditOrAssignShift(${item.shiftId || 'null'}, '${date}', ${item.vehicleId || 'null'}, ${item.driverId})" title="Edit or adjust shift" style="display:inline-flex; align-items:center; gap:4px; font-size:0.78rem; font-weight:600; padding:5px 11px;">
-                âœï¸ Edit
+                ✏️ Edit
               </button>
             </div>
           `;
@@ -8058,7 +8194,7 @@
       const headingEl = document.getElementById('shifts-page-main-heading');
       const subheadingEl = document.getElementById('shifts-page-main-subheading');
       if (headingEl) headingEl.textContent = 'Shifts & Schedule';
-      if (subheadingEl) subheadingEl.textContent = 'Fleet Operations â€¢ Driver working shifts, rest day routines & vehicle downtime';
+      if (subheadingEl) subheadingEl.textContent = 'Fleet Operations • Driver working shifts, rest day routines & vehicle downtime';
 
       this.loadDailyShifts();
     },
@@ -8113,11 +8249,11 @@
         const metaEl = document.getElementById('modal-dsh-driver-meta');
         if (metaEl) {
           metaEl.innerHTML = `
-            <span>ðŸ“ž ${data.driverPhoneNumber || 'No phone'}</span>
+            <span>📞 ${data.driverPhoneNumber || 'No phone'}</span>
             <span>&bull;</span>
-            <span>ðŸš— Active Matatu: <strong>${data.activeVehicleRegistration || 'Unassigned'}</strong></span>
+            <span>🚗 Active Matatu: <strong>${data.activeVehicleRegistration || 'Unassigned'}</strong></span>
             <span>&bull;</span>
-            <span>âš™ï¸ Routine Rest: <strong>${data.routineDayOffName || 'Not Set'}</strong></span>
+            <span>⚙️ Routine Rest: <strong>${data.routineDayOffName || 'Not Set'}</strong></span>
           `;
         }
 
@@ -8168,7 +8304,7 @@
                 statusBadgeHtml = `<span class="badge" style="background:rgba(236, 72, 153, 0.15); color:#EC4899; border:1px solid rgba(236, 72, 153, 0.3);">Approved Day Off</span>`;
               }
             } else if (item.isVehicleOffRoad) {
-              statusBadgeHtml = `<span class="badge" style="background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);">âš ï¸ Grounded</span>`;
+              statusBadgeHtml = `<span class="badge" style="background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);">⚠️ Grounded</span>`;
             } else if (item.scheduleStatus === 'Completed') {
               statusBadgeHtml = `<span class="badge badge-success">Completed</span>`;
             } else if (item.scheduleStatus === 'Cancelled') {
@@ -8189,7 +8325,7 @@
               actionsHtml = `
                 <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
                   <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openSwapDayOffModal(${data.driverId}, '${dateStr}')" title="Swap this rest day for another day" style="font-size:0.75rem; padding:4px 8px;">
-                    ðŸ”„ Swap Day
+                    🔄 Swap Day
                   </button>
                   <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.cancelDriverDayOff(${data.driverId}, '${dateStr}')" title="Restore driver to duty" style="font-size:0.75rem; padding:4px 8px; color:var(--color-danger);">
                     Restore Duty
@@ -8200,10 +8336,10 @@
               actionsHtml = `
                 <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
                   <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openEditShiftModal(${item.shiftId})" title="Adjust or edit shift" style="font-size:0.75rem; padding:4px 8px;">
-                    âœï¸ Adjust
+                    ✏️ Adjust
                   </button>
                   <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${data.driverId}, '${dateStr}')" title="Give driver day off on this date" style="font-size:0.75rem; padding:4px 8px;">
-                    â˜• Day Off
+                    ☕ Day Off
                   </button>
                 </div>
               `;
@@ -8305,7 +8441,7 @@
         if (label) {
           const sStr = data.startDate ? data.startDate.substring(0, 10) : '';
           const eStr = data.endDate ? data.endDate.substring(0, 10) : '';
-          label.textContent = `${sStr} â€“ ${eStr} (${data.totalShiftsInWeek || 0} shifts scheduled)`;
+          label.textContent = `${sStr} – ${eStr} (${data.totalShiftsInWeek || 0} shifts scheduled)`;
         }
 
         // Generate date headers
@@ -8332,7 +8468,7 @@
           const cellsHtml = (drv.days || []).map(cell => {
             const cellDateStr = cell.date ? cell.date.substring(0, 10) : '';
             if (cell.shiftId) {
-              const conflictBadge = cell.hasConflict ? '<span title="Multiple vehicles assigned!" style="color:#EF4444; font-weight:700;">âš ï¸</span>' : '';
+              const conflictBadge = cell.hasConflict ? '<span title="Multiple vehicles assigned!" style="color:#EF4444; font-weight:700;">⚠️</span>' : '';
               const dayOff = cell.isDayOff || cell.shiftType === 'DayOff';
               const isHol = !!cell.isPublicHoliday;
               const bg = isHol ? 'rgba(245, 158, 11, 0.12)' : (dayOff ? 'rgba(156, 163, 175, 0.15)' : 'rgba(59, 130, 246, 0.08)');
@@ -8340,12 +8476,12 @@
 
               return `
                 <td style="text-align:center; padding:6px; vertical-align:middle;">
-                  <div onclick="FleetLedger.openEditShiftModal(${cell.shiftId})" style="cursor:pointer; background:${bg}; border:1px solid ${border}; border-radius:6px; padding:6px 4px; transition:transform 0.15s ease;" title="${isHol ? this.escapeHtml(cell.publicHolidayName || 'Public Holiday') + ' â€” KES 0 Target' : 'Click to edit shift'}" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='none'">
+                  <div onclick="FleetLedger.openEditShiftModal(${cell.shiftId})" style="cursor:pointer; background:${bg}; border:1px solid ${border}; border-radius:6px; padding:6px 4px; transition:transform 0.15s ease;" title="${isHol ? this.escapeHtml(cell.publicHolidayName || 'Public Holiday') + ' — KES 0 Target' : 'Click to edit shift'}" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='none'">
                     <div style="font-weight:700; font-size:0.8rem; color:var(--text-primary);">
                       ${this.escapeHtml(cell.vehicleRegistration || 'Vehicle')} ${conflictBadge}
                     </div>
                     <div style="font-size:0.72rem; color:${isHol ? '#D97706' : 'var(--color-primary)'}; font-weight:600;">
-                      ${isHol ? `ðŸŸ¡ ${this.escapeHtml(cell.publicHolidayName || 'Holiday')} â€¢ KES 0 Target` : (cell.shiftType || 'FullDay')}
+                      ${isHol ? `🟡 ${this.escapeHtml(cell.publicHolidayName || 'Holiday')} • KES 0 Target` : (cell.shiftType || 'FullDay')}
                     </div>
                   </div>
                 </td>
@@ -8354,8 +8490,8 @@
               const isHol = !!cell.isPublicHoliday;
               return `
                 <td style="text-align:center; padding:6px; vertical-align:middle;">
-                  <button type="button" class="btn-subtle ${isHol ? 'holiday-cell' : ''}" onclick="FleetLedger.openAddShiftModal('${cellDateStr}', null, ${drv.driverId})" title="${isHol ? this.escapeHtml(cell.publicHolidayName || 'Public Holiday') + ' â€” KES 0 Target' : 'Assign Shift'}" style="background:none; border:1px dashed var(--border-color); width:100%; height:38px; border-radius:6px; font-size:0.75rem; color:${isHol ? '#D97706' : 'var(--text-muted)'}; cursor:pointer;">
-                    ${isHol ? 'ðŸŸ¡ KES 0' : '+'}
+                  <button type="button" class="btn-subtle ${isHol ? 'holiday-cell' : ''}" onclick="FleetLedger.openAddShiftModal('${cellDateStr}', null, ${drv.driverId})" title="${isHol ? this.escapeHtml(cell.publicHolidayName || 'Public Holiday') + ' — KES 0 Target' : 'Assign Shift'}" style="background:none; border:1px dashed var(--border-color); width:100%; height:38px; border-radius:6px; font-size:0.75rem; color:${isHol ? '#D97706' : 'var(--text-muted)'}; cursor:pointer;">
+                    ${isHol ? '🟡 KES 0' : '+'}
                   </button>
                 </td>
               `;
@@ -8642,7 +8778,7 @@
       const loans = res.ok ? await res.json() : [];
       const active = loans.filter(l => (l.status === 'Active' || l.status === 1 || l.status === undefined) && Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0);
       sel.innerHTML = active.length
-        ? active.map(l => `<option value="${l.id}">#${l.id} (${this.escapeHtml(l.lenderName)}${l.vehicleId ? ', Vehicle #' + l.vehicleId : ''}) â€” Bal: KES ${Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0).toLocaleString()}</option>`).join('')
+        ? active.map(l => `<option value="${l.id}">#${l.id} (${this.escapeHtml(l.lenderName)}${l.vehicleId ? ', Vehicle #' + l.vehicleId : ''}) — Bal: KES ${Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0).toLocaleString()}</option>`).join('')
         : '<option value="">No pending active business loans</option>';
     },
 
@@ -8653,7 +8789,7 @@
       const rows = res.ok ? await res.json() : [];
       const unpaid = rows.filter(e => (e.paymentMethod || '').toLowerCase().includes('credit') && !e.isCreditSettled);
       sel.innerHTML = unpaid.length
-        ? unpaid.map(e => `<option value="${e.id}">#${e.id} â€” ${this.escapeHtml(e.description)} (KES ${Number(e.amount).toLocaleString()})</option>`).join('')
+        ? unpaid.map(e => `<option value="${e.id}">#${e.id} — ${this.escapeHtml(e.description)} (KES ${Number(e.amount).toLocaleString()})</option>`).join('')
         : '<option value="">No unpaid credit expenses</option>';
     },
 
@@ -8669,7 +8805,7 @@
       const loans = res.ok ? await res.json() : [];
       const active = loans.filter(l => (l.status === 'Active' || l.status === 1 || l.status === undefined) && Number(l.outstandingPrincipal ?? 0) > 0);
       lSel.innerHTML = active.length
-        ? active.map(l => `<option value="${l.id}">#${l.id} (${this.escapeHtml(l.loanReference || '')}) â€” Bal: KES ${Number(l.outstandingPrincipal).toLocaleString()}</option>`).join('')
+        ? active.map(l => `<option value="${l.id}">#${l.id} (${this.escapeHtml(l.loanReference || '')}) — Bal: KES ${Number(l.outstandingPrincipal).toLocaleString()}</option>`).join('')
         : '<option value="">No pending active loan for selected driver</option>';
     },
 
@@ -8941,7 +9077,7 @@
         const badge = document.getElementById('vd-status-badge');
         badge.textContent = v.status;
         badge.className = 'badge ' + (v.status === 'Active' ? 'badge-success' : (v.status === 'Decommissioned' ? 'badge-secondary' : 'badge-warning'));
-        document.getElementById('vd-subtitle').textContent = `${v.make} ${v.model} (${v.year}) â€¢ ${v.sacco || 'Independent'} â€¢ Route: ${v.routeName || 'Unassigned'}`;
+        document.getElementById('vd-subtitle').textContent = `${v.make} ${v.model} (${v.year}) • ${v.sacco || 'Independent'} • Route: ${v.routeName || 'Unassigned'}`;
 
 
         // Tab 1: Overview
@@ -9010,7 +9146,7 @@
                   <span style="font-weight:700; font-size:1.05rem; color:var(--text-primary);">${ca.driverName}</span>
                   ${data.currentAssignments.length > 1 ? `<span class="badge ${idx === 0 ? 'badge-primary' : 'badge-secondary'}" style="font-size:0.75rem;">${idx === 0 ? 'Driver' : 'Co-Driver'}</span>` : ''}
                 </div>
-                <div style="font-size:0.85rem; color:var(--text-muted); margin-top:2px;">Assigned since: <strong>${ca.startDate.substring(0, 10)}</strong> â€¢ Daily Target: <strong>${this.fmtMoney(ca.dailyTarget)}</strong></div>
+                <div style="font-size:0.85rem; color:var(--text-muted); margin-top:2px;">Assigned since: <strong>${ca.startDate.substring(0, 10)}</strong> • Daily Target: <strong>${this.fmtMoney(ca.dailyTarget)}</strong></div>
                 ${ca.notes ? `<div style="font-size:0.8rem; color:var(--text-muted); margin-top:4px;">Notes: ${ca.notes}</div>` : ''}
               </div>
               <div style="display:flex; align-items:center; gap:8px;">
@@ -9236,7 +9372,7 @@
         const badge = document.getElementById('dd-status-badge');
         badge.textContent = d.status;
         badge.className = 'badge ' + (d.status === 'Active' ? 'badge-success' : (d.status === 'Inactive' ? 'badge-secondary' : 'badge-warning'));
-        document.getElementById('dd-subtitle').textContent = `ID: ${d.nationalId} â€¢ Phone: ${d.phoneNumber} â€¢ License: ${d.drivingLicenseNumber || 'On file'} â€¢ Current: ${d.currentVehicleReg || 'Unassigned'}`;
+        document.getElementById('dd-subtitle').textContent = `ID: ${d.nationalId} • Phone: ${d.phoneNumber} • License: ${d.drivingLicenseNumber || 'On file'} • Current: ${d.currentVehicleReg || 'Unassigned'}`;
 
         const headerAvatarWrap = document.getElementById('dd-header-avatar-wrap');
         if (headerAvatarWrap) {
@@ -9472,7 +9608,7 @@
               <div>
                 <strong style="font-size:1rem;">Performance Scorecard (30d)</strong>
                 <span class="badge badge-info" style="margin-left:8px;">${this.escapeHtml(p.driverType)}</span>
-                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:4px;">New or inactive driver â€” score will appear once shifts, remittances, mileage, or incidents are logged.</div>
+                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:4px;">New or inactive driver — score will appear once shifts, remittances, mileage, or incidents are logged.</div>
               </div>
               <span class="badge badge-secondary">Not Rated</span>
             </div>`;
@@ -9489,7 +9625,7 @@
               </div>
               <div style="display:flex; align-items:center; gap:10px;">
                 <span style="font-size:1.25rem; font-weight:800; color:${tierColor};">${Number(p.overallScore).toFixed(1)} / 100</span>
-                <span class="badge" style="background:${tierColor}20; color:${tierColor};">â˜… ${Number(p.starRating).toFixed(1)} â€¢ ${this.escapeHtml(p.ratingTier)}</span>
+                <span class="badge" style="background:${tierColor}20; color:${tierColor};">★ ${Number(p.starRating).toFixed(1)} • ${this.escapeHtml(p.ratingTier)}</span>
               </div>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; font-size:0.82rem;">
@@ -9680,7 +9816,7 @@
       const form = document.getElementById('form-vehicle-mileage');
       if (form) form.reset();
       document.getElementById('vm-vehicle-id').value = String(vehicleId);
-      document.getElementById('vm-modal-title').textContent = `Log Weekly Mileage â€” ${reg || ''}`;
+      document.getElementById('vm-modal-title').textContent = `Log Weekly Mileage — ${reg || ''}`;
       const today = new Date();
       const weekAgo = new Date(today);
       weekAgo.setDate(today.getDate() - 6);
@@ -9732,20 +9868,20 @@
     openVehicleOverviewModal: async function (vehicleId) {
       const body = document.getElementById('vo-modal-body');
       const title = document.getElementById('vo-modal-title');
-      if (body) body.innerHTML = 'Loading 360Â° vehicle overview...';
+      if (body) body.innerHTML = 'Loading 360° vehicle overview...';
       this.openModal('modal-vehicle-overview');
       try {
         const res = await fetch(`/api/vehicles/${vehicleId}/overview`);
         if (!res.ok) throw new Error('Failed to load vehicle overview');
         const ov = await res.json();
-        if (title) title.textContent = `Vehicle 360Â° Overview â€” ${ov.registrationNumber} (${ov.makeModel})`;
+        if (title) title.textContent = `Vehicle 360° Overview — ${ov.registrationNumber} (${ov.makeModel})`;
         const f = ov.financials || {};
         const c = ov.compliance || {};
         const crewHtml = (ov.crew || []).length === 0
           ? '<span style="color:var(--text-muted);">No active drivers assigned.</span>'
           : ov.crew.map(m => `
             <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:var(--bg-input); border-radius:6px;">
-              <div><strong>${this.escapeHtml(m.fullName)}</strong> <span class="badge badge-info">${this.escapeHtml(m.driverType)}</span> <span style="font-size:0.78rem; color:var(--text-muted);">${m.totalExperienceYears} yrs exp â€¢ ${this.escapeHtml(m.routeName || 'No route')}</span></div>
+              <div><strong>${this.escapeHtml(m.fullName)}</strong> <span class="badge badge-info">${this.escapeHtml(m.driverType)}</span> <span style="font-size:0.78rem; color:var(--text-muted);">${m.totalExperienceYears} yrs exp • ${this.escapeHtml(m.routeName || 'No route')}</span></div>
               <span class="badge badge-success">${Number(m.performanceScore).toFixed(1)} (${this.escapeHtml(m.performanceTier)})</span>
             </div>`).join('');
         body.innerHTML = `
@@ -10427,13 +10563,13 @@
       if (pillEl) {
         if (expiredDocs > 0) {
           pillEl.className = 'badge badge-danger';
-          pillEl.innerHTML = `âš ï¸ ${expiredDocs} Expired`;
+          pillEl.innerHTML = `⚠️ ${expiredDocs} Expired`;
         } else if (criticalDocs > 0) {
           pillEl.className = 'badge badge-warning';
-          pillEl.innerHTML = `â³ ${criticalDocs} Due Soon`;
+          pillEl.innerHTML = `⏳ ${criticalDocs} Due Soon`;
         } else if (totalDocs > 0) {
           pillEl.className = 'badge badge-success';
-          pillEl.innerHTML = `âœ“ All Compliant`;
+          pillEl.innerHTML = `✓ All Compliant`;
         } else {
           pillEl.className = 'badge badge-secondary';
           pillEl.innerHTML = `No Documents`;
@@ -10512,10 +10648,10 @@
               </div>
               ${d.notes ? `<div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px; max-width:260px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${d.notes}</div>` : ''}
             </td>
-            <td><code>${d.documentNumber || 'â€”'}</code></td>
+            <td><code>${d.documentNumber || '—'}</code></td>
             <td>
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <strong style="color:var(--text-primary); font-size:0.85rem;">${d.expiryDate ? d.expiryDate.substring(0, 10) : 'â€”'}</strong>
+                <strong style="color:var(--text-primary); font-size:0.85rem;">${d.expiryDate ? d.expiryDate.substring(0, 10) : '—'}</strong>
                 ${statusBadge}
               </div>
             </td>
@@ -11872,32 +12008,6 @@
         })
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Failed to post equity.'); return; }
-      e.target.reset();
-      await this.loadAccountingPage('accounting-journals');
-    },
-
-    async submitManualJournal(e) {
-      e.preventDefault();
-      const today = new Date().toISOString().slice(0, 10);
-      const amt = Number(document.getElementById('mj-amount').value);
-      const desc = document.getElementById('mj-desc').value;
-      const dr = document.getElementById('mj-dr-acct').value;
-      const cr = document.getElementById('mj-cr-acct').value;
-      const res = await fetch('/api/accounting/journals', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          accountingDate: today,
-          description: desc,
-          sourceType: 'Manual',
-          sourceRecordId: `UI-${Date.now()}`,
-          lines: [
-            { accountCode: dr, debitAmount: amt, creditAmount: 0, description: desc },
-            { accountCode: cr, debitAmount: 0, creditAmount: amt, description: desc }
-          ]
-        })
-      });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Failed to post journal.'); return; }
       e.target.reset();
       await this.loadAccountingPage('accounting-journals');
     },

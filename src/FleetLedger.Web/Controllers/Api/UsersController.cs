@@ -191,6 +191,110 @@ public class UsersController(
         return Ok(users);
     }
 
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> GetUserById(int id)
+    {
+        await EnsureMatrixHydratedAsync();
+        string? callerRole = User.FindFirstValue(ClaimTypes.Role);
+        if (!RolePermissions.CanViewUsers(callerRole))
+            return StatusCode(403, new { success = false, message = "You do not have permission to view system user details." });
+
+        var user = await _dbContext.Owners
+            .AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Id == id);
+        if (user == null)
+            return NotFound(new { success = false, message = "User not found." });
+
+        return Ok(new
+        {
+            success = true,
+            user = new
+            {
+                user.Id,
+                user.Username,
+                user.FullName,
+                user.Email,
+                user.PhoneNumber,
+                user.Role,
+                user.LastLoginAt,
+                user.CreatedAt,
+                permissions = RolePermissions.GetRolePermissionsMap(user.Role)
+            }
+        });
+    }
+
+    [HttpPut("{id:int}")]
+    public async Task<IActionResult> UpdateUser(int id, [FromBody] UpdateUserDto dto)
+    {
+        await EnsureMatrixHydratedAsync();
+        string? callerRole = User.FindFirstValue(ClaimTypes.Role);
+        if (!RolePermissions.CanManageUsers(callerRole))
+            return StatusCode(403, new { success = false, message = "You do not have permission to edit system users." });
+
+        if (dto == null || string.IsNullOrWhiteSpace(dto.Username) || string.IsNullOrWhiteSpace(dto.FullName))
+            return BadRequest(new { success = false, message = "Username and full name are required." });
+
+        var user = await _dbContext.Owners.FindAsync(id);
+        if (user == null)
+            return NotFound(new { success = false, message = "User not found." });
+
+        string nextUsername = dto.Username.Trim();
+        string nextFullName = dto.FullName.Trim();
+        string? nextEmail = string.IsNullOrWhiteSpace(dto.Email) ? null : dto.Email.Trim();
+        string? nextPhone = string.IsNullOrWhiteSpace(dto.PhoneNumber) ? null : dto.PhoneNumber.Trim();
+
+        bool usernameTaken = await _dbContext.Owners
+            .AnyAsync(o => o.Id != id && o.Username.ToLower() == nextUsername.ToLower());
+        if (usernameTaken)
+            return BadRequest(new { success = false, message = $"Username '{nextUsername}' already exists." });
+
+        string prevSummary = $"{user.Username} | {user.FullName} | {user.Email} | {user.Role}";
+
+        if (!string.IsNullOrWhiteSpace(dto.Role) &&
+            !string.Equals(dto.Role.Trim(), user.Role, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!RolePermissions.CanDelegateRoles(callerRole))
+                return StatusCode(403, new { success = false, message = "Only the Owner can change a user's role." });
+
+            if (!RolePermissions.IsValidRole(dto.Role))
+                return BadRequest(new { success = false, message = $"Invalid role specified: '{dto.Role}'." });
+
+            var canonicalRole = RolePermissions.AllRoles.First(r => r.Equals(dto.Role.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (user.Role == RolePermissions.Owner && canonicalRole != RolePermissions.Owner)
+            {
+                if (await _dbContext.Owners.CountAsync(o => o.Role == RolePermissions.Owner) <= 1)
+                    return BadRequest(new { success = false, message = "Cannot demote the only Owner." });
+            }
+
+            user.Role = canonicalRole;
+        }
+
+        user.Username = nextUsername;
+        user.FullName = nextFullName;
+        user.Email = nextEmail;
+        user.PhoneNumber = nextPhone;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        await _dbContext.SaveChangesAsync();
+
+        string newSummary = $"{user.Username} | {user.FullName} | {user.Email} | {user.Role}";
+        await _auditService.LogAsync(
+            "UserUpdated",
+            "Owner",
+            user.Id.ToString(),
+            prevSummary,
+            newSummary,
+            $"User '{user.Username}' profile updated.",
+            User.Identity?.Name ?? "System");
+
+        return Ok(new
+        {
+            success = true,
+            message = $"User '{user.Username}' updated successfully.",
+            user = new OwnerDto(user.Id, user.Username, user.FullName, user.Email, user.PhoneNumber, user.Role, user.LastLoginAt)
+        });
+    }
+
     [HttpPost]
     public async Task<IActionResult> CreateUser([FromBody] CreateUserDto dto)
     {
@@ -298,6 +402,9 @@ public class UsersController(
 
         var user = await _dbContext.Owners.FindAsync(id);
         if (user == null) return NotFound(new { success = false, message = "User not found." });
+
+        if (string.Equals(user.Username, User.Identity?.Name, StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { success = false, message = "You cannot delete your own active signed-in account." });
 
         if (user.Role == "Owner")
         {

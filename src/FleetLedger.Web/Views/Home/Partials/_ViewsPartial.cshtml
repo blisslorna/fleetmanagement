@@ -2004,64 +2004,106 @@
         <section id="view-audit" class="view-panel" style="display:none;">
           <div class="card-section">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-              <h2 class="card-title">Security &amp; Operations Audit Trail</h2>
-              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                <input type="date" id="audit-filter-from" class="form-control" style="width:135px;">
-                <input type="date" id="audit-filter-to" class="form-control" style="width:135px;">
-                <input type="text" id="audit-filter-user" class="form-control" style="width:120px;" placeholder="User...">
-                <select id="audit-filter-category" class="form-control" style="width:155px;">
-                  <option value="">All Categories</option>
-                  <option value="Auth & Access">Auth &amp; Access</option>
-                  <option value="Financial & Ledger">Financial &amp; Ledger</option>
-                  <option value="Remittances & Loans">Remittances &amp; Loans</option>
-                  <option value="Shifts & Holidays">Shifts &amp; Holidays</option>
-                  <option value="Fleet & Compliance">Fleet &amp; Compliance</option>
-                  <option value="System & Backups">System &amp; Backups</option>
-                </select>
-                <select id="audit-filter-severity" class="form-control" style="width:130px;">
-                  <option value="">All Severities</option>
-                  <option value="Info">Info</option>
-                  <option value="Notice">Notice</option>
-                  <option value="Warning">Warning</option>
-                  <option value="Critical">Critical</option>
-                </select>
-                <select id="audit-filter-entity" class="form-control" style="width:155px;">
-                  <option value="">All Entities</option>
-                  <option value="JournalEntry">JournalEntry</option>
-                  <option value="AccountingPeriod">AccountingPeriod</option>
-                  <option value="DailyRemittance">DailyRemittance</option>
-                  <option value="Driver">Driver</option>
-                  <option value="Vehicle">Vehicle</option>
-                  <option value="Expense">Expense</option>
-                  <option value="PublicHoliday">PublicHoliday</option>
-                  <option value="VehicleOccurrence">VehicleOccurrence</option>
-                  <option value="BankTransaction">BankTransaction</option>
-                  <option value="Backup">Backup</option>
-                  <option value="Owner">User / Owner</option>
-                  <option value="RolePermissions">RolePermissions</option>
-                  <option value="SystemSettings">SystemSettings</option>
-                </select>
-                <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.filterAccountingAuditLogs()">Filter</button>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.resetAuditFilters()">Reset</button>
-                <a href="/api/audit/export" class="btn btn-secondary" data-perm-any="admin.audit_export" style="display:inline-flex; align-items:center; gap:6px; text-decoration:none;" onclick="return FleetLedger.exportAuditCsv(event)" download>
-                  Export CSV
+              <div>
+                <h2 class="card-title" style="margin:0;">Security &amp; Operations Audit Trail</h2>
+                <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">Click any summary chip to filter or expand any row to inspect Before &rarr; After diffs, role, channel &amp; correlation ID.</div>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                <button type="button" class="btn btn-secondary btn-sm audit-preset-btn" data-audit-preset="today" onclick="FleetLedger.applyAuditQuickPreset('today')">Today</button>
+                <button type="button" class="btn btn-secondary btn-sm audit-preset-btn" data-audit-preset="last7" onclick="FleetLedger.applyAuditQuickPreset('last7')">Last 7 Days</button>
+                <button type="button" class="btn btn-secondary btn-sm audit-preset-btn" data-audit-preset="critical" onclick="FleetLedger.applyAuditQuickPreset('critical')">Critical Only</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.resetAuditFilters()">Clear Filters</button>
+                <a href="/api/audit/export" class="btn btn-secondary btn-sm" data-perm-any="admin.audit_export" style="display:inline-flex; align-items:center; gap:6px; text-decoration:none;" onclick="return FleetLedger.exportAuditCsv(event)" download>
+                  📥 Export CSV
                 </a>
               </div>
             </div>
+
+            <!-- Clickable Summary Filter Chips -->
+            <div id="audit-summary-chips" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(195px, 1fr)); gap:10px; padding:12px 20px 6px;">
+              <button type="button" class="audit-chip active" data-audit-chip="" onclick="FleetLedger.setAuditPresetGroup('')" style="border-left:3px solid #3B82F6;">
+                <div class="audit-chip-top">
+                  <span class="audit-chip-title">All Events</span>
+                  <span id="audit-chip-count-all" class="badge badge-info">0</span>
+                </div>
+                <div class="audit-chip-sub">Complete recorded activity</div>
+              </button>
+              <button type="button" class="audit-chip" data-audit-chip="critical_warnings" onclick="FleetLedger.setAuditPresetGroup('critical_warnings')" style="border-left:3px solid #EF4444;">
+                <div class="audit-chip-top">
+                  <span class="audit-chip-title">Critical / Warnings</span>
+                  <span id="audit-chip-count-critical" class="badge badge-danger">0</span>
+                </div>
+                <div class="audit-chip-sub">Denials, restores, overrides &amp; reversals</div>
+              </button>
+              <button type="button" class="audit-chip" data-audit-chip="financial_loans" onclick="FleetLedger.setAuditPresetGroup('financial_loans')" style="border-left:3px solid #10B981;">
+                <div class="audit-chip-top">
+                  <span class="audit-chip-title">Financial &amp; Loans</span>
+                  <span id="audit-chip-count-financial" class="badge badge-success">0</span>
+                </div>
+                <div class="audit-chip-sub">1130 &bull; 2210 &bull; 2120 &bull; 4010 &bull; 5120</div>
+              </button>
+              <button type="button" class="audit-chip" data-audit-chip="shifts_holidays_fleet" onclick="FleetLedger.setAuditPresetGroup('shifts_holidays_fleet')" style="border-left:3px solid #8B5CF6;">
+                <div class="audit-chip-top">
+                  <span class="audit-chip-title">Shifts, Holidays &amp; Fleet</span>
+                  <span id="audit-chip-count-ops" class="badge badge-primary">0</span>
+                </div>
+                <div class="audit-chip-sub">DailyRemittance &bull; PublicHoliday &bull; Occurrence</div>
+              </button>
+            </div>
+
+            <!-- Granular Filter Inputs -->
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:10px 20px 14px; border-bottom:1px solid var(--border-color);">
+              <input type="date" id="audit-filter-from" class="form-control" style="width:135px;" onchange="FleetLedger.filterAccountingAuditLogs()">
+              <input type="date" id="audit-filter-to" class="form-control" style="width:135px;" onchange="FleetLedger.filterAccountingAuditLogs()">
+              <input type="text" id="audit-filter-user" class="form-control" style="width:130px;" placeholder="User..." onkeydown="if(event.key==='Enter') FleetLedger.filterAccountingAuditLogs()">
+              <select id="audit-filter-category" class="form-control" style="width:160px;" onchange="FleetLedger.filterAccountingAuditLogs()">
+                <option value="">All Categories</option>
+                <option value="Auth & Access">Auth &amp; Access</option>
+                <option value="Financial & Ledger">Financial &amp; Ledger</option>
+                <option value="Remittances & Loans">Remittances &amp; Loans</option>
+                <option value="Shifts & Holidays">Shifts &amp; Holidays</option>
+                <option value="Fleet & Compliance">Fleet &amp; Compliance</option>
+                <option value="System & Backups">System &amp; Backups</option>
+              </select>
+              <select id="audit-filter-severity" class="form-control" style="width:130px;" onchange="FleetLedger.filterAccountingAuditLogs()">
+                <option value="">All Severities</option>
+                <option value="Info">Info</option>
+                <option value="Notice">Notice</option>
+                <option value="Warning">Warning</option>
+                <option value="Critical">Critical</option>
+              </select>
+              <select id="audit-filter-entity" class="form-control" style="width:160px;" onchange="FleetLedger.filterAccountingAuditLogs()">
+                <option value="">All Entities</option>
+                <option value="JournalEntry">JournalEntry</option>
+                <option value="AccountingPeriod">AccountingPeriod</option>
+                <option value="DailyRemittance">DailyRemittance</option>
+                <option value="Driver">Driver</option>
+                <option value="Vehicle">Vehicle</option>
+                <option value="Expense">Expense</option>
+                <option value="PublicHoliday">PublicHoliday</option>
+                <option value="VehicleOccurrence">VehicleOccurrence</option>
+                <option value="BankTransaction">BankTransaction</option>
+                <option value="Backup">Backup</option>
+                <option value="Owner">User / Owner</option>
+                <option value="RolePermissions">RolePermissions</option>
+                <option value="SystemSettings">SystemSettings</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.filterAccountingAuditLogs()">Filter</button>
+            </div>
+
             <div class="table-responsive">
               <table class="data-table mobile-cards">
                 <thead>
                   <tr>
-                    <th>Timestamp (UTC)</th>
-                    <th>Category &amp; Severity</th>
-                    <th>Action &amp; Outcome</th>
-                    <th>Entity &amp; Source</th>
-                    <th>Actor (Role)</th>
-                    <th>Details &amp; Before/After</th>
+                    <th>Timestamp</th>
+                    <th>Severity &amp; Category</th>
+                    <th>Subject &amp; Action</th>
+                    <th>Summary</th>
+                    <th style="text-align:right;">Actor &amp; Inspect</th>
                   </tr>
                 </thead>
                 <tbody id="audit-table-body">
-                  <tr><td colspan="6" style="text-align:center;">Loading audit trail...</td></tr>
+                  <tr><td colspan="5" style="text-align:center;">Loading audit trail...</td></tr>
                 </tbody>
               </table>
             </div>

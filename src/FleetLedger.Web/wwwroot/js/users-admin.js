@@ -1,6 +1,5 @@
 
     let _cachedUsers = [];
-    let _usernameManuallyEdited = false;
 
     const ROLE_BADGE_MAP = {
       Owner: { label: '👑 Owner', cls: 'badge-success', desc: 'Superuser. Full access across all modules, sole role delegator, and final approver for ≥ KES 50,000 reversals and server backups.' },
@@ -73,12 +72,14 @@
           : `<span class="badge ${roleMeta.cls}">${esc(roleMeta.label)}</span>`;
 
         const isSelf = String(window.FleetLedger?.currentUser?.username || '').toLowerCase() === String(u.username || '').toLowerCase();
-        const actionsCell = canManageUsers
-          ? `<div style="display:inline-flex; gap:6px; flex-wrap:nowrap; justify-content:flex-end;">
-               <button class="btn btn-secondary" style="font-size:0.78rem; padding:5px 9px;" data-username="${esc(u.username)}" onclick="resetUserPassword(${u.id}, this.dataset.username)">🔑 Reset Password</button>
-               <button class="btn btn-secondary" style="font-size:0.78rem; padding:5px 9px; color:var(--color-danger); border-color:var(--color-danger);" ${isSelf ? 'disabled title="Cannot delete active signed-in user"' : ''} onclick="deleteUser(${u.id})">Delete</button>
-             </div>`
-          : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>';
+        const actionsCell = `<div style="display:inline-flex; gap:6px; flex-wrap:nowrap; justify-content:flex-end;">
+             <button type="button" class="btn btn-secondary" style="font-size:0.78rem; padding:5px 9px;" onclick="viewUser(${u.id})" title="View user details &amp; permissions">👁️ View</button>
+             ${canManageUsers ? `
+               <button type="button" class="btn btn-secondary" style="font-size:0.78rem; padding:5px 9px;" onclick="editUser(${u.id})" title="Edit user details">✏️ Edit</button>
+               <button type="button" class="btn btn-secondary" style="font-size:0.78rem; padding:5px 9px;" data-username="${esc(u.username)}" onclick="resetUserPassword(${u.id}, this.dataset.username)" title="Reset password">🔑 Reset</button>
+               <button type="button" class="btn btn-secondary" style="font-size:0.78rem; padding:5px 9px; color:var(--color-danger); border-color:var(--color-danger);" ${isSelf ? 'disabled title="Cannot delete active signed-in user"' : 'title="Delete user"'} onclick="deleteUser(${u.id})">🗑️ Delete</button>
+             ` : ''}
+           </div>`;
 
         const contactLines = [];
         if (u.email) contactLines.push(`<div>${esc(u.email)}</div>`);
@@ -243,35 +244,12 @@
     }
     window.copyAddUserPassword = copyAddUserPassword;
 
-    function suggestUsernameFromFullName() {
-      if (_usernameManuallyEdited) return;
-      const full = document.getElementById('add-user-fullname')?.value || '';
-      const uEl = document.getElementById('add-user-username');
-      if (!uEl) return;
-      const slug = full
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9\s._-]/g, '')
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .join('.');
-      uEl.value = slug;
-      checkAddUsernameAvailability();
-    }
-    window.suggestUsernameFromFullName = suggestUsernameFromFullName;
-
-    function markUsernameManuallyEdited() {
-      _usernameManuallyEdited = true;
-    }
-    window.markUsernameManuallyEdited = markUsernameManuallyEdited;
-
     function checkAddUsernameAvailability() {
       const u = (document.getElementById('add-user-username')?.value || '').trim().toLowerCase();
       const hint = document.getElementById('add-user-username-hint');
       if (!hint) return;
       if (!u) {
-        hint.textContent = 'Auto-suggested from full name; used to sign in.';
+        hint.textContent = 'Type a unique login handle (used to sign in).';
         hint.style.color = 'var(--text-muted)';
         return;
       }
@@ -306,7 +284,6 @@
     window.updateAddUserRolePreview = updateAddUserRolePreview;
 
     function showAddUserModal() {
-      _usernameManuallyEdited = false;
       document.getElementById('add-user-error').style.display = 'none';
       document.getElementById('add-user-form').reset();
       const pEl = document.getElementById('add-user-password');
@@ -411,20 +388,167 @@
     }
     window.loadUsers = loadUsers;
 
-    async function deleteUser(id) {
-      if (!confirm('Are you sure you want to delete this user?')) return;
-      try {
-        const res = await fetch('/api/users/' + id, { method: 'DELETE' });
-        const d = await res.json();
-        if (d.success) {
-          loadUsers();
+    async function viewUser(id) {
+      const modal = document.getElementById('view-user-modal');
+      if (!modal) return;
+      const esc = window.FleetLedger?.escapeHtml ? (v => window.FleetLedger.escapeHtml(v)) : (v => String(v ?? ''));
+      const cached = _cachedUsers.find(x => x.id === id);
+
+      const populate = (u, perms) => {
+        const meta = ROLE_BADGE_MAP[u.role] || { label: u.role, cls: 'badge-secondary', desc: '' };
+        document.getElementById('view-user-avatar').textContent = (u.fullName || u.username || 'U')[0].toUpperCase();
+        document.getElementById('view-user-fullname').textContent = u.fullName || u.username || 'User';
+        document.getElementById('view-user-handle-role').innerHTML = `@${esc(u.username)} &bull; <span class="badge ${meta.cls}">${esc(meta.label)}</span>`;
+        document.getElementById('view-user-username').textContent = `@${u.username || '-'}`;
+        document.getElementById('view-user-email').textContent = u.email || 'Not set';
+        document.getElementById('view-user-phone').textContent = u.phoneNumber || 'Not set';
+        document.getElementById('view-user-lastlogin').innerHTML = formatLastLogin(u.lastLoginAt);
+        document.getElementById('view-user-role-desc').textContent = meta.desc || '';
+
+        const permListEl = document.getElementById('view-user-permissions-list');
+        const permCountEl = document.getElementById('view-user-perm-count');
+        if (perms && typeof perms === 'object') {
+          const entries = Object.entries(perms);
+          const granted = entries.filter(([, ok]) => !!ok);
+          permCountEl.textContent = `${granted.length} / ${entries.length} permissions`;
+          permListEl.innerHTML = granted.length > 0
+            ? granted.map(([k]) => `<span class="badge badge-success" style="font-size:0.7rem;">✓ ${esc(k)}</span>`).join('')
+            : '<span style="color:var(--text-muted); font-size:0.8rem;">No permissions granted.</span>';
         } else {
-          alert(d.message);
+          permCountEl.textContent = 'Loading...';
+          permListEl.innerHTML = '<span style="color:var(--text-muted); font-size:0.8rem;">Loading role permissions...</span>';
+        }
+
+        const canManage = !window.FleetLedger?.hasPermission || window.FleetLedger.hasPermission('admin.users');
+        const qa = document.getElementById('view-user-quick-actions');
+        if (qa) {
+          qa.innerHTML = canManage
+            ? `<button type="button" class="btn btn-primary" style="font-size:0.8rem; padding:6px 12px;" onclick="document.getElementById('view-user-modal').style.display='none'; editUser(${u.id})">✏️ Edit User</button>
+               <button type="button" class="btn btn-secondary" style="font-size:0.8rem; padding:6px 12px;" data-username="${esc(u.username)}" onclick="document.getElementById('view-user-modal').style.display='none'; resetUserPassword(${u.id}, this.dataset.username)">🔑 Reset Password</button>`
+            : '';
+        }
+      };
+
+      if (cached) populate(cached, null);
+      modal.style.display = 'flex';
+
+      try {
+        const res = await fetch('/api/users/' + id);
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.success && d.user) {
+          populate(d.user, d.user.permissions || null);
+        }
+      } catch (ex) {
+        console.error('Error loading user details:', ex);
+      }
+    }
+    window.viewUser = viewUser;
+
+    async function editUser(id) {
+      const modal = document.getElementById('edit-user-modal');
+      if (!modal) return;
+      document.getElementById('edit-user-error').style.display = 'none';
+      const u = _cachedUsers.find(x => x.id === id);
+      if (!u) return;
+
+      document.getElementById('edit-user-id').value = String(u.id);
+      document.getElementById('edit-user-subtitle').textContent = `Editing account @${u.username}`;
+      document.getElementById('edit-user-fullname').value = u.fullName || '';
+      document.getElementById('edit-user-username').value = u.username || '';
+      document.getElementById('edit-user-email').value = u.email || '';
+      document.getElementById('edit-user-phone').value = u.phoneNumber || '';
+
+      const roleSel = document.getElementById('edit-user-role');
+      const roleNote = document.getElementById('edit-user-role-note');
+      const canDelegateRoles = !window.FleetLedger?.hasPermission || window.FleetLedger.hasPermission('admin.roles');
+      const isCallerOwner = String(window.FleetLedger?.currentUser?.role || '').toLowerCase() === 'owner';
+      if (roleSel) {
+        roleSel.value = u.role || 'Viewer';
+        roleSel.disabled = !canDelegateRoles;
+        const ownerOpt = roleSel.querySelector('option[value="Owner"]');
+        if (ownerOpt) ownerOpt.disabled = !isCallerOwner;
+      }
+      if (roleNote) {
+        roleNote.textContent = canDelegateRoles
+          ? 'Changing role updates all permission boundaries immediately.'
+          : 'Only the Owner can reassign roles.';
+      }
+
+      modal.style.display = 'flex';
+      setTimeout(() => document.getElementById('edit-user-fullname')?.focus(), 40);
+    }
+    window.editUser = editUser;
+
+    async function handleUserEdit(e) {
+      e.preventDefault();
+      const id = document.getElementById('edit-user-id').value;
+      const errEl = document.getElementById('edit-user-error');
+      const submitBtn = document.getElementById('edit-user-submit-btn');
+      errEl.style.display = 'none';
+
+      const payload = {
+        fullName: document.getElementById('edit-user-fullname').value.trim(),
+        username: document.getElementById('edit-user-username').value.trim(),
+        email: document.getElementById('edit-user-email').value.trim(),
+        phoneNumber: document.getElementById('edit-user-phone').value.trim(),
+        role: document.getElementById('edit-user-role')?.disabled ? null : document.getElementById('edit-user-role')?.value
+      };
+
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Saving...'; }
+      try {
+        const res = await fetch('/api/users/' + id, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.success) {
+          document.getElementById('edit-user-modal').style.display = 'none';
+          await loadUsers();
+          if (window.FleetLedger?.showToast) {
+            window.FleetLedger.showToast(d.message || 'User updated successfully.', 'success');
+          }
+        } else {
+          errEl.textContent = d.message || `Error (${res.status}): Unable to update user.`;
+          errEl.style.display = 'block';
         }
       } catch (ex) {
         console.error(ex);
+        errEl.textContent = 'Connection error: Unable to update user.';
+        errEl.style.display = 'block';
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Save Changes'; }
       }
     }
+    window.handleUserEdit = handleUserEdit;
+
+    async function deleteUser(id) {
+      const u = _cachedUsers.find(x => x.id === id);
+      const label = u ? `'${u.fullName}' (@${u.username})` : `user #${id}`;
+      if (!confirm(`Are you sure you want to delete ${label}? This action cannot be undone.`)) return;
+      try {
+        const res = await fetch('/api/users/' + id, { method: 'DELETE' });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.success) {
+          await loadUsers();
+          if (window.FleetLedger?.showToast) {
+            window.FleetLedger.showToast(d.message || 'User deleted successfully.', 'success');
+          }
+        } else {
+          if (window.FleetLedger?.showToast) {
+            window.FleetLedger.showToast(d.message || 'Unable to delete user.', 'error');
+          } else {
+            alert(d.message || 'Unable to delete user.');
+          }
+        }
+      } catch (ex) {
+        console.error(ex);
+        if (window.FleetLedger?.showToast) {
+          window.FleetLedger.showToast('Connection error deleting user.', 'error');
+        }
+      }
+    }
+    window.deleteUser = deleteUser;
 
     function resetUserPassword(id, username = '') {
       const modal = document.getElementById('reset-user-password-modal');

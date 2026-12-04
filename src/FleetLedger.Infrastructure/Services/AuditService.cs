@@ -115,8 +115,10 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
                 actorRoles[o.Username] = o.Role;
         }
 
-        bool needsClassificationFilter = !string.IsNullOrWhiteSpace(filter.Category) && filter.Category != "All"
-            || (!string.IsNullOrWhiteSpace(filter.Severity) && filter.Severity != "All");
+        bool needsClassificationFilter =
+            (!string.IsNullOrWhiteSpace(filter.Category) && filter.Category != "All")
+            || (!string.IsNullOrWhiteSpace(filter.Severity) && filter.Severity != "All")
+            || (!string.IsNullOrWhiteSpace(filter.PresetGroup) && filter.PresetGroup != "All");
 
         var rawList = needsClassificationFilter
             ? await query.OrderByDescending(a => a.Timestamp).ToListAsync()
@@ -131,6 +133,9 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
             string source = string.Equals(a.PerformedBy, "System", StringComparison.OrdinalIgnoreCase)
                 ? "Background / System"
                 : (a.Entity.Contains("Webhook", StringComparison.OrdinalIgnoreCase) ? "Webhook Gateway" : "Web UI / API");
+            string subjectTag = ExtractSubjectTag(a.Entity, a.Action, a.Description);
+            string summary = BuildPlainEnglishSummary(a.Action, a.Entity, a.EntityId, a.Description, a.PreviousValue, a.NewValue);
+            string correlationId = ExtractCorrelationId(a.Id, a.EntityId, a.Description);
 
             return new AuditLogEntryDto
             {
@@ -144,6 +149,9 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
                 Source = source,
                 Category = category,
                 Severity = severity,
+                SubjectTag = subjectTag,
+                Summary = summary,
+                CorrelationId = correlationId,
                 Description = a.Description,
                 PreviousValue = a.PreviousValue,
                 NewValue = a.NewValue,
@@ -161,6 +169,8 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
                 mapped = mapped.Where(x => string.Equals(x.Category, filter.Category.Trim(), StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrWhiteSpace(filter.Severity) && filter.Severity != "All")
                 mapped = mapped.Where(x => string.Equals(x.Severity, filter.Severity.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(filter.PresetGroup) && filter.PresetGroup != "All")
+                mapped = mapped.Where(x => MatchesPresetGroup(x, filter.PresetGroup.Trim()));
 
             var filteredList = mapped.ToList();
             finalTotalCount = filteredList.Count;
@@ -281,6 +291,118 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
         return (category, severity);
     }
 
+    public static string ExtractSubjectTag(string entity, string action, string? description)
+    {
+        string ent = entity ?? string.Empty;
+        string act = action ?? string.Empty;
+        string desc = description ?? string.Empty;
+
+        if (ent.Equals("Vehicle", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("VehicleOccurrence", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("Maintenance", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("VehiclePrepayment", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("VehicleDocument", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("Route", StringComparison.OrdinalIgnoreCase))
+            return "Vehicle";
+
+        if (ent.Equals("Driver", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("DriverLoan", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("DriverSavings", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("DriverAssignment", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("Shift", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("DriverDocument", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("DailyRemittance", StringComparison.OrdinalIgnoreCase))
+            return "Driver";
+
+        if (ent.Equals("AccountingPeriod", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("PublicHoliday", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("Period", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("Holiday", StringComparison.OrdinalIgnoreCase))
+            return "Period";
+
+        if (ent.Equals("JournalEntry", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("ChartOfAccount", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("Expense", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("BankTransaction", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("Payment", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("PaymentAllocation", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("BusinessLoan", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("FixedAsset", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("FinancialReversal", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("SupplierRefund", StringComparison.OrdinalIgnoreCase) ||
+            desc.Contains("1130") || desc.Contains("2210") || desc.Contains("2120") ||
+            desc.Contains("4010") || desc.Contains("5120"))
+            return "Account";
+
+        return "System";
+    }
+
+    public static string BuildPlainEnglishSummary(
+        string action,
+        string entity,
+        string? entityId,
+        string? description,
+        string? previousValue,
+        string? newValue)
+    {
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            string clean = System.Text.RegularExpressions.Regex.Replace(description.Trim(), @"\s+", " ");
+            return clean.Length > 120 ? clean[..117] + "..." : clean;
+        }
+
+        string verb = action ?? "Updated";
+        string target = string.IsNullOrWhiteSpace(entityId) ? entity : $"{entity} #{entityId}";
+        if (!string.IsNullOrWhiteSpace(previousValue) || !string.IsNullOrWhiteSpace(newValue))
+            return $"{verb} {target} ({previousValue ?? "—"} → {newValue ?? "—"})";
+
+        return $"{verb} on {target}";
+    }
+
+    public static string ExtractCorrelationId(int id, string? entityId, string? description)
+    {
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(
+                description,
+                @"\b(?:JE|REF|TX|DLN|BLN|PMT|REV|IDEMP)[-_:#]?[A-Z0-9-]{3,24}\b",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) return m.Value.ToUpperInvariant();
+        }
+        return !string.IsNullOrWhiteSpace(entityId) ? $"REF-{entityId}" : $"EVT-{id}";
+    }
+
+    public static bool MatchesPresetGroup(AuditLogEntryDto entry, string presetGroup)
+    {
+        string key = presetGroup.Trim().ToLowerInvariant();
+        if (key is "critical_warnings" or "critical" or "warnings")
+        {
+            return string.Equals(entry.Severity, "Critical", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(entry.Severity, "Warning", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (key is "financial_loans" or "financial")
+        {
+            string combined = $"{entry.Entity} {entry.Description} {entry.PreviousValue} {entry.NewValue}";
+            return string.Equals(entry.Category, "Financial & Ledger", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(entry.Category, "Remittances & Loans", StringComparison.OrdinalIgnoreCase) ||
+                   combined.Contains("1130") || combined.Contains("2210") ||
+                   combined.Contains("2120") || combined.Contains("4010") ||
+                   combined.Contains("5120");
+        }
+
+        if (key is "shifts_holidays_fleet" or "operations")
+        {
+            return string.Equals(entry.Entity, "DailyRemittance", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(entry.Entity, "PublicHoliday", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(entry.Entity, "VehicleOccurrence", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(entry.Category, "Shifts & Holidays", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(entry.Category, "Fleet & Compliance", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return true;
+    }
+
     public async Task<byte[]> ExportAuditLogsAsync(AuditFilterDto filter, ReportExportFormat format)
     {
         // Fetch full matching set without pagination for export (up to 5,000 records)
@@ -295,6 +417,7 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
             Outcome = filter.Outcome,
             Category = filter.Category,
             Severity = filter.Severity,
+            PresetGroup = filter.PresetGroup,
             PageNumber = 1,
             PageSize = 5000
         };

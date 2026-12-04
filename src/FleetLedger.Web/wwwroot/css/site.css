@@ -2627,6 +2627,102 @@ td {
   min-width: 0;
 }
 
+/* Scannable Audit Trail Chips, Subject Tags & Expandable Drawers */
+.audit-chip {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-chip:hover {
+  background: var(--bg-card-hover);
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+.audit-chip.active {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: #3B82F6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15);
+}
+
+.audit-chip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.audit-chip-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.audit-chip-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.audit-preset-btn.active {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: #3B82F6;
+  color: #3B82F6;
+  font-weight: 600;
+}
+
+.audit-subject-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.audit-subject-vehicle { background: rgba(16, 185, 129, 0.15); color: #10B981; }
+.audit-subject-driver  { background: rgba(139, 92, 246, 0.16); color: #A78BFA; }
+.audit-subject-account { background: rgba(59, 130, 246, 0.15); color: #60A5FA; }
+.audit-subject-period  { background: rgba(245, 158, 11, 0.16); color: #F59E0B; }
+.audit-subject-system  { background: rgba(148, 163, 184, 0.16); color: var(--text-secondary); }
+
+[data-theme="light"] .audit-subject-driver  { color: #6D28D9; }
+[data-theme="light"] .audit-subject-account { color: #1D4ED8; }
+[data-theme="light"] .audit-subject-period  { color: #B45309; }
+
+.audit-main-row {
+  cursor: pointer;
+}
+
+.audit-detail-row > td {
+  background: rgba(148, 163, 184, 0.05);
+  padding: 12px 18px !important;
+}
+
+.audit-detail-drawer {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  font-size: 0.8rem;
+}
+
+.audit-detail-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+  font-weight: 700;
+}
+
 @media (max-width: 960px) {
   .ph-config-grid {
     grid-template-columns: 1fr !important;

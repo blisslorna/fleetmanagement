@@ -604,4 +604,155 @@ public class AuditControllerTests
             FleetLedger.Application.Common.RolePermissions.ResetToDefaults();
         }
     }
+
+    [Fact]
+    public async Task UsersController_SupportsViewEditAndDelete_WithSelfDeleteAndDuplicateGuards()
+    {
+        var (db, _, auditService) = CreateTestContext("users_view_edit_delete");
+        var owner = new Owner
+        {
+            Username = "OwnerMain",
+            FullName = "Main Owner",
+            Email = "owner@fleet.test",
+            Role = "Owner",
+            PasswordHash = "h",
+            PasswordSalt = "s"
+        };
+        var staff = new Owner
+        {
+            Username = "jane.ops",
+            FullName = "Jane Ops",
+            Email = "jane@fleet.test",
+            PhoneNumber = "0712111222",
+            Role = "OperationsOfficer",
+            PasswordHash = "h",
+            PasswordSalt = "s"
+        };
+        db.Owners.AddRange(owner, staff);
+        await db.SaveChangesAsync();
+
+        var ownerIdentity = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, "OwnerMain"),
+            new Claim(ClaimTypes.Role, "Owner")
+        ], "TestAuth"));
+
+        var ctrl = new UsersController(
+            db,
+            new StubPasswordHasher(),
+            auditService,
+            new StubEmailService(),
+            Microsoft.Extensions.Options.Options.Create(new FleetLedger.Application.Common.SmtpSettings()))
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = ownerIdentity } }
+        };
+
+        // 1. View user details + permissions map
+        var viewRes = Assert.IsType<OkObjectResult>(await ctrl.GetUserById(staff.Id));
+        string viewJson = System.Text.Json.JsonSerializer.Serialize(viewRes.Value);
+        Assert.Contains("jane.ops", viewJson);
+        Assert.Contains("financial.remittance", viewJson);
+
+        // 2. Duplicate username rejected on edit
+        Assert.IsType<BadRequestObjectResult>(await ctrl.UpdateUser(
+            staff.Id,
+            new UpdateUserDto("OwnerMain", "Jane Updated", "jane2@fleet.test", "0712999888", "FinanceOfficer")));
+
+        // 3. Valid edit updates username, full name, contact & role
+        var editRes = Assert.IsType<OkObjectResult>(await ctrl.UpdateUser(
+            staff.Id,
+            new UpdateUserDto("jane.fin", "Jane Finance", "jane.fin@fleet.test", "0712999888", "FinanceOfficer")));
+        string editJson = System.Text.Json.JsonSerializer.Serialize(editRes.Value);
+        Assert.Contains("\"success\":true", editJson);
+        var updated = await db.Owners.AsNoTracking().FirstAsync(o => o.Id == staff.Id);
+        Assert.Equal("jane.fin", updated.Username);
+        Assert.Equal("Jane Finance", updated.FullName);
+        Assert.Equal("0712999888", updated.PhoneNumber);
+        Assert.Equal("FinanceOfficer", updated.Role);
+
+        // 4. Cannot self-delete active signed-in user
+        Assert.IsType<BadRequestObjectResult>(await ctrl.DeleteUser(owner.Id));
+
+        // 5. Can delete target staff user
+        var delRes = Assert.IsType<OkObjectResult>(await ctrl.DeleteUser(staff.Id));
+        string delJson = System.Text.Json.JsonSerializer.Serialize(delRes.Value);
+        Assert.Contains("\"success\":true", delJson);
+        Assert.Null(await db.Owners.FirstOrDefaultAsync(o => o.Id == staff.Id));
+    }
+
+    [Fact]
+    public async Task AuditController_SummaryChips_PresetGroups_SubjectTags_AndSummaryRedactionWorkEndToEnd()
+    {
+        var (db, controller, _) = CreateTestContext("audit_chips_presets_tags");
+        db.AuditLogs.AddRange(
+            new AuditLog
+            {
+                Action = "AuthorizationDenied",
+                Entity = "Backup",
+                EntityId = "b2.flb",
+                PerformedBy = "ViewerBob",
+                Timestamp = DateTime.UtcNow.AddMinutes(-4),
+                Description = "Denied access to backup archive Password=secret_pw"
+            },
+            new AuditLog
+            {
+                Action = "BusinessLoanDisbursed",
+                Entity = "BusinessLoan",
+                EntityId = "BLN-2026-01",
+                PerformedBy = "FinanceOfficer",
+                Timestamp = DateTime.UtcNow.AddMinutes(-3),
+                Description = "Disbursed KES 250,000 into 1020 Bank (credit 2210 Business Loans)"
+            },
+            new AuditLog
+            {
+                Action = "PublicHolidayCreated",
+                Entity = "PublicHoliday",
+                EntityId = "7",
+                PerformedBy = "FleetManager",
+                Timestamp = DateTime.UtcNow.AddMinutes(-2),
+                Description = "Added Jamhuri Day exemption for DailyRemittance"
+            },
+            new AuditLog
+            {
+                Action = "VehicleUpdated",
+                Entity = "Vehicle",
+                EntityId = "19",
+                PerformedBy = "FleetManager",
+                Timestamp = DateTime.UtcNow.AddMinutes(-1),
+                Description = "Updated vehicle KDA-999Z status"
+            }
+        );
+        await db.SaveChangesAsync();
+
+        var summaryRes = Assert.IsType<OkObjectResult>(await controller.GetAuditSummary());
+        var summary = Assert.IsType<AuditSummaryResultDto>(summaryRes.Value);
+        Assert.Equal(4, summary.TotalEvents);
+        Assert.Equal(1, summary.CriticalAndWarnings);
+        Assert.Equal(1, summary.FinancialAndLoans);
+        Assert.Equal(2, summary.ShiftsHolidaysAndFleet);
+
+        // Filter by financial_loans presetGroup -> BusinessLoan with SubjectTag = Account
+        var finRes = Assert.IsType<OkObjectResult>(await controller.GetLogs(presetGroup: "financial_loans"));
+        var finPayload = Assert.IsType<PagedAuditResultDto>(finRes.Value);
+        var finItem = Assert.Single(finPayload.Items);
+        Assert.Equal("Account", finItem.SubjectTag);
+        Assert.Contains("BLN-2026-01", finItem.CorrelationId);
+        Assert.Contains("2210 Business Loans", finItem.Summary);
+
+        // Filter by shifts_holidays_fleet presetGroup -> PublicHoliday (Period) & Vehicle (Vehicle)
+        var opsRes = Assert.IsType<OkObjectResult>(await controller.GetLogs(presetGroup: "shifts_holidays_fleet"));
+        var opsPayload = Assert.IsType<PagedAuditResultDto>(opsRes.Value);
+        Assert.Equal(2, opsPayload.TotalCount);
+        Assert.Contains(opsPayload.Items, i => i.SubjectTag == "Period");
+        Assert.Contains(opsPayload.Items, i => i.SubjectTag == "Vehicle");
+
+        // Export CSV with critical_warnings presetGroup redacts secrets in Summary & Description
+        var csvRes = Assert.IsType<FileContentResult>(await controller.ExportCsv(presetGroup: "critical_warnings"));
+        string csv = System.Text.Encoding.UTF8.GetString(csvRes.FileContents);
+        Assert.Contains("SubjectTag", csv);
+        Assert.Contains("Summary", csv);
+        Assert.Contains("AuthorizationDenied", csv);
+        Assert.DoesNotContain("secret_pw", csv);
+        Assert.DoesNotContain("BusinessLoanDisbursed", csv);
+    }
 }

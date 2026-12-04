@@ -13,6 +13,7 @@ public class AuditFilterDto
     public string? Outcome { get; set; }
     public string? Category { get; set; }
     public string? Severity { get; set; }
+    public string? PresetGroup { get; set; }
     public int PageNumber { get; set; } = 1;
     public int PageSize { get; set; } = 50;
 }
@@ -30,6 +31,9 @@ public class AuditLogEntryDto
     public string Source { get; set; } = "Web / API";
     public string Category { get; set; } = "System & Backups";
     public string Severity { get; set; } = "Info";
+    public string SubjectTag { get; set; } = "System";
+    public string Summary { get; set; } = string.Empty;
+    public string? CorrelationId { get; set; }
     public string? Description { get; set; }
     public string? PreviousValue { get; set; }
     public string? NewValue { get; set; }
@@ -59,4 +63,7 @@ public record AuditSummaryResultDto(
     int TotalEvents,
     int SuccessfulMutations,
     int AuthorizationDenials,
-    int FailedOperations);
+    int FailedOperations,
+    int CriticalAndWarnings = 0,
+    int FinancialAndLoans = 0,
+    int ShiftsHolidaysAndFleet = 0);
