@@ -143,7 +143,7 @@
         banner = document.createElement('div');
         banner.id = 'offline-status-banner';
         banner.style.cssText = 'display:none; position:sticky; top:0; z-index:9999; background:#FEF3C7; color:#92400E; border-bottom:1px solid #F59E0B; padding:8px 16px; font-size:0.84rem; font-weight:600; text-align:center;';
-        banner.textContent = '⚠️ You are offline — read-only cached views available; financial submissions paused until connection returns.';
+        banner.textContent = 'âš ï¸ You are offline â€” read-only cached views available; financial submissions paused until connection returns.';
         const main = document.querySelector('.main-content') || document.body;
         main.prepend(banner);
       }
@@ -506,13 +506,13 @@
       const avatarEl = document.getElementById('user-avatar');
       if (nameEl) nameEl.textContent = user.fullName || user.username;
       const roleMap = {
-        'Owner': '👑 Fleet Owner',
-        'FinanceOfficer': '💼 Finance Officer',
-        'FleetManager': '🚗 Fleet Manager',
-        'OperationsOfficer': '📋 Operations Officer',
-        'Auditor': '🔍 Auditor',
-        'Admin': '⚙️ Administrator',
-        'Viewer': '👁️ Viewer'
+        'Owner': 'ðŸ‘‘ Fleet Owner',
+        'FinanceOfficer': 'ðŸ’¼ Finance Officer',
+        'FleetManager': 'ðŸš— Fleet Manager',
+        'OperationsOfficer': 'ðŸ“‹ Operations Officer',
+        'Auditor': 'ðŸ” Auditor',
+        'Admin': 'âš™ï¸ Administrator',
+        'Viewer': 'ðŸ‘ï¸ Viewer'
       };
       if (roleEl) roleEl.textContent = roleMap[user.role] || user.role || 'Fleet Owner';
       if (avatarEl) {
@@ -522,9 +522,40 @@
       this.applyRoleNavigation(user.role);
     },
 
+    hasPermission: function (permissionKey) {
+      const role = this.currentUser?.role || '';
+      if (role === 'Owner') return true;
+      const perms = this.currentUser?.permissions;
+      if (perms && Object.prototype.hasOwnProperty.call(perms, permissionKey)) {
+        return !!perms[permissionKey];
+      }
+      return role === 'Admin';
+    },
+
+    hasAnyPermission: function (keys) {
+      const list = Array.isArray(keys) ? keys : String(keys || '').split(',').map(k => k.trim()).filter(Boolean);
+      if (list.length === 0) return true;
+      return list.some(k => this.hasPermission(k));
+    },
+
     applyRoleNavigation: function (role) {
       const accountingRoles = ['Owner', 'Admin', 'Accountant', 'FinanceOfficer'];
       const isAccounting = accountingRoles.includes(role || '');
+      const isOwner = (role || '') === 'Owner';
+
+      document.querySelectorAll('[data-owner-only="true"]').forEach(el => {
+        el.style.display = isOwner ? '' : 'none';
+      });
+      document.querySelectorAll('[data-perm-any]').forEach(el => {
+        const allowed = this.hasAnyPermission(el.dataset.permAny);
+        const ownerGate = el.dataset.ownerOnly === 'true' ? isOwner : true;
+        el.style.display = (allowed && ownerGate) ? '' : 'none';
+      });
+      document.querySelectorAll('[data-admin-only="true"]').forEach(el => {
+        el.style.display = (role === 'Owner' || role === 'Admin') ? '' : 'none';
+      });
+
+      this.applyAccountingPermissions(role);
       const toggleWrap = document.getElementById('sidebar-full-accounting-toggle-wrap');
       const toggleEl = document.getElementById('sidebar-full-accounting-toggle');
       if (toggleWrap) toggleWrap.style.display = isAccounting ? 'block' : 'none';
@@ -656,14 +687,17 @@
         case 'config-vehicle-occurrences': this.loadLookupsTable('VehicleOccurrenceType', 'lookup-table-vehicle-occurrences'); break;
         case 'config-expenses': this.loadLookupsTable('ExpenseCategory', 'lookup-table-expenses'); break;
         case 'config-maintenance': this.loadLookupsTable('MaintenanceType', 'lookup-table-maintenance'); break;
-        case 'settings': this.loadSettings(); break;
+        case 'settings':
+          this.loadSettings();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          break;
         case 'users': if (typeof window.loadUsers === 'function') window.loadUsers(); break;
         case 'roles': this.loadRolesMatrix(); break;
         case 'backups':
           this.loadSettings();
           setTimeout(() => {
-            const bBody = document.getElementById('backup-history-body');
-            if (bBody) bBody.scrollIntoView({ behavior: 'smooth' });
+            const bSec = document.getElementById('backup-recovery-section') || document.getElementById('backup-history-body');
+            if (bSec) bSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }, 150);
           break;
         case 'audit': this.loadAudit(); break;
@@ -771,24 +805,104 @@
       } catch (_) { }
     },
 
-    filterAccountingAuditLogs: async function () {
-      const tbody = document.getElementById('audit-table-body');
-      if (!tbody) return;
+    _buildAuditFilterParams: function () {
       const p = new URLSearchParams();
       const f = document.getElementById('audit-filter-from')?.value;
       const t = document.getElementById('audit-filter-to')?.value;
       const u = document.getElementById('audit-filter-user')?.value?.trim();
+      const c = document.getElementById('audit-filter-category')?.value;
+      const s = document.getElementById('audit-filter-severity')?.value;
       const e = document.getElementById('audit-filter-entity')?.value;
-      if (f) p.set('dateFrom', f);
-      if (t) p.set('dateTo', t);
+      if (f) p.set('fromDate', f);
+      if (t) p.set('toDate', t);
       if (u) p.set('user', u);
-      if (e) p.set('entityType', e);
-      const res = await fetch(`/api/accounting/audit-logs?${p.toString()}`);
-      if (!res.ok) return;
-      const rows = await res.json();
-      tbody.innerHTML = rows.length === 0
-        ? '<tr><td colspan="5" style="text-align:center;">No audit logs match the filter.</td></tr>'
-        : rows.map(l => `<tr><td>${(l.timestamp || '').substring(0, 19).replace('T', ' ')}</td><td><strong>${this.escapeHtml(l.action)}</strong></td><td>${this.escapeHtml(l.entity)} #${this.escapeHtml(l.entityId || '')}</td><td>${this.escapeHtml(l.performedBy || '')}</td><td>${this.escapeHtml(l.description || '')}</td></tr>`).join('');
+      if (c) p.set('category', c);
+      if (s) p.set('severity', s);
+      if (e) p.set('entity', e);
+      return p;
+    },
+
+    _renderAuditRows: function (list, emptyMessage = 'No audit logs recorded yet.') {
+      const tbody = document.getElementById('audit-table-body');
+      if (!tbody) return;
+      if (!Array.isArray(list) || list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:20px;">${this.escapeHtml(emptyMessage)}</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.map(a => {
+        const ts = a.timestamp ? a.timestamp.substring(0, 19).replace('T', ' ') : (a.timestampUtc ? a.timestampUtc.substring(0, 19).replace('T', ' ') : '-');
+        let outcomeBadge = '';
+        if (a.outcome === 'Failed') outcomeBadge = '<span class="badge badge-danger" style="margin-left:4px;">Failed</span>';
+        else if (a.outcome === 'Denied') outcomeBadge = '<span class="badge badge-warning" style="margin-left:4px;">Denied</span>';
+
+        const sev = a.severity || 'Info';
+        const sevClass = sev === 'Critical' ? 'badge-danger'
+          : (sev === 'Warning' ? 'badge-warning'
+            : (sev === 'Notice' ? 'badge-info' : 'badge-secondary'));
+        const cat = a.category || 'System & Backups';
+        const diffHtml = (a.previousValue || a.newValue)
+          ? `<div style="font-size:0.75rem; color:var(--text-muted); margin-top:4px;"><code>${this.escapeHtml(a.previousValue || '—')}</code> &rarr; <code>${this.escapeHtml(a.newValue || '—')}</code></div>`
+          : '';
+
+        return `
+          <tr>
+            <td style="white-space:nowrap; font-size:0.82rem;">${ts}</td>
+            <td>
+              <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
+                <span class="badge ${sevClass}">${this.escapeHtml(sev)}</span>
+                <span style="font-size:0.75rem; color:var(--text-muted);">${this.escapeHtml(cat)}</span>
+              </div>
+            </td>
+            <td><span class="badge badge-info">${this.escapeHtml(a.action || '')}</span>${outcomeBadge}</td>
+            <td>
+              <div>${this.escapeHtml(a.entity || a.entityType || '-')} (${this.escapeHtml(a.entityId || '-')})</div>
+              <div style="font-size:0.74rem; color:var(--text-muted);">${this.escapeHtml(a.source || 'Web UI / API')}</div>
+            </td>
+            <td>
+              <strong>${this.escapeHtml(a.performedBy || 'System')}</strong>
+              <div style="font-size:0.74rem; color:var(--text-muted);">${this.escapeHtml(a.actorRole || '-')}</div>
+            </td>
+            <td>
+              <div>${this.escapeHtml(a.description || '-')}</div>
+              ${diffHtml}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    },
+
+    filterAccountingAuditLogs: async function () {
+      const p = this._buildAuditFilterParams();
+      const qs = p.toString();
+      const res = await fetch(qs ? `/api/audit?${qs}` : '/api/audit');
+      if (!res.ok) {
+        this.showToast('Unable to load filtered audit logs.', 'error');
+        return;
+      }
+      const data = await res.json();
+      const rows = Array.isArray(data) ? data : (data.items || []);
+      this._renderAuditRows(rows, 'No audit logs match the filter.');
+    },
+
+    exportAuditCsv: function (e) {
+      if (e) e.preventDefault();
+      if (!this.hasPermission('admin.audit_export')) {
+        this.showToast('You do not have permission to export the audit trail.', 'error');
+        return false;
+      }
+      const qs = this._buildAuditFilterParams().toString();
+      const url = qs ? `/api/audit/export?${qs}` : '/api/audit/export';
+      window.location.href = url;
+      return false;
+    },
+
+    resetAuditFilters: function () {
+      ['audit-filter-from', 'audit-filter-to', 'audit-filter-user', 'audit-filter-category', 'audit-filter-severity', 'audit-filter-entity'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      this.loadAudit();
     },
 
     loadComplianceAlerts: async function (containerId) {
@@ -806,13 +920,13 @@
         el.style.display = 'block';
         el.innerHTML = `
           <div style="padding:12px 16px; border-radius:8px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.08); display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-            <strong style="font-size:0.86rem; color:#D97706;">⚠️ Compliance &amp; Renewal Alerts (${alerts.length}):</strong>
+            <strong style="font-size:0.86rem; color:#D97706;">âš ï¸ Compliance &amp; Renewal Alerts (${alerts.length}):</strong>
             ${alerts.map(a => {
           const bg = (a.severity === 'Expired' || a.severity === 'Critical7') ? 'rgba(239,68,68,0.16); color:#EF4444; border:1px solid rgba(239,68,68,0.4)'
             : (a.severity === 'Warning14' ? 'rgba(249,115,22,0.16); color:#EA580C; border:1px solid rgba(249,115,22,0.4)'
               : 'rgba(245,158,11,0.16); color:#D97706; border:1px solid rgba(245,158,11,0.4)');
           const lbl = a.daysRemaining < 0 ? `EXPIRED (${Math.abs(a.daysRemaining)}d ago)` : `${a.daysRemaining}d left`;
-          return `<span class="badge" style="${bg}; font-size:0.76rem; padding:3px 8px;">${this.escapeHtml(a.registrationNumber)} • ${this.escapeHtml(a.documentType)}: ${lbl} (${a.expiryDate})</span>`;
+          return `<span class="badge" style="${bg}; font-size:0.76rem; padding:3px 8px;">${this.escapeHtml(a.registrationNumber)} â€¢ ${this.escapeHtml(a.documentType)}: ${lbl} (${a.expiryDate})</span>`;
         }).join('')}
           </div>
         `;
@@ -976,22 +1090,22 @@
           docAlertsList.innerHTML = alerts.map(a => {
             let badgeHtml = '';
             let cardBorder = 'var(--color-danger, #ef4444)';
-            let icon = '⚠️';
+            let icon = 'âš ï¸';
 
             if (a.status === 'Expired') {
-              icon = '🚨';
+              icon = 'ðŸš¨';
               badgeHtml = `<span class="badge badge-danger" style="font-size:0.72rem; font-weight:700;">EXPIRED</span>`;
               cardBorder = 'var(--color-danger, #ef4444)';
             } else if (a.status === 'Today') {
-              icon = '🚨';
+              icon = 'ðŸš¨';
               badgeHtml = `<span class="badge badge-danger" style="font-size:0.72rem; font-weight:700; animation: pulse 1.5s infinite;">EXPIRES TODAY</span>`;
               cardBorder = 'var(--color-danger, #ef4444)';
             } else if (a.status === 'TwoDays') {
-              icon = '⚠️';
+              icon = 'âš ï¸';
               badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:700; background:#ea580c; color:white;">2 DAYS LEFT</span>`;
               cardBorder = '#ea580c';
             } else { // OneWeek
-              icon = '⚠️';
+              icon = 'âš ï¸';
               badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:600;">1 WEEK LEFT</span>`;
               cardBorder = 'var(--color-warning, #f59e0b)';
             }
@@ -1154,7 +1268,7 @@
             `).join('') : `<div style="line-height:1.35; font-weight:500;">${v.currentDriverName}</div>`) : '<span style="color:var(--text-muted);">Unassigned</span>'}</td>
             <td>${v.routeName || 'Unassigned'}</td>
             <td>${v.sacco || '-'}</td>
-            <td class="num">${v.expectedDailyRemittance > 0 ? this.fmtMoney(v.expectedDailyRemittance) : '<span class="badge badge-secondary" title="Personal or Non-Revenue Vehicle — No daily remittance expected">KES 0 (Non-Revenue)</span>'}</td>
+            <td class="num">${v.expectedDailyRemittance > 0 ? this.fmtMoney(v.expectedDailyRemittance) : '<span class="badge badge-secondary" title="Personal or Non-Revenue Vehicle â€” No daily remittance expected">KES 0 (Non-Revenue)</span>'}</td>
             <td class="num">
               <strong style="color:${(v.todayRecognizedPayments || 0) >= (v.effectiveDailyTarget || v.expectedDailyRemittance) && (v.effectiveDailyTarget || v.expectedDailyRemittance) > 0 ? '#10B981' : ((v.todayRecognizedPayments || 0) > 0 ? '#3B82F6' : 'var(--text-muted)')};">
                 ${this.fmtMoney(v.todayRecognizedPayments || 0)}
@@ -1165,8 +1279,8 @@
             <td>
               <div class="table-actions" style="display:inline-flex; gap:6px; flex-wrap:nowrap; align-items:center; white-space:nowrap;">
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.viewVehicleDetails(${v.id})" title="View Details">${UI_ICONS.view}</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleOverviewModal(${v.id})" title="Vehicle 360° Overview">360°</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleMileageModal(${v.id}, '${this.escapeHtml(v.registrationNumber)}', ${v.currentOdometerKm || v.currentMileage || 0})" title="Log Weekly Mileage">🛣️ km</button>
+                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleOverviewModal(${v.id})" title="Vehicle 360Â° Overview">360Â°</button>
+                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleMileageModal(${v.id}, '${this.escapeHtml(v.registrationNumber)}', ${v.currentOdometerKm || v.currentMileage || 0})" title="Log Weekly Mileage">ðŸ›£ï¸ km</button>
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.editVehicle(${v.id})" title="Edit Vehicle">${UI_ICONS.edit}</button>
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleStatusModal(${v.id}, '${v.status}')" title="Change Status / Decommission">
                   ${v.status === 'Decommissioned' ? UI_ICONS.refresh : UI_ICONS.status}
@@ -1261,10 +1375,10 @@
             </td>
             <td data-label="Type / Exp">
               <span class="badge badge-info">${this.escapeHtml(drvType)}</span>
-              <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">${expYrs} yr${expYrs === 1 ? '' : 's'} exp${d.licenseClasses ? ' • ' + this.escapeHtml(d.licenseClasses) : ''}</div>
+              <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">${expYrs} yr${expYrs === 1 ? '' : 's'} exp${d.licenseClasses ? ' â€¢ ' + this.escapeHtml(d.licenseClasses) : ''}</div>
             </td>
             <td data-label="Route">
-              ${d.primaryRouteName ? `<span class="badge badge-secondary">🛣️ ${this.escapeHtml(d.primaryRouteName)}</span>` : '<span style="color:var(--text-muted);">-</span>'}
+              ${d.primaryRouteName ? `<span class="badge badge-secondary">ðŸ›£ï¸ ${this.escapeHtml(d.primaryRouteName)}</span>` : '<span style="color:var(--text-muted);">-</span>'}
             </td>
             <td data-label="Assigned Vehicle">${assignedVehHtml}</td>
             <td data-label="Assigned Since">${assignedSinceHtml}</td>
@@ -1374,7 +1488,7 @@
         tbody.innerHTML = list.map(r => `
           <tr>
             <td><strong>${r.routeName}</strong></td>
-            <td>${r.startingPoint} → ${r.destination}</td>
+            <td>${r.startingPoint} â†’ ${r.destination}</td>
             <td class="num">${this.fmtMoney(r.standardDailyTarget)}</td>
             <td><span class="badge badge-success">${r.status}</span></td>
             <td>
@@ -1452,7 +1566,7 @@
         const unmatchedCount = d.pendingReconciliationsCount ?? 0;
         const unmatchedAmount = d.unmatchedDepositsAmount ?? 0;
         if (unmatchedEl) {
-          unmatchedEl.textContent = `${unmatchedCount} · ${this.fmtMoney(unmatchedAmount)}`;
+          unmatchedEl.textContent = `${unmatchedCount} Â· ${this.fmtMoney(unmatchedAmount)}`;
         }
         const unmatchedBadge = document.getElementById('fin-tab-badge-unmatched');
         if (unmatchedBadge) {
@@ -1941,11 +2055,11 @@
       const urlInput = document.getElementById('bank-webhook-url');
       if (!urlInput) return;
       navigator.clipboard.writeText(urlInput.value).then(() => {
-        alert('📋 Webhook URL copied to clipboard!\n\nProvide this URL to your bank or payment gateway: ' + urlInput.value);
+        alert('ðŸ“‹ Webhook URL copied to clipboard!\n\nProvide this URL to your bank or payment gateway: ' + urlInput.value);
       }).catch(() => {
         urlInput.select();
         document.execCommand('copy');
-        alert('📋 Webhook URL copied to clipboard!');
+        alert('ðŸ“‹ Webhook URL copied to clipboard!');
       });
     },
 
@@ -1954,7 +2068,7 @@
       const account = document.getElementById('config-bank-account')?.value || '';
       localStorage.setItem('fl_bank_provider', provider);
       localStorage.setItem('fl_bank_account', account);
-      alert(`✅ Bank API Configuration Saved!\n\nProvider: ${provider}\nAccount: ${account || 'Configured'}\n\nIncoming payment notifications sent to your Webhook URL will now be received and processed automatically.`);
+      alert(`âœ… Bank API Configuration Saved!\n\nProvider: ${provider}\nAccount: ${account || 'Configured'}\n\nIncoming payment notifications sent to your Webhook URL will now be received and processed automatically.`);
       this.closeModals();
     },
 
@@ -1990,9 +2104,9 @@
 
         if (res.ok) {
           if (data.autoMatched) {
-            alert(`✅ Payment Auto-Matched!\n\nDepositor: ${data.depositorName}\nAmount: KES ${this.fmtMoney(data.amount)}\nMatched Driver: ${data.driverName}\nAssigned Vehicle: ${data.vehicleRegistration}\n\nThe payment has been automatically credited to the driver and assigned vehicle's daily ledger.`);
+            alert(`âœ… Payment Auto-Matched!\n\nDepositor: ${data.depositorName}\nAmount: KES ${this.fmtMoney(data.amount)}\nMatched Driver: ${data.driverName}\nAssigned Vehicle: ${data.vehicleRegistration}\n\nThe payment has been automatically credited to the driver and assigned vehicle's daily ledger.`);
           } else {
-            alert(`⚠️ Action Required!\n\nPayment of KES ${this.fmtMoney(data.amount)} received from '${data.depositorName}', but no registered driver matches this name.\n\nIt has been placed under 'Action Required' for you to assign.`);
+            alert(`âš ï¸ Action Required!\n\nPayment of KES ${this.fmtMoney(data.amount)} received from '${data.depositorName}', but no registered driver matches this name.\n\nIt has been placed under 'Action Required' for you to assign.`);
           }
           await this.loadBankRecon();
           if (this.loadRemittances) this.loadRemittances();
@@ -2024,7 +2138,7 @@
       const filterBadge = document.getElementById('recon-current-filter-badge');
       const clearBtn = document.getElementById('recon-clear-filter-btn');
       if (filterBadge) {
-        filterBadge.textContent = status ? (status === 'NeedsReview' ? '⚠️ Action Required' : (status === 'AutoReconciled' ? '✅ Auto-Matched' : status)) : 'All Payments';
+        filterBadge.textContent = status ? (status === 'NeedsReview' ? 'âš ï¸ Action Required' : (status === 'AutoReconciled' ? 'âœ… Auto-Matched' : status)) : 'All Payments';
       }
       if (clearBtn) {
         clearBtn.style.display = status ? 'inline-block' : 'none';
@@ -2156,7 +2270,7 @@
         }
 
         if (!list || list.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:28px; color:var(--text-muted); font-size:0.9rem;">No bank payments found. Use <strong>⚡ Test Bank API Payment</strong> to simulate an incoming bank transaction.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:28px; color:var(--text-muted); font-size:0.9rem;">No bank payments found. Use <strong>âš¡ Test Bank API Payment</strong> to simulate an incoming bank transaction.</td></tr>';
           return;
         }
 
@@ -2171,27 +2285,27 @@
 
           const driverHtml = driver
             ? `<strong>${this.escapeHtml(driver)}</strong>`
-            : `<span style="color:#EF4444; font-size:0.8rem; font-weight:600;">⚠️ Unmatched</span>`;
+            : `<span style="color:#EF4444; font-size:0.8rem; font-weight:600;">âš ï¸ Unmatched</span>`;
 
           const vehicleHtml = vehicle
             ? `<code>${this.escapeHtml(vehicle)}</code>`
             : `<span style="color:var(--text-muted); font-size:0.8rem;">-</span>`;
 
           const statusBadge = isMatched
-            ? `<span class="badge badge-success">✅ Auto-Matched &amp; Credited</span>`
-            : (isActionNeeded ? `<span class="badge badge-warning">⚠️ Action Required</span>` : `<span class="badge ${this.getReconBadgeClass(t.status)}">${this.formatReconStatus(t.status)}</span>`);
+            ? `<span class="badge badge-success">âœ… Auto-Matched &amp; Credited</span>`
+            : (isActionNeeded ? `<span class="badge badge-warning">âš ï¸ Action Required</span>` : `<span class="badge ${this.getReconBadgeClass(t.status)}">${this.formatReconStatus(t.status)}</span>`);
 
           let actions = '-';
           if (isActionNeeded) {
-            actions = `<button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.8rem; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; font-weight:600;" onclick="FleetLedger.openCandidateReview(${t.id})" title="Inspect deposit, identify driver, verify vehicle, and confirm allocation">🔍 Review &amp; Match</button>`;
+            actions = `<button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.8rem; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; font-weight:600;" onclick="FleetLedger.openCandidateReview(${t.id})" title="Inspect deposit, identify driver, verify vehicle, and confirm allocation">ðŸ” Review &amp; Match</button>`;
           } else if (isMatched) {
             const targetId = t.paymentId || t.id;
             const targetType = t.paymentId ? 'Payment' : 'BankTransaction';
             actions = `
               <div style="display:flex; align-items:center; gap:6px;">
-                <span style="color:#10B981; font-size:0.82rem; font-weight:600;">✓ In Ledger</span>
+                <span style="color:#10B981; font-size:0.82rem; font-weight:600;">âœ“ In Ledger</span>
                 <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openReversalModal('${targetType}', ${targetId}, { ref: '${this.escapeHtml(t.externalTransactionReference || 'TX-' + t.id)}', entity: '${this.escapeHtml(depositor)} (${this.escapeHtml(vehicle || 'Unassigned')})', amount: ${t.amount || 0}, eligibleAmount: ${t.amount || 0} })" title="Reverse payment receipt &amp; cascade to allocations">
-                  🚫 Reverse
+                  ðŸš« Reverse
                 </button>
               </div>
             `;
@@ -2295,10 +2409,10 @@
           const actionBtn = isAct
             ? `<div style="display:flex; gap:6px; align-items:center;">
                  <button type="button" class="btn btn-secondary" style="padding:4px 8px; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px;" onclick="FleetLedger.openReallocateModal(${a.id}, '${a.vehicleRegistration || ''}', ${a.allocatedAmount}, '${a.remittanceDate ? a.remittanceDate.substring(0, 10) : ''}', '${a.sourceReference || ''}')" title="Reassign to another date (e.g. yesterday)">
-                   🔄 Move Date
+                   ðŸ”„ Move Date
                  </button>
                  <button type="button" class="btn btn-secondary" style="padding:4px 8px; font-size:0.78rem; display:inline-flex; align-items:center; gap:4px; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openReversalModal('PaymentAllocation', ${a.id}, { ref: '${a.sourceReference || 'ALLOC-' + a.id}', entity: '${a.vehicleRegistration || 'Vehicle'} (${a.remittanceDate ? a.remittanceDate.substring(0, 10) : ''})', amount: ${a.allocatedAmount}, eligibleAmount: ${a.allocatedAmount} })" title="Financially reverse this allocation (restores unallocated balance)">
-                   🚫 Reverse
+                   ðŸš« Reverse
                  </button>
                </div>`
             : `<span style="color:var(--text-muted); font-size:0.75rem;">${a.status || 'Reversed'}</span>`;
@@ -2412,9 +2526,9 @@
           if (isActive && this.isAccountingEditor()) {
             actions = `
               <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                ${isCreditUnpaid ? `<button type="button" class="btn btn-primary" style="padding:3px 10px; font-size:0.75rem;" onclick="FleetLedger.openSettleExpenseModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.description || '')}')" title="Pay this unpaid Credit bill">💳 Pay Bill</button>` : ''}
+                ${isCreditUnpaid ? `<button type="button" class="btn btn-primary" style="padding:3px 10px; font-size:0.75rem;" onclick="FleetLedger.openSettleExpenseModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.description || '')}')" title="Pay this unpaid Credit bill">ðŸ’³ Pay Bill</button>` : ''}
                 <button type="button" class="btn btn-secondary" style="padding:3px 10px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openExpenseReversalModeModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.category || '')}', '${this.escapeHtml(e.vehicleRegistration || 'Fleet General')}')" title="Guided cancel, reverse, or supplier refund">
-                  🚫 Reverse / Refund
+                  ðŸš« Reverse / Refund
                 </button>
               </div>
             `;
@@ -2456,7 +2570,7 @@
 
         tbody.innerHTML = list.map(m => {
           const svcType = m.maintenanceType || m.serviceType || 'Service';
-          const desc = m.description ? ` <span style="color:var(--text-muted); font-size:0.8rem;">— ${this.escapeHtml(m.description)}</span>` : '';
+          const desc = m.description ? ` <span style="color:var(--text-muted); font-size:0.8rem;">â€” ${this.escapeHtml(m.description)}</span>` : '';
           const odo = m.mileage ?? m.odometerAtService ?? 0;
           const garage = m.garage || m.garageOrVendor || '-';
           const totalCost = m.cost ?? m.totalCost ?? 0;
@@ -2670,11 +2784,11 @@
 
         const revSub = document.getElementById('report-revenue-sub');
         if (revSub) {
-          revSub.textContent = `Expected: ${this.fmtMoney(totalExpected)} • Arrears: ${this.fmtMoney(totalArrears)}`;
+          revSub.textContent = `Expected: ${this.fmtMoney(totalExpected)} â€¢ Arrears: ${this.fmtMoney(totalArrears)}`;
         }
         const expSub = document.getElementById('report-expenses-sub');
         if (expSub) {
-          expSub.textContent = `Vehicle Direct: ${this.fmtMoney(vehDirectExp)} • Fleet General: ${this.fmtMoney(fleetGenExp)}`;
+          expSub.textContent = `Vehicle Direct: ${this.fmtMoney(vehDirectExp)} â€¢ Fleet General: ${this.fmtMoney(fleetGenExp)}`;
         }
         const marginSub = document.getElementById('report-margin-sub');
         if (marginSub) {
@@ -2791,8 +2905,16 @@
     },
 
     // 15. Settings & Backups
+    _syncSettingsField: function (targetId, value) {
+      const target = document.getElementById(targetId);
+      if (target && target.value !== String(value ?? '')) {
+        target.value = value ?? '';
+      }
+    },
+
     loadSettings: async function () {
       try {
+        this.applyAccountingPermissions();
         const res = await fetch('/api/settings');
         if (!res.ok) return;
         const s = await res.json();
@@ -2801,16 +2923,30 @@
         const curEl = document.getElementById('set-default-currency');
         const targetEl = document.getElementById('set-daily-target');
         const saccoEl = document.getElementById('set-sacco-fee');
+        const bankEl = document.getElementById('set-default-bank');
         const confEl = document.getElementById('set-matching-threshold');
         const connEl = document.getElementById('set-masked-conn');
-        const backupDirEl = document.getElementById('set-backup-dir');
+        const backupStorageEl = document.getElementById('set-backup-storage-status');
+        const schedEl = document.getElementById('set-auto-backup-schedule');
+        const encCheckEl = document.getElementById('set-enable-backup-encryption');
+        const credStatusEl = document.getElementById('set-backup-cred-status');
 
         if (curEl) curEl.value = s.defaultCurrency;
         if (targetEl) targetEl.value = s.standardDailyTarget;
-        if (saccoEl) saccoEl.value = s.saccoMonthlyFee;
+        if (saccoEl) saccoEl.value = s.saccoMonthlyFee ?? 2500;
+        if (bankEl) bankEl.value = s.defaultBankName || 'Equity Bank';
         if (confEl) confEl.value = s.matchingConfidenceThreshold;
         if (connEl) connEl.textContent = s.maskedConnectionString;
-        if (backupDirEl) backupDirEl.value = s.backupDirectory || '';
+        if (backupStorageEl) backupStorageEl.value = s.backupDirectory || 'Server Default (Protected)';
+        if (schedEl) {
+          const schedMap = { Disabled: '0', DailyOnStartup: '1', DailyOnExit: '2', Every12Hours: '3' };
+          schedEl.value = schedMap[s.autoBackupSchedule] ?? String(s.autoBackupSchedule ?? '1');
+        }
+        if (encCheckEl) encCheckEl.checked = !!s.enableBackupEncryption;
+        if (credStatusEl) {
+          credStatusEl.textContent = s.hasStoredBackupCredential ? 'Configured (DPAPI Protected)' : 'Not Configured';
+          credStatusEl.className = `badge ${s.hasStoredBackupCredential ? 'badge-success' : 'badge-secondary'}`;
+        }
 
         const wfAutoTargets = document.getElementById('wf-auto-targets');
         const wfBackfill = document.getElementById('wf-backfill-days');
@@ -2834,8 +2970,14 @@
         if (wfRet) wfRet.value = s.backupRetentionCount ?? 30;
         this.updateWorkflowBadges();
 
-        // Load Backup History
-        this.loadBackupHistory();
+        // Load Backup History only for Owner accounts
+        if (this.hasPermission('admin.backups')) {
+          this.loadBackupHistory();
+        }
+        const canEditSettings = this.hasPermission('admin.settings');
+        document.querySelectorAll('#view-settings input:not([readonly]), #view-settings select').forEach(el => {
+          if (el.id !== 'set-backup-password') el.disabled = !canEditSettings;
+        });
       } catch (err) {
         console.error('Failed to load settings:', err);
       }
@@ -2853,56 +2995,139 @@
       if (bP) { bP.textContent = p ? 'Automatic' : 'Manual'; bP.className = `badge ${p ? 'badge-success' : 'badge-warning'}`; }
     },
 
-    saveWorkflowSettings: async function () {
-      try {
-        const base = this._lastLoadedSettings || {};
-        const payload = Object.assign({}, base, {
-          standardDailyTarget: parseFloat(document.getElementById('set-daily-target')?.value || base.standardDailyTarget || 10000),
-          matchingConfidenceThreshold: parseInt(document.getElementById('set-matching-threshold')?.value || base.matchingConfidenceThreshold || 75, 10),
-          autoConfirmConfidenceThreshold: parseInt(document.getElementById('wf-auto-confirm-conf')?.value || base.autoConfirmConfidenceThreshold || 90, 10),
-          saccoMonthlyFee: parseFloat(document.getElementById('wf-sacco-fee')?.value || base.saccoMonthlyFee || 2500),
-          documentExpiryWarningDays: parseInt(document.getElementById('wf-doc-expiry-days')?.value || base.documentExpiryWarningDays || 30, 10),
-          maintenanceOverdueMileageBuffer: parseInt(document.getElementById('wf-maint-buffer-km')?.value || base.maintenanceOverdueMileageBuffer || 500, 10),
-          sessionAutoLockMinutes: parseInt(document.getElementById('wf-session-lock-min')?.value ?? base.sessionAutoLockMinutes ?? 15, 10),
-          backupRetentionCount: parseInt(document.getElementById('wf-backup-retention')?.value || base.backupRetentionCount || 30, 10),
-          autoGenerateDailyTargets: !!document.getElementById('wf-auto-targets')?.checked,
-          dailyTargetBackfillDays: parseInt(document.getElementById('wf-backfill-days')?.value || '90', 10) || 90,
-          requireManualDepositRouting: !!document.getElementById('wf-manual-routing')?.checked,
-          autoApplyVehiclePrepayments: !!document.getElementById('wf-auto-prepayments')?.checked
-        });
+    saveSettings: async function (triggerEl = null) {
+      return this.saveWorkflowSettings(triggerEl);
+    },
+
+    saveWorkflowSettings: async function (triggerEl = null) {
+      const saccoRaw = document.getElementById('set-sacco-fee')?.value ?? document.getElementById('wf-sacco-fee')?.value;
+      const base = this._lastLoadedSettings || {};
+      const schedRaw = document.getElementById('set-auto-backup-schedule')?.value;
+      const payload = Object.assign({}, base, {
+        standardDailyTarget: parseFloat(document.getElementById('set-daily-target')?.value || base.standardDailyTarget || 10000),
+        defaultBankName: document.getElementById('set-default-bank')?.value?.trim() || base.defaultBankName || 'Equity Bank',
+        backupDirectory: base.backupDirectory || '',
+        autoBackupSchedule: schedRaw !== undefined && schedRaw !== '' ? parseInt(schedRaw, 10) : (base.autoBackupSchedule ?? 1),
+        enableBackupEncryption: document.getElementById('set-enable-backup-encryption')
+          ? !!document.getElementById('set-enable-backup-encryption').checked
+          : !!base.enableBackupEncryption,
+        matchingConfidenceThreshold: parseInt(document.getElementById('set-matching-threshold')?.value || base.matchingConfidenceThreshold || 75, 10),
+        autoConfirmConfidenceThreshold: parseInt(document.getElementById('wf-auto-confirm-conf')?.value || base.autoConfirmConfidenceThreshold || 90, 10),
+        saccoMonthlyFee: parseFloat(saccoRaw ?? base.saccoMonthlyFee ?? 2500),
+        documentExpiryWarningDays: parseInt(document.getElementById('wf-doc-expiry-days')?.value || base.documentExpiryWarningDays || 30, 10),
+        maintenanceOverdueMileageBuffer: parseInt(document.getElementById('wf-maint-buffer-km')?.value || base.maintenanceOverdueMileageBuffer || 500, 10),
+        sessionAutoLockMinutes: parseInt(document.getElementById('wf-session-lock-min')?.value ?? base.sessionAutoLockMinutes ?? 15, 10),
+        backupRetentionCount: parseInt(document.getElementById('wf-backup-retention')?.value || base.backupRetentionCount || 30, 10),
+        autoGenerateDailyTargets: !!document.getElementById('wf-auto-targets')?.checked,
+        dailyTargetBackfillDays: parseInt(document.getElementById('wf-backfill-days')?.value || '90', 10) || 90,
+        requireManualDepositRouting: !!document.getElementById('wf-manual-routing')?.checked,
+        autoApplyVehiclePrepayments: !!document.getElementById('wf-auto-prepayments')?.checked
+      });
+
+      const runSave = async (idempKey = null) => {
+        const headers = { 'Content-Type': 'application/json' };
+        if (idempKey) headers['X-Idempotency-Key'] = idempKey;
         const res = await fetch('/api/settings', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify(payload)
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || data.message || 'Failed to save workflow rules');
+        if (!res.ok) throw new Error(data.error || data.message || `Failed to save settings (HTTP ${res.status})`);
         this._lastLoadedSettings = payload;
+        this._syncSettingsField('set-sacco-fee', payload.saccoMonthlyFee);
+        this._syncSettingsField('wf-sacco-fee', payload.saccoMonthlyFee);
         this.updateWorkflowBadges();
-        this.showToast('Workflow rules saved and audited.', 'success');
+        this.showToast('System settings and workflow rules saved and audited.', 'success');
+      };
+
+      try {
+        if (triggerEl) {
+          await this.withIdempotentSubmit(triggerEl, runSave);
+        } else {
+          await runSave();
+        }
       } catch (err) {
         this.showToast(err.message, 'error');
       }
     },
 
+    saveBackupPassword: async function (triggerEl = null) {
+      const pwdEl = document.getElementById('set-backup-password');
+      const password = pwdEl?.value || '';
+      if (password.length < 6) {
+        this.showToast('Backup passphrase must be at least 6 characters.', 'warning');
+        pwdEl?.focus();
+        return;
+      }
+      await this.withIdempotentSubmit(triggerEl, async (idempKey) => {
+        const res = await fetch('/api/settings/backup-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': idempKey },
+          body: JSON.stringify({ password, confirmPassword: password })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          this.showToast(data.message || 'Unable to save backup passphrase.', 'error');
+          return;
+        }
+        if (pwdEl) pwdEl.value = '';
+        this.showToast(data.message || 'Backup passphrase saved.', 'success');
+        await this.loadSettings();
+      });
+    },
+
+    clearBackupPassword: async function (triggerEl = null) {
+      if (!confirm('Clear the stored backup encryption passphrase?')) return;
+      await this.withIdempotentSubmit(triggerEl, async (idempKey) => {
+        const res = await fetch('/api/settings/backup-password', {
+          method: 'DELETE',
+          headers: { 'X-Idempotency-Key': idempKey }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          this.showToast(data.message || 'Unable to clear backup passphrase.', 'error');
+          return;
+        }
+        this.showToast(data.message || 'Backup passphrase cleared.', 'success');
+        await this.loadSettings();
+      });
+    },
+
     loadBackupHistory: async function () {
       try {
-        const res = await fetch('/api/backup/history');
-        if (!res.ok) return;
-        const list = await res.json();
         const tbody = document.getElementById('backup-history-body');
         if (!tbody) return;
+        if (!this.hasPermission('admin.backups')) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted);">Server backups are restricted to the Owner account.</td></tr>';
+          return;
+        }
+        const res = await fetch('/api/backup/history');
+        if (!res.ok) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted);">Server backup history is restricted to the Owner account.</td></tr>';
+          return;
+        }
+        const list = await res.json();
+        if (!Array.isArray(list) || list.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No server backup archives found.</td></tr>';
+          return;
+        }
 
         tbody.innerHTML = list.map(b => `
           <tr>
-            <td><strong>${b.fileName}</strong></td>
+            <td><strong>${this.escapeHtml(b.fileName || '')}</strong></td>
             <td>${b.createdAtUtc ? b.createdAtUtc.substring(0, 16).replace('T', ' ') : ''}</td>
-            <td>${b.formattedSize}</td>
-            <td><span class="badge ${b.isSafetySnapshot ? 'badge-warning' : 'badge-info'}">${b.isSafetySnapshot ? 'Safety Snapshot' : b.backupType}</span></td>
+            <td>${this.escapeHtml(b.formattedSize || '')}</td>
+            <td><span class="badge ${b.isSafetySnapshot ? 'badge-warning' : 'badge-info'}">${b.isSafetySnapshot ? 'Safety Snapshot' : this.escapeHtml(String(b.backupType || 'Backup'))}</span></td>
             <td>
-              <button class="btn btn-secondary" style="padding:4px 10px; font-size:0.9rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:6px;" onclick="FleetLedger.restoreBackup('${b.fullPath}')">
-                ${UI_ICONS.refresh} Restore
-              </button>
+              <div style="display:inline-flex; gap:6px; flex-wrap:wrap;">
+                <a class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:5px; text-decoration:none;" href="/api/backup/download?fileName=${encodeURIComponent(b.fileName || '')}" download>
+                  ⬇ Download
+                </a>
+                <button type="button" class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:6px;" data-backup-name="${this.escapeHtml(b.fileName || '')}" onclick="FleetLedger.restoreBackup(this.dataset.backupName)">
+                  ${UI_ICONS.refresh} Restore
+                </button>
+              </div>
             </td>
           </tr>
         `).join('');
@@ -2961,37 +3186,139 @@
     loadAudit: async function () {
       try {
         this.loadWebhookAuditLogs();
-        const res = await fetch('/api/audit');
+        const qs = this._buildAuditFilterParams().toString();
+        const res = await fetch(qs ? `/api/audit?${qs}` : '/api/audit');
         if (!res.ok) return;
         const data = await res.json();
         const list = Array.isArray(data) ? data : (data.items || []);
-        const tbody = document.getElementById('audit-table-body');
-        if (!tbody) return;
-
-        if (list.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:20px;">No audit logs recorded yet.</td></tr>';
-          return;
-        }
-
-        tbody.innerHTML = list.map(a => {
-          const ts = a.timestamp ? a.timestamp.substring(0, 19).replace('T', ' ') : (a.timestampUtc ? a.timestampUtc.substring(0, 19).replace('T', ' ') : '-');
-          let outcomeBadge = '';
-          if (a.outcome === 'Failed') outcomeBadge = '<span class="badge badge-danger" style="margin-left:4px;">Failed</span>';
-          else if (a.outcome === 'Denied') outcomeBadge = '<span class="badge badge-warning" style="margin-left:4px;">Denied</span>';
-
-          return `
-            <tr>
-              <td>${ts}</td>
-              <td><span class="badge badge-info">${this.escapeHtml(a.action || '')}</span>${outcomeBadge}</td>
-              <td>${this.escapeHtml(a.entity || a.entityType || '-')} (${this.escapeHtml(a.entityId || '-')})</td>
-              <td><strong>${this.escapeHtml(a.performedBy || 'System')}</strong></td>
-              <td>${this.escapeHtml(a.description || '-')}</td>
-            </tr>
-          `;
-        }).join('');
+        this._renderAuditRows(list, 'No audit logs recorded yet.');
       } catch (err) {
         console.error('Failed to load audit logs:', err);
       }
+    },
+
+    // Roles & Permissions Matrix (GET/PUT/POST /api/users/permissions-matrix)
+    loadRolesMatrix: async function () {
+      const tbody = document.getElementById('roles-permissions-matrix-tbody');
+      const badge = document.getElementById('roles-matrix-status-badge');
+      const saveBtn = document.getElementById('btn-save-roles-matrix');
+      const resetBtn = document.getElementById('btn-reset-roles-matrix');
+      if (!tbody) return;
+
+      try {
+        const res = await fetch('/api/users/permissions-matrix');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          this.showToast(data.message || 'Unable to load roles & permissions matrix.', 'error');
+          return;
+        }
+
+        this._rolesMatrixState = data;
+        const canEdit = !!data.canEdit;
+        const roles = Array.isArray(data.roles) && data.roles.length > 0
+          ? data.roles
+          : ['Owner', 'FinanceOfficer', 'FleetManager', 'OperationsOfficer', 'Auditor', 'Admin', 'Viewer'];
+        const rows = Array.isArray(data.matrix) ? data.matrix : [];
+
+        if (badge) {
+          badge.textContent = data.isCustomized ? 'Custom Overrides Active' : 'Default Matrix';
+          badge.className = `badge ${data.isCustomized ? 'badge-warning' : 'badge-info'}`;
+        }
+        if (saveBtn) saveBtn.disabled = !canEdit;
+        if (resetBtn) resetBtn.disabled = !canEdit;
+
+        tbody.innerHTML = rows.map(row => {
+          const grants = row.grants || {};
+          const cells = roles.map(role => {
+            const isOwnerRole = String(role).toLowerCase() === 'owner';
+            const checked = isOwnerRole ? true : !!grants[role];
+            const locked = isOwnerRole || !canEdit;
+            return `<td align="center"><input type="checkbox" data-perm-key="${this.escapeHtml(row.key)}" data-role="${this.escapeHtml(role)}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''} style="width:16px; height:16px; cursor:${locked ? 'not-allowed' : 'pointer'};"></td>`;
+          }).join('');
+
+          const noteBadge = row.note
+            ? ` <span class="badge badge-secondary" style="font-size:0.7rem; margin-left:4px;">${this.escapeHtml(row.note)}</span>`
+            : '';
+
+          return `<tr><td>${this.escapeHtml(row.module)}</td><td>${this.escapeHtml(row.action)}${noteBadge}</td>${cells}</tr>`;
+        }).join('');
+      } catch (err) {
+        console.error('Failed to load roles matrix:', err);
+        this.showToast('Failed to load roles & permissions matrix.', 'error');
+      }
+    },
+
+    saveRolesMatrix: async function () {
+      const state = this._rolesMatrixState;
+      if (state && !state.canEdit) {
+        this.showToast('Only the Owner can modify role permissions.', 'warning');
+        return;
+      }
+
+      const tbody = document.getElementById('roles-permissions-matrix-tbody');
+      if (!tbody) return;
+      const grantsPayload = {};
+      tbody.querySelectorAll('input[type="checkbox"][data-perm-key][data-role]').forEach(cb => {
+        const key = cb.dataset.permKey;
+        const role = cb.dataset.role;
+        if (!grantsPayload[key]) grantsPayload[key] = {};
+        grantsPayload[key][role] = String(role).toLowerCase() === 'owner' ? true : !!cb.checked;
+      });
+
+      const saveBtn = document.getElementById('btn-save-roles-matrix');
+      await this.withIdempotentSubmit(saveBtn, async (idempKey) => {
+        try {
+          const res = await fetch('/api/users/permissions-matrix', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Idempotency-Key': idempKey
+            },
+            body: JSON.stringify(grantsPayload)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.success) {
+            this.showToast(data.message || 'Failed to save role permissions.', 'error');
+            return;
+          }
+          this.showToast(data.message || 'Role permissions matrix saved.', 'success');
+          await this.loadRolesMatrix();
+        } catch (err) {
+          this.showToast('Error saving role permissions: ' + err.message, 'error');
+        }
+      });
+    },
+
+    resetRolesMatrix: async function () {
+      const state = this._rolesMatrixState;
+      if (state && !state.canEdit) {
+        this.showToast('Only the Owner can reset role permissions.', 'warning');
+        return;
+      }
+      if (!confirm('Reset all role permissions back to default system boundaries?')) return;
+
+      const resetBtn = document.getElementById('btn-reset-roles-matrix');
+      await this.withIdempotentSubmit(resetBtn, async (idempKey) => {
+        try {
+          const res = await fetch('/api/users/permissions-matrix/reset', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Idempotency-Key': idempKey
+            },
+            body: JSON.stringify({})
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.success) {
+            this.showToast(data.message || 'Failed to reset role permissions.', 'error');
+            return;
+          }
+          this.showToast(data.message || 'Role permissions reset to defaults.', 'success');
+          await this.loadRolesMatrix();
+        } catch (err) {
+          this.showToast('Error resetting role permissions: ' + err.message, 'error');
+        }
+      });
     },
 
     // Helper functions
@@ -3017,42 +3344,74 @@
     },
 
     // Action Methods
-    triggerManualBackup: async function () {
+    triggerManualBackup: async function (triggerEl = null) {
       if (!confirm('Create a live database backup archive now?')) return;
-      try {
-        const res = await fetch('/api/backup/create', { method: 'POST' });
-        const data = await res.json();
-        if (data.success) {
-          alert(`Backup created successfully: ${data.backup.fileName} (${data.backup.formattedSize})`);
-          this.loadBackupHistory();
-        } else {
-          alert(`Backup failed: ${data.message}`);
+      await this.withIdempotentSubmit(triggerEl, async (idempKey) => {
+        try {
+          const res = await fetch('/api/backup/create', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Idempotency-Key': idempKey
+            },
+            body: JSON.stringify({})
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.success) {
+            this.showToast(`Backup created: ${data.backup.fileName} (${data.backup.formattedSize})`, 'success');
+            await this.loadBackupHistory();
+          } else {
+            this.showToast(data.message || `Backup failed (HTTP ${res.status}).`, 'error');
+          }
+        } catch (err) {
+          this.showToast('Error creating backup: ' + err.message, 'error');
         }
-      } catch (err) {
-        alert('Error creating backup: ' + err.message);
-      }
+      });
     },
 
-    restoreBackup: async function (path) {
-      const confirmed = confirm(`WARNING: Restoring will overwrite current database state.\n\nA verified pre-restore safety snapshot will automatically be created first to prevent data loss.\n\nProceed with restore?`);
-      if (!confirmed) return;
+    restoreBackup: function (fileName) {
+      if (!fileName) return;
+      const modal = document.getElementById('restore-backup-modal');
+      if (!modal) return;
+      document.getElementById('restore-backup-filename').value = fileName;
+      document.getElementById('restore-backup-filename-label').textContent = fileName;
+      document.getElementById('restore-backup-confirm-input').value = '';
+      modal.style.display = 'flex';
+      setTimeout(() => document.getElementById('restore-backup-confirm-input')?.focus(), 50);
+    },
 
-      try {
-        const res = await fetch('/api/backup/restore', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ backupFilePath: path, createSafetySnapshot: true })
-        });
-        const data = await res.json();
-        if (data.success) {
-          alert('Database restored and verified successfully!\n' + data.message);
-          window.location.reload();
-        } else {
-          alert('Restore issue: ' + data.message);
-        }
-      } catch (err) {
-        alert('Error during restore: ' + err.message);
+    confirmRestoreBackup: async function (e) {
+      if (e) e.preventDefault();
+      const fileName = document.getElementById('restore-backup-filename')?.value || '';
+      const confirmationPhrase = document.getElementById('restore-backup-confirm-input')?.value?.trim() || '';
+      if (confirmationPhrase.toUpperCase() !== 'RESTORE') {
+        this.showToast("Please type 'RESTORE' exactly to confirm.", 'warning');
+        return;
       }
+
+      const submitBtn = e?.target?.querySelector('button[type="submit"]');
+      await this.withIdempotentSubmit(submitBtn, async (idempKey) => {
+        try {
+          const res = await fetch('/api/backup/restore', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Idempotency-Key': idempKey
+            },
+            body: JSON.stringify({ fileName, createSafetySnapshot: true, confirmationPhrase })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.success) {
+            document.getElementById('restore-backup-modal').style.display = 'none';
+            this.showToast('Database restored cleanly with pre-restore safety snapshot.', 'success');
+            setTimeout(() => window.location.reload(), 800);
+          } else {
+            this.showToast(data.message || `Restore failed (HTTP ${res.status}).`, 'error');
+          }
+        } catch (err) {
+          this.showToast('Error during restore: ' + err.message, 'error');
+        }
+      });
     },
 
     confirmMatch: async function (txId) {
@@ -3121,10 +3480,25 @@
             }
           });
         }
+        if (modalId === 'modal-subledger-dloan-disburse') {
+          this.refreshLoanFundingBalances(document.getElementById('dloan-date')?.value);
+        } else if (modalId === 'modal-subledger-bloan-create') {
+          this.refreshLoanFundingBalances(document.getElementById('bloan-date')?.value);
+        } else if (modalId === 'modal-subledger-bloan-repay') {
+          this.refreshLoanFundingBalances(document.getElementById('bloan-repay-date')?.value);
+        }
       }
     },
 
     showToast: function (title, message, severity = 'info', duration = 6000) {
+      const severities = new Set(['info', 'success', 'warning', 'danger', 'error']);
+      if (typeof message === 'string' && severities.has(message.toLowerCase()) && arguments.length === 2) {
+        severity = message.toLowerCase() === 'error' ? 'danger' : message.toLowerCase();
+        message = title;
+        title = severity === 'danger' ? 'Error' : (severity === 'warning' ? 'Warning' : (severity === 'success' ? 'Success' : 'Notice'));
+      } else if (severity === 'error') {
+        severity = 'danger';
+      }
       let container = document.getElementById('fleet-toast-container');
       if (!container) {
         container = document.createElement('div');
@@ -3216,7 +3590,7 @@
           const routeSel = document.getElementById('veh-route');
           if (routeSel) {
             routeSel.innerHTML = '<option value="">-- None (Unassigned) --</option>' +
-              routes.map(r => `<option value="${r.id}">${r.routeName} (${r.startingPoint} → ${r.destination})</option>`).join('');
+              routes.map(r => `<option value="${r.id}">${r.routeName} (${r.startingPoint} â†’ ${r.destination})</option>`).join('');
           }
         }
       } catch (err) {
@@ -3260,7 +3634,7 @@
             if (rRes.ok) {
               const routes = await rRes.json();
               routeSel.innerHTML = '<option value="">-- None (Unassigned) --</option>' +
-                routes.map(r => `<option value="${r.id}">${r.routeName} (${r.startingPoint} → ${r.destination})</option>`).join('');
+                routes.map(r => `<option value="${r.id}">${r.routeName} (${r.startingPoint} â†’ ${r.destination})</option>`).join('');
             }
           } catch (e) {
             console.error("Failed to load routes", e);
@@ -3653,7 +4027,7 @@
       if (!res.ok) return;
       const st = await res.json();
       const title = document.getElementById('ds-modal-title');
-      if (title) title.textContent = `Driver Statement — ${st.driverName} (${st.phoneNumber})`;
+      if (title) title.textContent = `Driver Statement â€” ${st.driverName} (${st.phoneNumber})`;
       document.getElementById('ds-kpi-shifts').textContent = `${st.shiftsWorked} / ${st.publicHolidaysCount} / ${st.daysOffCount}`;
       document.getElementById('ds-kpi-target').textContent = this.fmtMoney(st.totalIndicativeTarget);
       document.getElementById('ds-kpi-paid').textContent = this.fmtMoney(st.totalRemittancesCollected);
@@ -3663,7 +4037,7 @@
       if (sBody) {
         sBody.innerHTML = (st.shifts || []).length === 0
           ? '<tr><td colspan="6" style="text-align:center; color:var(--text-muted);">No shifts in period.</td></tr>'
-          : st.shifts.map(s => `<tr><td>${(s.date || '').substring(0, 10)}</td><td>${this.escapeHtml(s.vehicleRegistration)}</td><td>${this.escapeHtml(s.shiftType)}</td><td>${s.isPublicHoliday ? `🟡 ${this.escapeHtml(s.publicHolidayName || 'Holiday')}` : this.escapeHtml(s.status)}</td><td class="num">${this.fmtMoney(s.indicativeTarget)}</td><td class="num">${this.fmtMoney(s.remittedAmount)}</td></tr>`).join('');
+          : st.shifts.map(s => `<tr><td>${(s.date || '').substring(0, 10)}</td><td>${this.escapeHtml(s.vehicleRegistration)}</td><td>${this.escapeHtml(s.shiftType)}</td><td>${s.isPublicHoliday ? `ðŸŸ¡ ${this.escapeHtml(s.publicHolidayName || 'Holiday')}` : this.escapeHtml(s.status)}</td><td class="num">${this.fmtMoney(s.indicativeTarget)}</td><td class="num">${this.fmtMoney(s.remittedAmount)}</td></tr>`).join('');
       }
       const lBody = document.getElementById('ds-loans-body');
       if (lBody) {
@@ -4442,7 +4816,7 @@
         const detail = await res.json();
         const r = detail.remittance;
 
-        document.getElementById('remit-modal-title').textContent = `Remittance Details — ${r.vehicleRegistration}`;
+        document.getElementById('remit-modal-title').textContent = `Remittance Details â€” ${r.vehicleRegistration}`;
         document.getElementById('adjust-remit-id').value = r.id;
         document.getElementById('adjust-amount').value = '';
         document.getElementById('adjust-reason').value = '';
@@ -4452,11 +4826,11 @@
         const deficit = r.outstandingDeficit || 0;
         const isPaid = deficit <= 0 && paid > 0;
         const statusBadge = isPaid
-          ? `<span class="badge badge-success" style="font-size:0.8rem; padding:4px 10px;">✅ Fully Paid</span>`
+          ? `<span class="badge badge-success" style="font-size:0.8rem; padding:4px 10px;">âœ… Fully Paid</span>`
           : deficit > 0 && paid > 0
-            ? `<span class="badge badge-warning" style="font-size:0.8rem; padding:4px 10px;">⚠️ Underpaid</span>`
+            ? `<span class="badge badge-warning" style="font-size:0.8rem; padding:4px 10px;">âš ï¸ Underpaid</span>`
             : deficit > 0
-              ? `<span class="badge badge-danger" style="font-size:0.8rem; padding:4px 10px;">⏳ Unpaid</span>`
+              ? `<span class="badge badge-danger" style="font-size:0.8rem; padding:4px 10px;">â³ Unpaid</span>`
               : `<span class="badge badge-secondary" style="font-size:0.8rem; padding:4px 10px;">Exempted</span>`;
 
         const summaryBox = document.getElementById('remit-summary-container');
@@ -4507,7 +4881,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:var(--bg-card); border:1px solid var(--border-color); border-radius:8px; margin-bottom:8px; gap:12px; flex-wrap:wrap;">
               <div style="display:flex; align-items:center; gap:12px;">
                 <div style="width:38px; height:38px; border-radius:8px; background:rgba(16, 185, 129, 0.12); color:#10B981; display:flex; align-items:center; justify-content:center; font-size:1.2rem; flex-shrink:0;">
-                  💵
+                  ðŸ’µ
                 </div>
                 <div>
                   <div style="display:flex; align-items:center; gap:8px;">
@@ -4523,10 +4897,10 @@
               <div style="display:flex; gap:6px; align-items:center;">
                 ${isActive ? `
                   <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.8rem; padding:6px 12px; display:inline-flex; align-items:center; gap:6px; font-weight:500;" onclick="FleetLedger.closeModals(); FleetLedger.openReallocateModal(${a.allocationId || a.id}, '${r.vehicleRegistration || ''}', ${a.allocatedAmount}, '${r.remittanceDate.substring(0, 10)}', '${sourceLabel}')" title="Move this payment to yesterday or another date">
-                    🔄 Move Date
+                    ðŸ”„ Move Date
                   </button>
                   <button type="button" class="btn btn-danger btn-sm" style="font-size:0.8rem; padding:6px 12px; display:inline-flex; align-items:center; gap:6px; font-weight:500; background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);" onclick="FleetLedger.openReversalModal('PaymentAllocation', ${a.allocationId || a.id}, { ref: '${sourceLabel} (#${a.allocationId || a.id})', entity: '${r.vehicleRegistration || 'Vehicle'} (${r.remittanceDate.substring(0, 10)})', amount: ${a.allocatedAmount}, eligibleAmount: ${a.allocatedAmount} })" title="Financially reverse this allocation (restores unallocated balance)">
-                    🚫 Reverse
+                    ðŸš« Reverse
                   </button>
                 ` : (a.status === 'Reversed' ? '<span class="badge badge-secondary" style="font-size:0.75rem;">Reversed</span>' : '<span style="font-size:0.8rem; color:var(--text-muted);">Reassigned</span>')}
               </div>
@@ -4537,7 +4911,7 @@
           if (countSpan) countSpan.textContent = '0 payments';
           allocContainer.innerHTML = `
             <div style="text-align:center; padding:20px 16px; background:var(--bg-card); border:1px dashed var(--border-color); border-radius:8px; color:var(--text-muted);">
-              <div style="font-size:1.6rem; margin-bottom:4px;">📭</div>
+              <div style="font-size:1.6rem; margin-bottom:4px;">ðŸ“­</div>
               <div style="font-weight:600; font-size:0.9rem; color:var(--text-primary);">No payments credited for this shift yet</div>
               <div style="font-size:0.8rem; margin-top:2px;">Bank deposits and M-Pesa receipts matching this driver/vehicle will appear here.</div>
             </div>
@@ -4698,7 +5072,7 @@
           <div class="shift-row-target-preview" style="font-size:0.84rem; font-weight:700; color:var(--color-primary); padding:5px 4px;">KES 0</div>
         </div>
         <div style="padding-top:16px;">
-          <button type="button" class="btn btn-icon-subtle" onclick="this.closest('.shift-row').remove(); FleetLedger.recalculateShiftConfigTotals();" title="Remove" style="color:#EF4444;">✕</button>
+          <button type="button" class="btn btn-icon-subtle" onclick="this.closest('.shift-row').remove(); FleetLedger.recalculateShiftConfigTotals();" title="Remove" style="color:#EF4444;">âœ•</button>
         </div>
       `;
 
@@ -4986,7 +5360,7 @@
 
         const metaEl = document.getElementById('dh-driver-meta');
         if (metaEl) {
-          metaEl.textContent = `Phone: ${data.driverPhoneNumber} • Current Matatu: ${data.activeVehicleRegistration || 'Unassigned'}`;
+          metaEl.textContent = `Phone: ${data.driverPhoneNumber} â€¢ Current Matatu: ${data.activeVehicleRegistration || 'Unassigned'}`;
         }
 
         const routineLabel = document.getElementById('dh-routine-day-label');
@@ -5074,22 +5448,22 @@
           borderColor = 'rgba(245, 158, 11, 0.55)';
           badgeBg = 'rgba(245, 158, 11, 0.16)';
           badgeColor = '#D97706';
-          badgeText = `🟡 ${day.publicHolidayName || 'Holiday'}`;
-          subText = `${day.status === 'Scheduled' || day.status === 'Worked' ? 'Working • ' : ''}KES 0 Target`;
+          badgeText = `ðŸŸ¡ ${day.publicHolidayName || 'Holiday'}`;
+          subText = `${day.status === 'Scheduled' || day.status === 'Worked' ? 'Working â€¢ ' : ''}KES 0 Target`;
         } else if (day.status === 'Worked') {
           borderColor = 'rgba(16, 185, 129, 0.4)';
           badgeBg = 'rgba(16, 185, 129, 0.15)';
           badgeColor = '#10B981';
-          const shiftSuffix = day.shiftType && day.shiftType !== 'FullDay' ? ` • ${day.shiftType}` : '';
+          const shiftSuffix = day.shiftType && day.shiftType !== 'FullDay' ? ` â€¢ ${day.shiftType}` : '';
           badgeText = (day.vehicleRegistration || 'Worked') + shiftSuffix;
           subText = `Target: ${this.fmtMoney(day.expectedRemittance)}`;
         } else if (day.status === 'Scheduled') {
           borderColor = 'rgba(16, 185, 129, 0.28)';
           badgeBg = 'rgba(16, 185, 129, 0.1)';
           badgeColor = '#10B981';
-          const shiftSuffix = day.shiftType && day.shiftType !== 'FullDay' ? ` • ${day.shiftType}` : '';
+          const shiftSuffix = day.shiftType && day.shiftType !== 'FullDay' ? ` â€¢ ${day.shiftType}` : '';
           badgeText = (day.vehicleRegistration || 'Scheduled') + shiftSuffix;
-          subText = `Scheduled • ${this.fmtMoney(day.expectedRemittance)}`;
+          subText = `Scheduled â€¢ ${this.fmtMoney(day.expectedRemittance)}`;
         } else if (day.status === 'RoutineDayOff') {
           borderColor = 'rgba(139, 92, 246, 0.4)';
           badgeBg = 'rgba(139, 92, 246, 0.15)';
@@ -5112,14 +5486,14 @@
           borderColor = 'rgba(239, 68, 68, 0.4)';
           badgeBg = 'rgba(239, 68, 68, 0.15)';
           badgeColor = '#EF4444';
-          badgeText = '⚠️ Grounded';
+          badgeText = 'âš ï¸ Grounded';
           subText = day.occurrenceReason || 'Vehicle Downtime';
         }
 
         const todayIndicator = isToday ? '<span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--color-primary); margin-left:4px;"></span>' : '';
 
         html += `
-          <div class="calendar-day-tile" onclick="FleetLedger.inspectCalendarDay('${day.date}')" style="min-width:0; overflow:hidden; min-height:76px; padding:6px 8px; background:${cardBg}; border:1px solid ${borderColor}; border-radius:6px; cursor:pointer; transition:transform 0.15s ease, box-shadow 0.15s ease; display:flex; flex-direction:column; justify-content:space-between; text-align:left;" title="${this.escapeHtml(badgeText)}${subText ? ' — ' + this.escapeHtml(subText) : ''}">
+          <div class="calendar-day-tile" onclick="FleetLedger.inspectCalendarDay('${day.date}')" style="min-width:0; overflow:hidden; min-height:76px; padding:6px 8px; background:${cardBg}; border:1px solid ${borderColor}; border-radius:6px; cursor:pointer; transition:transform 0.15s ease, box-shadow 0.15s ease; display:flex; flex-direction:column; justify-content:space-between; text-align:left;" title="${this.escapeHtml(badgeText)}${subText ? ' â€” ' + this.escapeHtml(subText) : ''}">
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <span style="font-weight:700; font-size:0.85rem; color:var(--text-primary);">${day.day}${todayIndicator}</span>
               <span style="font-size:0.68rem; color:var(--text-muted);">${day.dayOfWeek.substring(0, 3)}</span>
@@ -5155,44 +5529,44 @@
       const driverId = this._currentDriverHistoryData.driverId;
       const driverName = this._currentDriverHistoryData.driverName;
 
-      let icon = '📅';
+      let icon = 'ðŸ“…';
       let title = `${dayData.dayOfWeek}, ${dayData.date}`;
       let sub = '';
       let actions = '';
 
       if (dayData.status === 'Worked' || dayData.status === 'Scheduled') {
-        icon = '🟢';
+        icon = 'ðŸŸ¢';
         const stateWord = dayData.status === 'Scheduled' ? 'Scheduled on' : 'Working on';
-        sub = `${stateWord} ${dayData.vehicleRegistration || 'Vehicle'} • Target: ${this.fmtMoney(dayData.expectedRemittance)} • Shift: ${dayData.shiftType || 'FullDay'}`;
+        sub = `${stateWord} ${dayData.vehicleRegistration || 'Vehicle'} â€¢ Target: ${this.fmtMoney(dayData.expectedRemittance)} â€¢ Shift: ${dayData.shiftType || 'FullDay'}`;
         actions = `
           <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openChangeDriverDayShift('${dateStr}')">
-            ✏️ Change Shift Type
+            âœï¸ Change Shift Type
           </button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${driverId}, '${dateStr}')">
-            ☕ Grant Day Off
+            â˜• Grant Day Off
           </button>
         `;
       } else if (dayData.status === 'RoutineDayOff' || dayData.status === 'SwappedDayOff' || dayData.status === 'AdHocDayOff') {
-        icon = '🟣';
-        sub = `Approved Day Off (${dayData.status === 'RoutineDayOff' ? 'Weekly Routine' : (dayData.status === 'SwappedDayOff' ? 'Swapped for this week' : 'Ad-Hoc Approved')}) • Remittance Target Exempted`;
+        icon = 'ðŸŸ£';
+        sub = `Approved Day Off (${dayData.status === 'RoutineDayOff' ? 'Weekly Routine' : (dayData.status === 'SwappedDayOff' ? 'Swapped for this week' : 'Ad-Hoc Approved')}) â€¢ Remittance Target Exempted`;
         actions = `
           <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openSwapDayOffModal(${driverId}, '${dateStr}')">
-            🔄 Swap Rest Day
+            ðŸ”„ Swap Rest Day
           </button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.cancelDriverDayOff(${driverId}, '${dateStr}')" style="color:var(--color-danger);">
             Restore Duty
           </button>
         `;
       } else if (dayData.status === 'VehicleDowntime') {
-        icon = '🔴';
-        sub = `Vehicle Grounded: ${dayData.occurrenceReason || 'Breakdown / Maintenance'} • Remittance Target Exempted`;
+        icon = 'ðŸ”´';
+        sub = `Vehicle Grounded: ${dayData.occurrenceReason || 'Breakdown / Maintenance'} â€¢ Remittance Target Exempted`;
         actions = `
           <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${driverId}, '${dateStr}')">
             Set Approved Day Off
           </button>
         `;
       } else {
-        icon = '⚪';
+        icon = 'âšª';
         sub = `No scheduled shift recorded on ${dateStr}.`;
         actions = `
           <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${driverId}, '${dateStr}')">
@@ -5246,7 +5620,7 @@
             statusBadge = `<span class="badge" style="background:rgba(236, 72, 153, 0.15); color:#EC4899; border:1px solid rgba(236, 72, 153, 0.3);">Approved Day Off</span>`;
           }
         } else if (item.isVehicleOffRoad) {
-          statusBadge = `<span class="badge" style="background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);">⚠️ Grounded / Downtime</span>`;
+          statusBadge = `<span class="badge" style="background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);">âš ï¸ Grounded / Downtime</span>`;
         } else if (item.scheduleStatus === 'Completed') {
           statusBadge = `<span class="badge badge-success">Completed</span>`;
         } else if (item.scheduleStatus === 'Cancelled') {
@@ -5257,7 +5631,7 @@
 
         let detailsText = item.notes || '-';
         if (item.occurrenceReason) {
-          detailsText = `<strong style="color:#EF4444;">⚠️ ${item.occurrenceReason}</strong>` + (item.notes ? `<br><small style="color:var(--text-muted);">${item.notes}</small>` : '');
+          detailsText = `<strong style="color:#EF4444;">âš ï¸ ${item.occurrenceReason}</strong>` + (item.notes ? `<br><small style="color:var(--text-muted);">${item.notes}</small>` : '');
         }
 
         let remText = '';
@@ -5272,7 +5646,7 @@
           actionButtons = `
             <div style="display:flex; justify-content:flex-end; gap:6px;">
               <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openSwapDayOffModal(${data.driverId}, '${dateStr}')" title="Swap this rest day for another day this week" style="font-size:0.75rem; padding:3px 8px;">
-                🔄 Swap Day
+                ðŸ”„ Swap Day
               </button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.cancelDriverDayOff(${data.driverId}, '${dateStr}')" title="Cancel rest day and restore driver to duty" style="font-size:0.75rem; padding:3px 8px; color:var(--color-danger);">
                 Restore Duty
@@ -5283,7 +5657,7 @@
           actionButtons = `
             <div style="display:flex; justify-content:flex-end; gap:6px;">
               <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openEditShiftModal(${item.shiftId})" title="Change shift type (Full Day, Half Day, Morning, Evening...)" style="font-size:0.75rem; padding:3px 8px;">
-                ✏️ Change Shift
+                âœï¸ Change Shift
               </button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${data.driverId}, '${dateStr}')" title="Give driver day off on this date" style="font-size:0.75rem; padding:3px 8px;">
                 Set Day Off
@@ -5726,7 +6100,7 @@
       }
       if (hintEl) {
         const targetLabel = exemptTarget ? 'Exempts Daily Target (KES 0)' : 'Custom / Reduced Daily Target';
-        hintEl.textContent = `Default policy for this type: ${targetLabel} • Vehicle Status → ${vehicleStatus}`;
+        hintEl.textContent = `Default policy for this type: ${targetLabel} â€¢ Vehicle Status â†’ ${vehicleStatus}`;
       }
     },
 
@@ -5975,10 +6349,10 @@
                ${this.escapeHtml(inc.startDayOfWeek)} &bull; <span class="badge badge-secondary" style="font-size:0.68rem; padding:1px 6px;">1 Day</span>
                ${inc.isActiveToday ? ' &bull; <strong style="color:#F59E0B;">Today</strong>' : ''}
              </div>`
-          : `<div><strong>${this.escapeHtml(inc.startDate)}</strong> <span style="color:var(--text-muted);">→</span> <strong>${this.escapeHtml(inc.endDate)}</strong></div>
+          : `<div><strong>${this.escapeHtml(inc.startDate)}</strong> <span style="color:var(--text-muted);">â†’</span> <strong>${this.escapeHtml(inc.endDate)}</strong></div>
              <div style="font-size:0.75rem; color:var(--text-muted); margin-top:3px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                <span class="badge badge-info" style="font-size:0.7rem; padding:1px 7px; font-weight:700;">${inc.daysCount} Days</span>
-               <span>${this.escapeHtml(inc.startDayOfWeek.substring(0, 3))} – ${this.escapeHtml(inc.endDayOfWeek.substring(0, 3))}</span>
+               <span>${this.escapeHtml(inc.startDayOfWeek.substring(0, 3))} â€“ ${this.escapeHtml(inc.endDayOfWeek.substring(0, 3))}</span>
                ${inc.isActiveToday ? '<span class="badge badge-warning" style="font-size:0.68rem; padding:1px 6px;">Active Today</span>' : ''}
              </div>`;
 
@@ -5989,8 +6363,8 @@
              <div style="font-size:0.72rem; color:#F59E0B; margin-top:2px;">Waived: -${this.fmtMoney(inc.totalExemptedAmount)}</div>`;
 
         const impactBadge = inc.isFullExemption
-          ? `<span class="badge badge-danger" style="font-size:0.74rem;">🔴 Grounded (${inc.daysCount}d) &bull; Target Waived</span>`
-          : `<span class="badge badge-warning" style="font-size:0.74rem;">🟠 Partial (${inc.daysCount}d) &bull; Target Reduced</span>`;
+          ? `<span class="badge badge-danger" style="font-size:0.74rem;">ðŸ”´ Grounded (${inc.daysCount}d) &bull; Target Waived</span>`
+          : `<span class="badge badge-warning" style="font-size:0.74rem;">ðŸŸ  Partial (${inc.daysCount}d) &bull; Target Reduced</span>`;
 
         const driverCell = inc.driverId
           ? `<button type="button" class="btn-link" onclick="FleetLedger.viewDriverDetails(${inc.driverId})" style="padding:0; background:none; border:none; color:var(--color-primary); font-weight:600; cursor:pointer; text-decoration:underline;">${this.escapeHtml(inc.driverName)}</button>`
@@ -6021,7 +6395,7 @@
             <td data-label="Actions" style="text-align:right;">
               <div class="table-actions" style="display:inline-flex; gap:6px; align-items:center; justify-content:flex-end; white-space:nowrap;">
                 <button type="button" class="btn btn-primary btn-sm" style="font-size:0.76rem; padding:5px 11px; display:inline-flex; align-items:center; gap:5px;" onclick="FleetLedger.viewVehicleOccurrenceDetails('${inc.incidentId}')" title="View full incident details and affected daily breakdown">
-                  👁️ View
+                  ðŸ‘ï¸ View
                 </button>
                 <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.76rem; padding:5px 10px;" onclick="FleetLedger.restoreVehicleOccurrenceIncident('${inc.incidentId}')" title="Restore entire incident to active service">
                   Restore
@@ -6054,7 +6428,7 @@
       const activeBadge = document.getElementById('voc-detail-active-badge');
       const subtitleEl = document.getElementById('voc-detail-subtitle');
 
-      if (titleEl) titleEl.textContent = `${inc.vehicleRegistration} — ${inc.occurrenceType}`;
+      if (titleEl) titleEl.textContent = `${inc.vehicleRegistration} â€” ${inc.occurrenceType}`;
       if (statusBadge) {
         statusBadge.textContent = inc.vehicleStatus || 'UnderMaintenance';
         statusBadge.className = inc.vehicleStatus === 'Active' ? 'badge badge-success' : 'badge badge-warning';
@@ -6063,7 +6437,7 @@
         activeBadge.style.display = inc.isActiveToday ? 'inline-block' : 'none';
       }
       if (subtitleEl) {
-        subtitleEl.textContent = `${inc.vehicleMakeModel || 'Fleet Vehicle'} • ${inc.daysCount === 1 ? inc.startDate : `${inc.startDate} to ${inc.endDate}`} (${inc.daysCount} ${inc.daysCount === 1 ? 'Day' : 'Days'})`;
+        subtitleEl.textContent = `${inc.vehicleMakeModel || 'Fleet Vehicle'} â€¢ ${inc.daysCount === 1 ? inc.startDate : `${inc.startDate} to ${inc.endDate}`} (${inc.daysCount} ${inc.daysCount === 1 ? 'Day' : 'Days'})`;
       }
 
       const durEl = document.getElementById('voc-detail-duration');
@@ -6078,9 +6452,9 @@
       const daysBadge = document.getElementById('voc-detail-days-badge');
 
       if (durEl) durEl.textContent = `${inc.daysCount} ${inc.daysCount === 1 ? 'Day' : 'Days'}`;
-      if (datesEl) datesEl.textContent = inc.daysCount === 1 ? `${inc.startDate} (${inc.startDayOfWeek})` : `${inc.startDate} → ${inc.endDate}`;
+      if (datesEl) datesEl.textContent = inc.daysCount === 1 ? `${inc.startDate} (${inc.startDayOfWeek})` : `${inc.startDate} â†’ ${inc.endDate}`;
       if (drvEl) drvEl.textContent = inc.driverName || 'Unassigned';
-      if (impEl) impEl.textContent = inc.isFullExemption ? 'Off-Road (Grounded • Target Waived)' : 'Partial Shift (Target Reduced)';
+      if (impEl) impEl.textContent = inc.isFullExemption ? 'Off-Road (Grounded â€¢ Target Waived)' : 'Partial Shift (Target Reduced)';
       if (stdEl) stdEl.textContent = this.fmtMoney(inc.totalStandardTarget);
       if (adjEl) adjEl.textContent = `Adjusted Target: ${this.fmtMoney(inc.totalAdjustedTarget)}`;
       if (exmEl) exmEl.textContent = this.fmtMoney(inc.totalExemptedAmount);
@@ -6124,8 +6498,8 @@
       if (daysTbody) {
         daysTbody.innerHTML = (inc.days || []).map(day => {
           const dayStatusBadge = day.isFullExemption
-            ? '<span class="badge badge-danger" style="font-size:0.72rem;">🔴 Grounded (Target Exempted)</span>'
-            : `<span class="badge badge-warning" style="font-size:0.72rem;">🟠 ${this.escapeHtml(day.shiftStatus || 'Reduced Shift')}</span>`;
+            ? '<span class="badge badge-danger" style="font-size:0.72rem;">ðŸ”´ Grounded (Target Exempted)</span>'
+            : `<span class="badge badge-warning" style="font-size:0.72rem;">ðŸŸ  ${this.escapeHtml(day.shiftStatus || 'Reduced Shift')}</span>`;
 
           const dayDriverCell = day.driverId
             ? `<button type="button" class="btn-link" onclick="FleetLedger.viewDriverDetails(${day.driverId})" style="padding:0; background:none; border:none; color:var(--color-primary); font-weight:600; cursor:pointer; text-decoration:underline;">${this.escapeHtml(day.driverName)}</button>`
@@ -6249,7 +6623,7 @@
         ? inc.startDate
         : `${inc.startDate} to ${inc.endDate} (${inc.daysCount} days)`;
 
-      if (!confirm(`Restore ${inc.vehicleRegistration} to active service for ${periodLabel}?\n\nThis will:\n• Restore standard daily remittance targets across all ${inc.daysCount} day(s)\n• Restore the assigned driver's shift schedule back to normal duty\n• Set the vehicle status back to Active`)) {
+      if (!confirm(`Restore ${inc.vehicleRegistration} to active service for ${periodLabel}?\n\nThis will:\nâ€¢ Restore standard daily remittance targets across all ${inc.daysCount} day(s)\nâ€¢ Restore the assigned driver's shift schedule back to normal duty\nâ€¢ Set the vehicle status back to Active`)) {
         return;
       }
 
@@ -6277,7 +6651,7 @@
     },
 
     restoreVehicleOccurrence: async function (remittanceId, vehicleReg, dateStr) {
-      if (!confirm(`Restore ${vehicleReg} to active service on ${dateStr}?\n\nThis will:\n• Restore the vehicle's standard daily remittance target\n• Restore the assigned driver's shift back to normal duty\n• Set the vehicle status back to Active`)) {
+      if (!confirm(`Restore ${vehicleReg} to active service on ${dateStr}?\n\nThis will:\nâ€¢ Restore the vehicle's standard daily remittance target\nâ€¢ Restore the assigned driver's shift back to normal duty\nâ€¢ Set the vehicle status back to Active`)) {
         return;
       }
 
@@ -6577,7 +6951,7 @@
       const vehicleId = parseInt(document.getElementById('shift-form-vehicle')?.value);
 
       if (type === 'DayOff' || status === 'DayOff') {
-        hintEl.textContent = 'Day Off • Target Portion: KES 0 (0%)';
+        hintEl.textContent = 'Day Off â€¢ Target Portion: KES 0 (0%)';
         return;
       }
 
@@ -6788,8 +7162,8 @@
 
       const exemptTarget = confirm(
         'Do you also want to exempt the vehicle payment target for this day?\n\n' +
-        '• Click OK: Vehicle is grounded (Target set to KES 0 / Exempted, no arrears accrued).\n' +
-        '• Click Cancel: Keep payment target intact (e.g. if a relief driver will operate it).'
+        'â€¢ Click OK: Vehicle is grounded (Target set to KES 0 / Exempted, no arrears accrued).\n' +
+        'â€¢ Click Cancel: Keep payment target intact (e.g. if a relief driver will operate it).'
       );
 
       try {
@@ -6904,7 +7278,7 @@
         const headingEl = document.getElementById('shifts-page-main-heading');
         const subheadingEl = document.getElementById('shifts-page-main-subheading');
         if (headingEl) headingEl.textContent = 'Shifts & Schedule';
-        if (subheadingEl) subheadingEl.textContent = 'Fleet Operations • Driver working shifts, rest day routines & vehicle downtime';
+        if (subheadingEl) subheadingEl.textContent = 'Fleet Operations â€¢ Driver working shifts, rest day routines & vehicle downtime';
 
         await this.loadDailyShifts();
       } else if (this._selectedHistoryDriverId) {
@@ -7047,7 +7421,7 @@
           tbody.innerHTML = `
             <tr>
               <td colspan="5" style="text-align:center; padding:40px 20px;">
-                <div style="font-size:2rem; margin-bottom:8px;">🚗</div>
+                <div style="font-size:2rem; margin-bottom:8px;">ðŸš—</div>
                 <h4 style="margin:0 0 6px; font-size:1.05rem; color:var(--text-primary);">No Drivers or Shifts Found</h4>
                 <p style="color:var(--text-muted); font-size:0.85rem; max-width:420px; margin:0 auto 16px;">
                   No driver schedule records match the current filter criteria for <strong>${date}</strong>.
@@ -7090,7 +7464,7 @@
                   ${this.escapeHtml(item.driverName)}
                 </a>
                 <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px; display:flex; align-items:center; gap:5px;">
-                  <span>📞</span>
+                  <span>ðŸ“ž</span>
                   <span>${item.driverPhone ? this.escapeHtml(item.driverPhone) : 'No phone'}</span>
                 </div>
               </div>
@@ -7123,11 +7497,11 @@
           if (item.isDayOff) {
             timesStr = 'Off Duty (Rest Day)';
           } else if (item.startTime && item.endTime) {
-            timesStr = `${item.startTime.substring(0, 5)} – ${item.endTime.substring(0, 5)}`;
+            timesStr = `${item.startTime.substring(0, 5)} â€“ ${item.endTime.substring(0, 5)}`;
           } else if (item.shiftType === 'Unscheduled') {
             timesStr = 'No shift scheduled';
           } else {
-            timesStr = 'Full Day Operations (06:00 – 20:00)';
+            timesStr = 'Full Day Operations (06:00 â€“ 20:00)';
           }
 
           const shiftCol = `
@@ -7137,7 +7511,7 @@
                 <span style="font-weight:700; font-size:0.84rem; color:${shiftTypeColor};">${item.shiftType || 'FullDay'}</span>
               </div>
               <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">
-                <span>⏰ ${timesStr}</span>
+                <span>â° ${timesStr}</span>
               </div>
               ${item.isPublicHoliday ? `<div style="font-size:0.74rem; color:#D97706; font-weight:700; margin-top:2px;">KES 0 (Holiday Exempt)</div>` : ''}
               ${item.notes ? `<div style="font-size:0.73rem; color:var(--text-muted); font-style:italic; margin-top:2px;">"${this.escapeHtml(item.notes)}"</div>` : ''}
@@ -7147,13 +7521,13 @@
           // Status / Activity Column
           let statusCol = '';
           if (item.isPublicHoliday) {
-            const holLabel = item.publicHolidayName ? `Holiday — ${this.escapeHtml(item.publicHolidayName)}` : 'Public Holiday';
+            const holLabel = item.publicHolidayName ? `Holiday â€” ${this.escapeHtml(item.publicHolidayName)}` : 'Public Holiday';
             const subWorking = (!item.isDayOff && item.shiftType !== 'Unscheduled' && item.scheduleStatus !== 'Cancelled')
-              ? '<span style="font-size:0.72rem; color:#10B981; font-weight:600; margin-left:6px;">• Working</span>'
+              ? '<span style="font-size:0.72rem; color:#10B981; font-weight:600; margin-left:6px;">â€¢ Working</span>'
               : '';
             statusCol = `
               <span class="badge badge-holiday" style="display:inline-flex; align-items:center; gap:5px;">
-                🟡 ${holLabel}
+                ðŸŸ¡ ${holLabel}
               </span>${subWorking}
             `;
           } else if (item.isDayOff) {
@@ -7162,13 +7536,13 @@
               : (item.dayOffType === 'Swapped' ? 'Swapped Day Off' : 'Approved Day Off');
             statusCol = `
               <span class="badge" style="background:rgba(139, 92, 246, 0.15); color:#8B5CF6; border:1px solid rgba(139, 92, 246, 0.3); font-weight:700; display:inline-flex; align-items:center; gap:5px;">
-                ☕ ${dayOffLabel}
+                â˜• ${dayOffLabel}
               </span>
             `;
           } else if (item.scheduleStatus === 'Cancelled') {
             statusCol = `<span class="badge badge-secondary" style="font-size:0.75rem;">Cancelled</span>`;
           } else if (item.shiftType === 'Unscheduled') {
-            statusCol = `<span class="badge" style="background:rgba(156, 163, 175, 0.15); color:var(--text-muted); border:1px solid var(--border-color); font-weight:600;">⚪ Unscheduled</span>`;
+            statusCol = `<span class="badge" style="background:rgba(156, 163, 175, 0.15); color:var(--text-muted); border:1px solid var(--border-color); font-weight:600;">âšª Unscheduled</span>`;
           } else {
             statusCol = `
               <span class="badge" style="background:rgba(16, 185, 129, 0.15); color:#10B981; border:1px solid rgba(16, 185, 129, 0.3); font-weight:700; display:inline-flex; align-items:center; gap:6px;">
@@ -7182,10 +7556,10 @@
           const actionsCol = `
             <div style="display:flex; justify-content:flex-end; align-items:center; gap:6px;">
               <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverShiftHistoryView(${item.driverId}, '${this.escapeHtml(item.driverName)}')" title="View complete shift history for this driver" style="display:inline-flex; align-items:center; gap:4px; font-size:0.78rem; font-weight:600; padding:5px 11px;">
-                👁️ View
+                ðŸ‘ï¸ View
               </button>
               <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openEditOrAssignShift(${item.shiftId || 'null'}, '${date}', ${item.vehicleId || 'null'}, ${item.driverId})" title="Edit or adjust shift" style="display:inline-flex; align-items:center; gap:4px; font-size:0.78rem; font-weight:600; padding:5px 11px;">
-                ✏️ Edit
+                âœï¸ Edit
               </button>
             </div>
           `;
@@ -7416,7 +7790,7 @@
       const headingEl = document.getElementById('shifts-page-main-heading');
       const subheadingEl = document.getElementById('shifts-page-main-subheading');
       if (headingEl) headingEl.textContent = 'Shifts & Schedule';
-      if (subheadingEl) subheadingEl.textContent = 'Fleet Operations • Driver working shifts, rest day routines & vehicle downtime';
+      if (subheadingEl) subheadingEl.textContent = 'Fleet Operations â€¢ Driver working shifts, rest day routines & vehicle downtime';
 
       this.loadDailyShifts();
     },
@@ -7471,11 +7845,11 @@
         const metaEl = document.getElementById('modal-dsh-driver-meta');
         if (metaEl) {
           metaEl.innerHTML = `
-            <span>📞 ${data.driverPhoneNumber || 'No phone'}</span>
+            <span>ðŸ“ž ${data.driverPhoneNumber || 'No phone'}</span>
             <span>&bull;</span>
-            <span>🚗 Active Matatu: <strong>${data.activeVehicleRegistration || 'Unassigned'}</strong></span>
+            <span>ðŸš— Active Matatu: <strong>${data.activeVehicleRegistration || 'Unassigned'}</strong></span>
             <span>&bull;</span>
-            <span>⚙️ Routine Rest: <strong>${data.routineDayOffName || 'Not Set'}</strong></span>
+            <span>âš™ï¸ Routine Rest: <strong>${data.routineDayOffName || 'Not Set'}</strong></span>
           `;
         }
 
@@ -7526,7 +7900,7 @@
                 statusBadgeHtml = `<span class="badge" style="background:rgba(236, 72, 153, 0.15); color:#EC4899; border:1px solid rgba(236, 72, 153, 0.3);">Approved Day Off</span>`;
               }
             } else if (item.isVehicleOffRoad) {
-              statusBadgeHtml = `<span class="badge" style="background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);">⚠️ Grounded</span>`;
+              statusBadgeHtml = `<span class="badge" style="background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);">âš ï¸ Grounded</span>`;
             } else if (item.scheduleStatus === 'Completed') {
               statusBadgeHtml = `<span class="badge badge-success">Completed</span>`;
             } else if (item.scheduleStatus === 'Cancelled') {
@@ -7547,7 +7921,7 @@
               actionsHtml = `
                 <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
                   <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openSwapDayOffModal(${data.driverId}, '${dateStr}')" title="Swap this rest day for another day" style="font-size:0.75rem; padding:4px 8px;">
-                    🔄 Swap Day
+                    ðŸ”„ Swap Day
                   </button>
                   <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.cancelDriverDayOff(${data.driverId}, '${dateStr}')" title="Restore driver to duty" style="font-size:0.75rem; padding:4px 8px; color:var(--color-danger);">
                     Restore Duty
@@ -7558,10 +7932,10 @@
               actionsHtml = `
                 <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
                   <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openEditShiftModal(${item.shiftId})" title="Adjust or edit shift" style="font-size:0.75rem; padding:4px 8px;">
-                    ✏️ Adjust
+                    âœï¸ Adjust
                   </button>
                   <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${data.driverId}, '${dateStr}')" title="Give driver day off on this date" style="font-size:0.75rem; padding:4px 8px;">
-                    ☕ Day Off
+                    â˜• Day Off
                   </button>
                 </div>
               `;
@@ -7663,7 +8037,7 @@
         if (label) {
           const sStr = data.startDate ? data.startDate.substring(0, 10) : '';
           const eStr = data.endDate ? data.endDate.substring(0, 10) : '';
-          label.textContent = `${sStr} – ${eStr} (${data.totalShiftsInWeek || 0} shifts scheduled)`;
+          label.textContent = `${sStr} â€“ ${eStr} (${data.totalShiftsInWeek || 0} shifts scheduled)`;
         }
 
         // Generate date headers
@@ -7690,7 +8064,7 @@
           const cellsHtml = (drv.days || []).map(cell => {
             const cellDateStr = cell.date ? cell.date.substring(0, 10) : '';
             if (cell.shiftId) {
-              const conflictBadge = cell.hasConflict ? '<span title="Multiple vehicles assigned!" style="color:#EF4444; font-weight:700;">⚠️</span>' : '';
+              const conflictBadge = cell.hasConflict ? '<span title="Multiple vehicles assigned!" style="color:#EF4444; font-weight:700;">âš ï¸</span>' : '';
               const dayOff = cell.isDayOff || cell.shiftType === 'DayOff';
               const isHol = !!cell.isPublicHoliday;
               const bg = isHol ? 'rgba(245, 158, 11, 0.12)' : (dayOff ? 'rgba(156, 163, 175, 0.15)' : 'rgba(59, 130, 246, 0.08)');
@@ -7698,12 +8072,12 @@
 
               return `
                 <td style="text-align:center; padding:6px; vertical-align:middle;">
-                  <div onclick="FleetLedger.openEditShiftModal(${cell.shiftId})" style="cursor:pointer; background:${bg}; border:1px solid ${border}; border-radius:6px; padding:6px 4px; transition:transform 0.15s ease;" title="${isHol ? this.escapeHtml(cell.publicHolidayName || 'Public Holiday') + ' — KES 0 Target' : 'Click to edit shift'}" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='none'">
+                  <div onclick="FleetLedger.openEditShiftModal(${cell.shiftId})" style="cursor:pointer; background:${bg}; border:1px solid ${border}; border-radius:6px; padding:6px 4px; transition:transform 0.15s ease;" title="${isHol ? this.escapeHtml(cell.publicHolidayName || 'Public Holiday') + ' â€” KES 0 Target' : 'Click to edit shift'}" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='none'">
                     <div style="font-weight:700; font-size:0.8rem; color:var(--text-primary);">
                       ${this.escapeHtml(cell.vehicleRegistration || 'Vehicle')} ${conflictBadge}
                     </div>
                     <div style="font-size:0.72rem; color:${isHol ? '#D97706' : 'var(--color-primary)'}; font-weight:600;">
-                      ${isHol ? `🟡 ${this.escapeHtml(cell.publicHolidayName || 'Holiday')} • KES 0 Target` : (cell.shiftType || 'FullDay')}
+                      ${isHol ? `ðŸŸ¡ ${this.escapeHtml(cell.publicHolidayName || 'Holiday')} â€¢ KES 0 Target` : (cell.shiftType || 'FullDay')}
                     </div>
                   </div>
                 </td>
@@ -7712,8 +8086,8 @@
               const isHol = !!cell.isPublicHoliday;
               return `
                 <td style="text-align:center; padding:6px; vertical-align:middle;">
-                  <button type="button" class="btn-subtle ${isHol ? 'holiday-cell' : ''}" onclick="FleetLedger.openAddShiftModal('${cellDateStr}', null, ${drv.driverId})" title="${isHol ? this.escapeHtml(cell.publicHolidayName || 'Public Holiday') + ' — KES 0 Target' : 'Assign Shift'}" style="background:none; border:1px dashed var(--border-color); width:100%; height:38px; border-radius:6px; font-size:0.75rem; color:${isHol ? '#D97706' : 'var(--text-muted)'}; cursor:pointer;">
-                    ${isHol ? '🟡 KES 0' : '+'}
+                  <button type="button" class="btn-subtle ${isHol ? 'holiday-cell' : ''}" onclick="FleetLedger.openAddShiftModal('${cellDateStr}', null, ${drv.driverId})" title="${isHol ? this.escapeHtml(cell.publicHolidayName || 'Public Holiday') + ' â€” KES 0 Target' : 'Assign Shift'}" style="background:none; border:1px dashed var(--border-color); width:100%; height:38px; border-radius:6px; font-size:0.75rem; color:${isHol ? '#D97706' : 'var(--text-muted)'}; cursor:pointer;">
+                    ${isHol ? 'ðŸŸ¡ KES 0' : '+'}
                   </button>
                 </td>
               `;
@@ -7938,7 +8312,7 @@
           document.getElementById('recon-vehicle-select').value = vehId;
         }
       }
-      if (document.getElementById('recon-purpose-select')?.value === 'DriverLoanRepayment') {
+      if (document.getElementById('recon-purpose-select')?.value === 'DriverLoanRepayment' || document.getElementById('recon-split-toggle')?.checked) {
         this._loadReconDriverLoans();
       }
     },
@@ -7998,10 +8372,10 @@
       if (!sel) return;
       const res = await fetch('/api/accounting/business-loans');
       const loans = res.ok ? await res.json() : [];
-      const active = loans.filter(l => Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0);
+      const active = loans.filter(l => (l.status === 'Active' || l.status === 1 || l.status === undefined) && Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0);
       sel.innerHTML = active.length
-        ? active.map(l => `<option value="${l.id}">#${l.id} (${this.escapeHtml(l.lenderName)}) — Bal: KES ${Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0).toLocaleString()}</option>`).join('')
-        : '<option value="">No active business loans</option>';
+        ? active.map(l => `<option value="${l.id}">#${l.id} (${this.escapeHtml(l.lenderName)}${l.vehicleId ? ', Vehicle #' + l.vehicleId : ''}) â€” Bal: KES ${Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0).toLocaleString()}</option>`).join('')
+        : '<option value="">No pending active business loans</option>';
     },
 
     _loadReconUnpaidExpenses: async function () {
@@ -8011,7 +8385,7 @@
       const rows = res.ok ? await res.json() : [];
       const unpaid = rows.filter(e => (e.paymentMethod || '').toLowerCase().includes('credit') && !e.isCreditSettled);
       sel.innerHTML = unpaid.length
-        ? unpaid.map(e => `<option value="${e.id}">#${e.id} — ${this.escapeHtml(e.description)} (KES ${Number(e.amount).toLocaleString()})</option>`).join('')
+        ? unpaid.map(e => `<option value="${e.id}">#${e.id} â€” ${this.escapeHtml(e.description)} (KES ${Number(e.amount).toLocaleString()})</option>`).join('')
         : '<option value="">No unpaid credit expenses</option>';
     },
 
@@ -8019,12 +8393,16 @@
       const drvId = document.getElementById('recon-driver-select')?.value || '';
       const lSel = document.getElementById('recon-loan-select');
       if (!lSel) return;
-      const res = await fetch(`/api/accounting/driver-loans${drvId ? '?driverId=' + drvId : ''}`);
+      if (!drvId) {
+        lSel.innerHTML = '<option value="">-- Select a driver first --</option>';
+        return;
+      }
+      const res = await fetch(`/api/accounting/driver-loans?driverId=${encodeURIComponent(drvId)}`);
       const loans = res.ok ? await res.json() : [];
-      const active = loans.filter(l => Number(l.outstandingPrincipal) > 0);
+      const active = loans.filter(l => (l.status === 'Active' || l.status === 1 || l.status === undefined) && Number(l.outstandingPrincipal ?? 0) > 0);
       lSel.innerHTML = active.length
-        ? active.map(l => `<option value="${l.id}">#${l.id} (${l.loanReference}) — Bal: KES ${Number(l.outstandingPrincipal).toLocaleString()}</option>`).join('')
-        : '<option value="">No active loans for this driver</option>';
+        ? active.map(l => `<option value="${l.id}">#${l.id} (${this.escapeHtml(l.loanReference || '')}) â€” Bal: KES ${Number(l.outstandingPrincipal).toLocaleString()}</option>`).join('')
+        : '<option value="">No pending active loan for selected driver</option>';
     },
 
     toggleReconSplitMode: function () {
@@ -8039,6 +8417,8 @@
         if (rEl && (!parseFloat(rEl.value))) rEl.value = txAmt.toFixed(2);
         this._loadReconDriverLoans();
         this.updateReconSplitRemaining();
+      } else {
+        this.handleReconPurposeChange();
       }
     },
 
@@ -8052,6 +8432,11 @@
       if (lbl) {
         lbl.textContent = `Remaining: ${this.fmtMoney(rem)}`;
         lbl.style.color = Math.abs(rem) < 0.01 ? '#10B981' : '#EF4444';
+      }
+      const isSplit = !!document.getElementById('recon-split-toggle')?.checked;
+      const loanGrp = document.getElementById('recon-loan-group');
+      if (loanGrp && isSplit) {
+        loanGrp.style.display = l > 0 ? '' : 'none';
       }
     },
 
@@ -8079,10 +8464,34 @@
         const rAmt = parseFloat(document.getElementById('split-remit-amt')?.value || '0') || 0;
         const lAmt = parseFloat(document.getElementById('split-loan-amt')?.value || '0') || 0;
         const sAmt = parseFloat(document.getElementById('split-savings-amt')?.value || '0') || 0;
+        if (lAmt > 0) {
+          if (!driverId) {
+            this.showToast('Please select the driver for the loan repayment split.', 'error');
+            return;
+          }
+          if (!driverLoanId) {
+            this.showToast('There is no pending active loan for the selected driver.', 'error');
+            return;
+          }
+        }
         splitAllocations = [];
         if (rAmt > 0) splitAllocations.push({ purpose: 'VehicleRemittance', amount: rAmt, driverId, vehicleId });
         if (lAmt > 0) splitAllocations.push({ purpose: 'DriverLoanRepayment', amount: lAmt, driverId, driverLoanId, principalPaid: lAmt, interestPaid: 0 });
         if (sAmt > 0) splitAllocations.push({ purpose: 'DriverSavings', amount: sAmt, driverId });
+      } else if (purpose === 'DriverLoanRepayment') {
+        if (!driverId) {
+          this.showToast('Please select the driver whose loan is being paid.', 'error');
+          return;
+        }
+        if (!driverLoanId) {
+          this.showToast('There is no pending active loan for the selected driver.', 'error');
+          return;
+        }
+      } else if (purpose === 'BusinessLoanRepayment') {
+        if (!businessLoanId) {
+          this.showToast('There is no pending active business or vehicle loan selected to pay.', 'error');
+          return;
+        }
       }
 
       const payload = {
@@ -8264,7 +8673,7 @@
         const badge = document.getElementById('vd-status-badge');
         badge.textContent = v.status;
         badge.className = 'badge ' + (v.status === 'Active' ? 'badge-success' : (v.status === 'Decommissioned' ? 'badge-secondary' : 'badge-warning'));
-        document.getElementById('vd-subtitle').textContent = `${v.make} ${v.model} (${v.year}) • ${v.sacco || 'Independent'} • Route: ${v.routeName || 'Unassigned'}`;
+        document.getElementById('vd-subtitle').textContent = `${v.make} ${v.model} (${v.year}) â€¢ ${v.sacco || 'Independent'} â€¢ Route: ${v.routeName || 'Unassigned'}`;
 
 
         // Tab 1: Overview
@@ -8333,7 +8742,7 @@
                   <span style="font-weight:700; font-size:1.05rem; color:var(--text-primary);">${ca.driverName}</span>
                   ${data.currentAssignments.length > 1 ? `<span class="badge ${idx === 0 ? 'badge-primary' : 'badge-secondary'}" style="font-size:0.75rem;">${idx === 0 ? 'Driver' : 'Co-Driver'}</span>` : ''}
                 </div>
-                <div style="font-size:0.85rem; color:var(--text-muted); margin-top:2px;">Assigned since: <strong>${ca.startDate.substring(0, 10)}</strong> • Daily Target: <strong>${this.fmtMoney(ca.dailyTarget)}</strong></div>
+                <div style="font-size:0.85rem; color:var(--text-muted); margin-top:2px;">Assigned since: <strong>${ca.startDate.substring(0, 10)}</strong> â€¢ Daily Target: <strong>${this.fmtMoney(ca.dailyTarget)}</strong></div>
                 ${ca.notes ? `<div style="font-size:0.8rem; color:var(--text-muted); margin-top:4px;">Notes: ${ca.notes}</div>` : ''}
               </div>
               <div style="display:flex; align-items:center; gap:8px;">
@@ -8559,7 +8968,7 @@
         const badge = document.getElementById('dd-status-badge');
         badge.textContent = d.status;
         badge.className = 'badge ' + (d.status === 'Active' ? 'badge-success' : (d.status === 'Inactive' ? 'badge-secondary' : 'badge-warning'));
-        document.getElementById('dd-subtitle').textContent = `ID: ${d.nationalId} • Phone: ${d.phoneNumber} • License: ${d.drivingLicenseNumber || 'On file'} • Current: ${d.currentVehicleReg || 'Unassigned'}`;
+        document.getElementById('dd-subtitle').textContent = `ID: ${d.nationalId} â€¢ Phone: ${d.phoneNumber} â€¢ License: ${d.drivingLicenseNumber || 'On file'} â€¢ Current: ${d.currentVehicleReg || 'Unassigned'}`;
 
         const headerAvatarWrap = document.getElementById('dd-header-avatar-wrap');
         if (headerAvatarWrap) {
@@ -8795,7 +9204,7 @@
               <div>
                 <strong style="font-size:1rem;">Performance Scorecard (30d)</strong>
                 <span class="badge badge-info" style="margin-left:8px;">${this.escapeHtml(p.driverType)}</span>
-                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:4px;">New or inactive driver — score will appear once shifts, remittances, mileage, or incidents are logged.</div>
+                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:4px;">New or inactive driver â€” score will appear once shifts, remittances, mileage, or incidents are logged.</div>
               </div>
               <span class="badge badge-secondary">Not Rated</span>
             </div>`;
@@ -8812,7 +9221,7 @@
               </div>
               <div style="display:flex; align-items:center; gap:10px;">
                 <span style="font-size:1.25rem; font-weight:800; color:${tierColor};">${Number(p.overallScore).toFixed(1)} / 100</span>
-                <span class="badge" style="background:${tierColor}20; color:${tierColor};">★ ${Number(p.starRating).toFixed(1)} • ${this.escapeHtml(p.ratingTier)}</span>
+                <span class="badge" style="background:${tierColor}20; color:${tierColor};">â˜… ${Number(p.starRating).toFixed(1)} â€¢ ${this.escapeHtml(p.ratingTier)}</span>
               </div>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; font-size:0.82rem;">
@@ -9003,7 +9412,7 @@
       const form = document.getElementById('form-vehicle-mileage');
       if (form) form.reset();
       document.getElementById('vm-vehicle-id').value = String(vehicleId);
-      document.getElementById('vm-modal-title').textContent = `Log Weekly Mileage — ${reg || ''}`;
+      document.getElementById('vm-modal-title').textContent = `Log Weekly Mileage â€” ${reg || ''}`;
       const today = new Date();
       const weekAgo = new Date(today);
       weekAgo.setDate(today.getDate() - 6);
@@ -9055,20 +9464,20 @@
     openVehicleOverviewModal: async function (vehicleId) {
       const body = document.getElementById('vo-modal-body');
       const title = document.getElementById('vo-modal-title');
-      if (body) body.innerHTML = 'Loading 360° vehicle overview...';
+      if (body) body.innerHTML = 'Loading 360Â° vehicle overview...';
       this.openModal('modal-vehicle-overview');
       try {
         const res = await fetch(`/api/vehicles/${vehicleId}/overview`);
         if (!res.ok) throw new Error('Failed to load vehicle overview');
         const ov = await res.json();
-        if (title) title.textContent = `Vehicle 360° Overview — ${ov.registrationNumber} (${ov.makeModel})`;
+        if (title) title.textContent = `Vehicle 360Â° Overview â€” ${ov.registrationNumber} (${ov.makeModel})`;
         const f = ov.financials || {};
         const c = ov.compliance || {};
         const crewHtml = (ov.crew || []).length === 0
           ? '<span style="color:var(--text-muted);">No active drivers assigned.</span>'
           : ov.crew.map(m => `
             <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:var(--bg-input); border-radius:6px;">
-              <div><strong>${this.escapeHtml(m.fullName)}</strong> <span class="badge badge-info">${this.escapeHtml(m.driverType)}</span> <span style="font-size:0.78rem; color:var(--text-muted);">${m.totalExperienceYears} yrs exp • ${this.escapeHtml(m.routeName || 'No route')}</span></div>
+              <div><strong>${this.escapeHtml(m.fullName)}</strong> <span class="badge badge-info">${this.escapeHtml(m.driverType)}</span> <span style="font-size:0.78rem; color:var(--text-muted);">${m.totalExperienceYears} yrs exp â€¢ ${this.escapeHtml(m.routeName || 'No route')}</span></div>
               <span class="badge badge-success">${Number(m.performanceScore).toFixed(1)} (${this.escapeHtml(m.performanceTier)})</span>
             </div>`).join('');
         body.innerHTML = `
@@ -9765,13 +10174,13 @@
       if (pillEl) {
         if (expiredDocs > 0) {
           pillEl.className = 'badge badge-danger';
-          pillEl.innerHTML = `⚠️ ${expiredDocs} Expired`;
+          pillEl.innerHTML = `âš ï¸ ${expiredDocs} Expired`;
         } else if (criticalDocs > 0) {
           pillEl.className = 'badge badge-warning';
-          pillEl.innerHTML = `⏳ ${criticalDocs} Due Soon`;
+          pillEl.innerHTML = `â³ ${criticalDocs} Due Soon`;
         } else if (totalDocs > 0) {
           pillEl.className = 'badge badge-success';
-          pillEl.innerHTML = `✓ All Compliant`;
+          pillEl.innerHTML = `âœ“ All Compliant`;
         } else {
           pillEl.className = 'badge badge-secondary';
           pillEl.innerHTML = `No Documents`;
@@ -9828,7 +10237,6 @@
             </a>` : '';
 
           const actionButtons = `
-            <div style="display:inline-flex; gap:5px; align-items:center; justify-content:flex-end;">
               <button type="button" class="btn btn-primary" style="padding:3px 8px; font-size:0.75rem; font-weight:600;" title="Renew Certificate" onclick="FleetLedger.renewDocument(${d.id})">Renew</button>
               <button type="button" class="btn btn-secondary" style="padding:4px 8px; font-size:0.75rem;" title="View Document Details" onclick="FleetLedger.viewDocumentDetails(${d.id})">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
@@ -9851,10 +10259,10 @@
               </div>
               ${d.notes ? `<div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px; max-width:260px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${d.notes}</div>` : ''}
             </td>
-            <td><code>${d.documentNumber || '—'}</code></td>
+            <td><code>${d.documentNumber || 'â€”'}</code></td>
             <td>
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <strong style="color:var(--text-primary); font-size:0.85rem;">${d.expiryDate ? d.expiryDate.substring(0, 10) : '—'}</strong>
+                <strong style="color:var(--text-primary); font-size:0.85rem;">${d.expiryDate ? d.expiryDate.substring(0, 10) : 'â€”'}</strong>
                 ${statusBadge}
               </div>
             </td>
@@ -11253,12 +11661,41 @@
       await this.loadAccountingPage('accounting-journals');
     },
 
-    async closeAccountingPeriod(id) {
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        alert(err.error || 'Failed to close period.');
+    async closeAccountingPeriod(id, triggerEl = null, allowOverride = false, overrideReasonArg = null) {
+      if (!id) return;
+      let overrideReason = overrideReasonArg;
+      if (allowOverride) {
+        const reasonEl = document.getElementById('acct-monthend-override-reason');
+        overrideReason = (overrideReason ?? reasonEl?.value ?? '').trim();
+        if (!overrideReason) {
+          this.showToast('Please enter a documented Owner override reason before closing.', 'warning');
+          reasonEl?.focus();
+          return;
+        }
       }
-      await this.loadAccountingPage('accounting-periods');
+
+      await this.withIdempotentSubmit(triggerEl, async (idempKey) => {
+        const res = await fetch(`/api/accounting/periods/${id}/close`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Idempotency-Key': idempKey
+          },
+          body: JSON.stringify({
+            allowOverride: !!allowOverride,
+            overrideReason: allowOverride ? overrideReason : null,
+            idempotencyKey: idempKey
+          })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          this.showToast(err.error || 'Failed to close period.', 'error');
+          await this.loadMonthEndWorkflow(id);
+          return;
+        }
+        this.showToast(allowOverride ? 'Accounting period closed with Owner override.' : 'Accounting period closed and locked.', 'success');
+        await this.loadAccountingPage('accounting-periods', 1, id);
+      });
     },
 
     async reopenAccountingPeriod(id) {
@@ -11430,8 +11867,13 @@
       return r === 'Owner' || r === 'Admin';
     },
 
-    applyAccountingPermissions() {
-      const canEdit = this.isAccountingEditor();
+    isAccountingOwner() {
+      return (this.currentUser?.role || '') === 'Owner';
+    },
+
+    applyAccountingPermissions(roleOverride) {
+      const r = roleOverride || this.currentUser?.role || '';
+      const canEdit = r === 'Owner' || r === 'Admin';
       document.querySelectorAll('.acct-editor-only').forEach(el => {
         el.style.display = canEdit ? '' : 'none';
       });
@@ -11659,46 +12101,143 @@
       `;
     },
 
-    // Workstream E: Guided Month-End Workflow & Create Period
-    async loadMonthEndWorkflow() {
+    // Workstream E: Guided Month-End Close Checklist & Period Controls
+    jumpToMonthEndBankRecon() {
+      this.navigateTo('financial-hub');
+      this.switchFinancialHubTab('bank-transactions');
+    },
+
+    async runMonthlyDepreciationForMonthEnd(periodMonth, periodId = null, triggerEl = null) {
+      if (!periodMonth) return;
+      await this.withIdempotentSubmit(triggerEl, async (idempKey) => {
+        const res = await fetch('/api/accounting/run-depreciation', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Idempotency-Key': idempKey
+          },
+          body: JSON.stringify({ periodMonth })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          this.showToast(data.error || 'Monthly depreciation run failed.', 'error');
+          return;
+        }
+        this.showToast(
+          `Depreciation for ${periodMonth}: ${data.assetsDepreciated ?? 0} asset(s) posted (KES ${this.fmtKes(data.totalDepreciationPosted ?? 0)}).`,
+          'success'
+        );
+        await this.loadAccountingPage('accounting-periods', 1, periodId || null);
+      });
+    },
+
+    async loadMonthEndWorkflow(periodId = null, preloadedPeriods = null) {
       const box = document.getElementById('acct-monthend-steps');
       if (!box) return;
-      const [res, prevRes] = await Promise.all([
-        fetch('/api/accounting/month-end-status'),
-        fetch('/api/accounting/historical-init/preview')
-      ]);
-      if (!res.ok) { box.innerHTML = 'Unable to load month-end status.'; return; }
-      const s = await res.json();
-      const prev = prevRes.ok ? await prevRes.json() : null;
-      const pendingHist = prev ? ((prev.unpostedPaymentsCount || 0) + (prev.unpostedAllocationsCount || 0) + (prev.unpostedPrepaymentsCount || 0) + (prev.unpostedExpensesCount || 0) + (prev.unpostedReversalsCount || 0)) : 0;
-      const canEdit = this.isAccountingEditor();
-      box.innerHTML = `
-        <div class="card" style="padding:12px; border:1px solid var(--border-color);">
-          <div style="font-weight:600;">0. Sync Unposted History</div>
-          <div style="font-size:0.85rem; margin:6px 0;">Unposted items: <strong>${pendingHist}</strong></div>
-          ${canEdit && pendingHist > 0 ? `<button class="btn btn-secondary" style="padding:4px 10px; font-size:0.8rem;" onclick="FleetLedger.runHistoricalInitFromMonthEnd()">Sync to GL</button>` : `<span class="badge ${pendingHist === 0 ? 'badge-success' : 'badge-warning'}">${pendingHist === 0 ? 'In Sync' : 'Pending'}</span>`}
-        </div>
-        <div class="card" style="padding:12px; border:1px solid var(--border-color);">
-          <div style="font-weight:600;">1. Mature Prepayments</div>
-          <div style="font-size:0.85rem; margin:6px 0;">Awaiting maturity: <strong>${s.unmaturedPrepaymentsCount}</strong> (KES ${this.fmtKes(s.unmaturedPrepaymentsAmount)})</div>
-          ${canEdit && s.unmaturedPrepaymentsCount > 0 ? `<button class="btn btn-secondary" style="padding:4px 10px; font-size:0.8rem;" onclick="FleetLedger.maturePrepaymentsForMonthEnd()">Mature Due Prepayments</button>` : `<span class="badge ${s.unmaturedPrepaymentsCount === 0 ? 'badge-success' : 'badge-warning'}">${s.unmaturedPrepaymentsCount === 0 ? 'Clear' : 'Pending'}</span>`}
-        </div>
-        <div class="card" style="padding:12px; border:1px solid var(--border-color);">
-          <div style="font-weight:600;">2. 12-Area Reconciliation</div>
-          <div style="font-size:0.85rem; margin:6px 0;">Passed: <strong>${s.reconciliationPassedCount} / ${s.reconciliationTotalCount}</strong></div>
-          <button class="btn btn-secondary" style="padding:4px 10px; font-size:0.8rem;" onclick="FleetLedger.navigateTo('accounting-recon')">Inspect Reconciliations</button>
-        </div>
-        <div class="card" style="padding:12px; border:1px solid var(--border-color);">
-          <div style="font-weight:600;">3. Trial Balance Equality</div>
-          <div style="font-size:0.85rem; margin:6px 0;">${s.trialBalanceBalanced ? 'Balanced (Dr = Cr)' : 'Imbalanced!'}</div>
-          <span class="badge ${s.trialBalanceBalanced ? 'badge-success' : 'badge-danger'}">${s.trialBalanceBalanced ? 'Balanced' : 'Unbalanced'}</span>
-        </div>
-        <div class="card" style="padding:12px; border:1px solid var(--border-color);">
-          <div style="font-weight:600;">4. Period Close Readiness</div>
-          <div style="font-size:0.85rem; margin:6px 0;">${s.openPeriodsCount} open period(s)</div>
-          <span class="badge ${s.canClosePeriod ? 'badge-success' : 'badge-warning'}">${s.canClosePeriod ? 'Ready to Close' : 'Resolve Blockers First'}</span>
-        </div>
-      `;
+      if (!this.isAccountingEditor()) {
+        box.innerHTML = '<div style="color:var(--text-muted,#64748b);">Month-End Close checklist is restricted to Owner and Admin users.</div>';
+        return;
+      }
+
+      const selectEl = document.getElementById('acct-monthend-period-select');
+      const readinessEl = document.getElementById('acct-monthend-readiness');
+      const requestedId = (periodId !== null && periodId !== undefined && periodId !== '')
+        ? String(periodId)
+        : (selectEl?.value || '');
+
+      const periodsPromise = preloadedPeriods
+        ? Promise.resolve(preloadedPeriods)
+        : fetch('/api/accounting/periods').then(r => (r.ok ? r.json() : [])).catch(() => []);
+      const checklistUrl = requestedId
+        ? `/api/accounting/month-end-checklist?periodId=${encodeURIComponent(requestedId)}`
+        : '/api/accounting/month-end-checklist';
+
+      const [periods, res] = await Promise.all([periodsPromise, fetch(checklistUrl)]);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        box.innerHTML = `<div style="color:#b91c1c;">${this.escapeHtml(err.error || 'Unable to load month-end checklist.')}</div>`;
+        if (readinessEl) {
+          readinessEl.className = 'badge badge-danger';
+          readinessEl.textContent = 'Unavailable';
+        }
+        return;
+      }
+
+      const checklist = await res.json();
+      if (selectEl && Array.isArray(periods) && periods.length > 0) {
+        const activePid = checklist.periodId != null ? String(checklist.periodId) : '';
+        selectEl.innerHTML = periods.map(p => {
+          const isClosed = p.status === 'Closed' || p.status === 2;
+          const sel = String(p.id) === activePid ? ' selected' : '';
+          return `<option value="${p.id}"${sel}>${this.escapeHtml(p.name)} (${this.escapeHtml(p.periodCode)}) — ${isClosed ? 'Closed' : 'Open'}</option>`;
+        }).join('');
+      }
+
+      const isPeriodClosed = checklist.periodStatus === 'Closed' || checklist.periodStatus === 2;
+      if (readinessEl) {
+        if (isPeriodClosed) {
+          readinessEl.className = 'badge badge-secondary';
+          readinessEl.textContent = `${checklist.periodCode} Closed`;
+        } else if (checklist.canCloseSafely) {
+          readinessEl.className = 'badge badge-success';
+          readinessEl.textContent = 'Ready to Close';
+        } else if (checklist.canOwnerOverride) {
+          readinessEl.className = 'badge badge-warning';
+          readinessEl.textContent = 'Checks Incomplete';
+        } else {
+          readinessEl.className = 'badge badge-danger';
+          readinessEl.textContent = 'Close Blocked';
+        }
+      }
+
+      const isOwner = this.isAccountingOwner();
+      const periodMonth = (checklist.endDate || '').slice(0, 7);
+      const steps = Array.isArray(checklist.steps) ? checklist.steps : [];
+
+      box.innerHTML = steps.map(step => {
+        const passed = !!step.passed;
+        const statusBadge = passed
+          ? '<span class="badge badge-success">Passed</span>'
+          : (step.status === 'action_required'
+            ? '<span class="badge" style="background:#dbeafe; color:#1d4ed8;">Action Ready</span>'
+            : '<span class="badge badge-warning">Action Needed</span>');
+
+        const details = Array.isArray(step.details) && step.details.length > 0
+          ? `<ul style="margin:8px 0 0 16px; padding:0; font-size:0.78rem; color:var(--text-muted,#64748b);">${step.details.map(d => `<li>${this.escapeHtml(d)}</li>`).join('')}</ul>`
+          : '';
+
+        let actionHtml = '';
+        if (step.actionKey === 'open-bank-recon') {
+          actionHtml = `<button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:0.8rem;" onclick="FleetLedger.jumpToMonthEndBankRecon()">${this.escapeHtml(step.actionLabel || 'Open Bank Reconciliation')}</button>`;
+        } else if (step.actionKey === 'run-depreciation') {
+          actionHtml = `<button type="button" class="btn btn-primary" style="padding:5px 10px; font-size:0.8rem;" onclick="FleetLedger.runMonthlyDepreciationForMonthEnd('${this.escapeHtml(periodMonth)}', ${checklist.periodId || 'null'}, this)">${this.escapeHtml(step.actionLabel || 'Run Depreciation')}</button>`;
+        } else if (step.actionKey === 'open-reconciliation') {
+          actionHtml = `<button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:0.8rem;" onclick="FleetLedger.navigateTo('accounting-recon')">${this.escapeHtml(step.actionLabel || 'Inspect Reconciliations')}</button>`;
+        } else if (step.actionKey === 'close-period' && checklist.periodId) {
+          actionHtml = `<button type="button" class="btn btn-primary" style="padding:5px 10px; font-size:0.8rem;" onclick="FleetLedger.closeAccountingPeriod(${checklist.periodId}, this)">${this.escapeHtml(step.actionLabel || 'Close Period')}</button>`;
+        } else if (step.actionKey === 'override-close-period' && checklist.periodId) {
+          actionHtml = isOwner
+            ? `<div style="display:flex; flex-direction:column; gap:6px; width:100%;">
+                         <input type="text" id="acct-monthend-override-reason" class="form-control" style="font-size:0.78rem; padding:4px 8px;" placeholder="Owner override reason (required)">
+                         <button type="button" class="btn btn-warning" style="padding:5px 10px; font-size:0.8rem;" onclick="FleetLedger.closeAccountingPeriod(${checklist.periodId}, this, true)">${this.escapeHtml(step.actionLabel || 'Owner Override Close')}</button>
+                       </div>`
+            : `<span style="font-size:0.78rem; color:var(--text-muted,#64748b);">Complete Steps 1-3 or ask an Owner to override.</span>`;
+        }
+
+        return `
+                  <div class="card" style="padding:14px; border:1px solid var(--border-color); display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+                    <div>
+                      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                        <div style="font-weight:600;">Step ${step.stepNumber} — ${this.escapeHtml(step.title)}</div>
+                        ${statusBadge}
+                      </div>
+                      <div style="font-size:0.82rem; color:var(--text-muted,#64748b); margin-top:4px;">${this.escapeHtml(step.description)}</div>
+                      <div style="font-size:0.85rem; font-weight:600; margin-top:8px;">${this.escapeHtml(step.summaryMetric || '')}</div>
+                      ${details}
+                    </div>
+                    ${actionHtml ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:6px;">${actionHtml}</div>` : ''}
+                  </div>`;
+      }).join('');
     },
 
     async runHistoricalInitFromMonthEnd() {
@@ -11762,91 +12301,252 @@
       await this.loadAccountingPage('accounting-savings');
     },
 
+    _fundingBalances: {},
+
+    async refreshLoanFundingBalances(asOfDate) {
+      try {
+        const qs = asOfDate ? `?asOfDate=${encodeURIComponent(asOfDate)}` : '';
+        const res = await fetch(`/api/accounting/funding-balances${qs}`);
+        if (!res.ok) return;
+        const rows = await res.json();
+        const map = {};
+        (rows || []).forEach(r => { map[r.accountCode] = r; });
+        this._fundingBalances = map;
+
+        const labels = { '1010': 'Cash - 1010', '1020': 'Bank - 1020', '1030': 'M-Pesa - 1030' };
+        const methods = { '1010': 'Cash', '1020': 'Bank', '1030': 'M-Pesa' };
+
+        ['dloan-source-account', 'bloan-repay-method'].forEach(selId => {
+          const sel = document.getElementById(selId);
+          if (!sel) return;
+          const prev = sel.value || '';
+          const order = selId === 'bloan-repay-method' ? ['1020', '1010', '1030'] : ['1010', '1020', '1030'];
+          const placeholder = '<option value="">-- Select Account (1010 / 1020 / 1030) --</option>';
+          sel.innerHTML = placeholder + order.map(code => {
+            const bal = Number(map[code]?.availableBalance ?? 0);
+            return `<option value="${code}" data-method="${methods[code]}">${labels[code]} (Avail: ${this.fmtKes(bal)})</option>`;
+          }).join('');
+          sel.value = prev;
+        });
+
+        const bCreateSel = document.getElementById('bloan-method');
+        if (bCreateSel) {
+          const prevCreate = bCreateSel.value || '';
+          bCreateSel.innerHTML =
+            '<option value="">-- Select Account (1010 / 1020 / 1030 / 1510) --</option>' +
+            ['1020', '1010', '1030'].map(code => {
+              const bal = Number(map[code]?.availableBalance ?? 0);
+              return `<option value="${code}" data-method="${methods[code]}">${labels[code]} (Avail: ${this.fmtKes(bal)})</option>`;
+            }).join('') +
+            '<option value="1510" data-method="DirectVehiclePurchase">Vehicles - 1510 (Direct Vehicle Purchase)</option>';
+          bCreateSel.value = prevCreate;
+        }
+
+        this.updateDriverLoanFundingWarning();
+        this.updateBusinessLoanFundingWarning();
+      } catch (_) { /* ignore transient funding fetch failure */ }
+    },
+
+    _evaluateFundingShortfall(selectId, amount, warningBoxId, warningTextId, checkboxId, verb) {
+      const sel = document.getElementById(selectId);
+      const box = document.getElementById(warningBoxId);
+      const txt = document.getElementById(warningTextId);
+      const chk = document.getElementById(checkboxId);
+      const code = sel?.value || '';
+      const info = this._fundingBalances?.[code];
+      if (!box || !txt || !info || !(amount > 0)) {
+        if (box) box.style.display = 'none';
+        if (chk) chk.checked = false;
+        return { insufficient: false, available: Number(info?.availableBalance ?? 0), code, name: info?.accountName || code };
+      }
+      const avail = Number(info.availableBalance ?? 0);
+      const insufficient = avail < amount;
+      if (insufficient) {
+        box.style.display = 'block';
+        txt.textContent = `Insufficient balance in ${info.accountName} (${code}) (${this.fmtKes(avail)}) to ${verb} ${this.fmtKes(amount)}.`;
+      } else {
+        box.style.display = 'none';
+        if (chk) chk.checked = false;
+      }
+      return { insufficient, available: avail, code, name: `${info.accountName} (${code})` };
+    },
+
+    updateDriverLoanFundingWarning() {
+      const amt = parseFloat(document.getElementById('dloan-principal')?.value || '0') || 0;
+      return this._evaluateFundingShortfall('dloan-source-account', amt, 'dloan-balance-warning', 'dloan-balance-warning-text', 'dloan-allow-overdraft', 'disburse');
+    },
+
+    updateBusinessLoanFundingWarning() {
+      const p = parseFloat(document.getElementById('bloan-repay-principal')?.value || '0') || 0;
+      const i = parseFloat(document.getElementById('bloan-repay-interest')?.value || '0') || 0;
+      return this._evaluateFundingShortfall('bloan-repay-method', p + i, 'bloan-balance-warning', 'bloan-balance-warning-text', 'bloan-allow-overdraft', 'pay');
+    },
+
     async submitDriverLoanDisburse(e) {
       e.preventDefault();
+      const form = e.target;
+      const sel = document.getElementById('dloan-source-account');
+      const sourceAccountCode = sel?.value || '';
+      if (!sourceAccountCode) {
+        this.showToast('Validation', 'Please select a Paid From account (Cash - 1010, Bank - 1020, or M-Pesa - 1030).', 'danger');
+        return;
+      }
+      const paymentMethod = sel.options[sel.selectedIndex]?.getAttribute('data-method') || 'Cash';
+      const principalAmount = parseFloat(document.getElementById('dloan-principal').value);
+      const check = this.updateDriverLoanFundingWarning();
+      let allowOverdraft = !!document.getElementById('dloan-allow-overdraft')?.checked;
+
+      if (check.insufficient && !allowOverdraft) {
+        const confirmed = confirm(`Insufficient balance in ${check.name} (${this.fmtKes(check.available)}) to disburse ${this.fmtKes(principalAmount)}.\n\nDo you want to proceed and allow an overdraft/shortfall from this account?`);
+        if (!confirmed) return;
+        allowOverdraft = true;
+        const chk = document.getElementById('dloan-allow-overdraft');
+        if (chk) chk.checked = true;
+      }
+
       const payload = {
         driverId: parseInt(document.getElementById('dloan-driver').value),
-        principalAmount: parseFloat(document.getElementById('dloan-principal').value),
+        principalAmount,
         interestRatePercent: parseFloat(document.getElementById('dloan-rate').value) || 0,
         disbursementDate: document.getElementById('dloan-date').value,
-        paymentMethod: document.getElementById('dloan-method').value,
+        paymentMethod,
+        sourceAccountCode,
+        allowOverdraft,
         notes: document.getElementById('dloan-desc').value.trim() || null
       };
-      const res = await fetch('/api/accounting/driver-loans/disburse', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+
+      await this.withIdempotentSubmit(form, async () => {
+        const res = await fetch('/api/accounting/driver-loans/disburse', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          this.showToast('Disbursement Blocked', data.error || 'Loan disbursement failed.', 'danger');
+          return;
+        }
+        document.getElementById('dloan-principal').value = '';
+        if (document.getElementById('dloan-allow-overdraft')) document.getElementById('dloan-allow-overdraft').checked = false;
+        this.closeModals();
+        this.showToast('Driver loan disbursed.', 'success');
+        await this.loadAccountingPage('accounting-dloans');
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { this.showToast(data.error || 'Loan disbursement failed.', 'error'); return; }
-      document.getElementById('dloan-principal').value = '';
-      this.closeModals();
-      this.showToast('Driver loan disbursed.', 'success');
-      await this.loadAccountingPage('accounting-dloans');
     },
 
     async submitDriverLoanRepay(e) {
       e.preventDefault();
+      const driverLoanId = parseInt(document.getElementById('dloan-repay-id').value);
+      if (!driverLoanId) {
+        this.showToast('There is no pending active driver loan selected to repay.', 'error');
+        return;
+      }
       const payload = {
-        driverLoanId: parseInt(document.getElementById('dloan-repay-id').value),
+        driverLoanId,
         principalPaid: parseFloat(document.getElementById('dloan-repay-principal').value),
         interestPaid: parseFloat(document.getElementById('dloan-repay-interest').value) || 0,
         paymentDate: document.getElementById('dloan-repay-date').value,
         paymentMethod: document.getElementById('dloan-repay-method').value,
         reference: document.getElementById('dloan-repay-notes').value.trim() || null
       };
-      const res = await fetch('/api/accounting/driver-loans/repay', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      await this.withIdempotentSubmit(e.target, async () => {
+        const res = await fetch('/api/accounting/driver-loans/repay', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { this.showToast(data.error || data.message || 'Loan repayment failed.', 'error'); return; }
+        document.getElementById('dloan-repay-principal').value = '';
+        this.closeModals();
+        this.showToast('Driver loan repayment recorded.', 'success');
+        await this.loadAccountingPage('accounting-dloans');
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { this.showToast(data.error || 'Loan repayment failed.', 'error'); return; }
-      document.getElementById('dloan-repay-principal').value = '';
-      this.closeModals();
-      this.showToast('Driver loan repayment recorded.', 'success');
-      await this.loadAccountingPage('accounting-dloans');
     },
 
     async submitBusinessLoan(e) {
       e.preventDefault();
       const vehVal = document.getElementById('bloan-vehicle').value;
+      const sel = document.getElementById('bloan-method');
+      const debitAccountCode = sel?.value || '';
+      if (!debitAccountCode) {
+        this.showToast('Validation', 'Please select a Destination / Asset Account (1010, 1020, 1030, or 1510 Vehicles).', 'danger');
+        return;
+      }
+      const methodVal = sel?.options?.[sel.selectedIndex]?.getAttribute('data-method') || debitAccountCode;
+      const paidDirectlyToVehicleAsset = debitAccountCode === '1510' || methodVal === 'DirectVehiclePurchase';
+      if (paidDirectlyToVehicleAsset && !vehVal) {
+        this.showToast('Validation', 'Please select the Linked Vehicle when loan proceeds are applied directly to a vehicle asset purchase (1510).', 'danger');
+        return;
+      }
       const payload = {
         lenderName: document.getElementById('bloan-lender').value.trim(),
         principalAmount: parseFloat(document.getElementById('bloan-principal').value),
         interestRatePercent: parseFloat(document.getElementById('bloan-rate').value) || 0,
         startDate: document.getElementById('bloan-date').value,
         vehicleId: vehVal ? parseInt(vehVal) : null,
-        paymentMethod: document.getElementById('bloan-method').value,
+        paymentMethod: methodVal,
+        paidDirectlyToVehicleAsset,
+        debitAccountCode,
         notes: document.getElementById('bloan-notes').value.trim() || null
       };
-      const res = await fetch('/api/accounting/business-loans', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      await this.withIdempotentSubmit(e.target, async () => {
+        const res = await fetch('/api/accounting/business-loans', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { this.showToast('Loan Creation Blocked', data.error || 'Business loan creation failed.', 'danger'); return; }
+        document.getElementById('bloan-lender').value = '';
+        document.getElementById('bloan-principal').value = '';
+        this.closeModals();
+        this.showToast('Business loan created.', 'success');
+        await this.loadAccountingPage('accounting-bloans');
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { this.showToast(data.error || 'Business loan creation failed.', 'error'); return; }
-      document.getElementById('bloan-lender').value = '';
-      document.getElementById('bloan-principal').value = '';
-      this.closeModals();
-      this.showToast('Business loan created.', 'success');
-      await this.loadAccountingPage('accounting-bloans');
     },
 
     async submitBusinessLoanRepay(e) {
       e.preventDefault();
+      const businessLoanId = parseInt(document.getElementById('bloan-repay-id').value);
+      if (!businessLoanId) {
+        this.showToast('There is no pending active business or vehicle loan selected to repay.', 'error');
+        return;
+      }
+      const sel = document.getElementById('bloan-repay-method');
+      const sourceAccountCode = sel?.value || '';
+      if (!sourceAccountCode) {
+        this.showToast('Validation', 'Please select a Paid From account (Cash - 1010, Bank - 1020, or M-Pesa - 1030).', 'danger');
+        return;
+      }
+      const paymentMethod = sel?.options?.[sel.selectedIndex]?.getAttribute('data-method') || 'Bank';
+      const principalPaid = parseFloat(document.getElementById('bloan-repay-principal').value) || 0;
+      const interestPaid = parseFloat(document.getElementById('bloan-repay-interest').value) || 0;
+      const check = this.updateBusinessLoanFundingWarning();
+      let allowOverdraft = !!document.getElementById('bloan-allow-overdraft')?.checked;
+
+      if (check.insufficient && !allowOverdraft) {
+        const confirmed = confirm(`Insufficient balance in ${check.name} (${this.fmtKes(check.available)}) to pay ${this.fmtKes(principalPaid + interestPaid)}.\n\nDo you want to proceed and allow an overdraft/shortfall from this account?`);
+        if (!confirmed) return;
+        allowOverdraft = true;
+      }
+
       const payload = {
-        businessLoanId: parseInt(document.getElementById('bloan-repay-id').value),
-        principalPaid: parseFloat(document.getElementById('bloan-repay-principal').value),
-        interestPaid: parseFloat(document.getElementById('bloan-repay-interest').value) || 0,
+        businessLoanId,
+        principalPaid,
+        interestPaid,
         paymentDate: document.getElementById('bloan-repay-date').value,
-        paymentMethod: document.getElementById('bloan-repay-method').value,
+        paymentMethod,
+        sourceAccountCode,
+        allowOverdraft,
         reference: document.getElementById('bloan-repay-notes').value.trim() || null
       };
-      const res = await fetch('/api/accounting/business-loans/repay', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      await this.withIdempotentSubmit(e.target, async () => {
+        const res = await fetch('/api/accounting/business-loans/repay', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { this.showToast(data.error || data.message || 'Business loan repayment failed.', 'error'); return; }
+        document.getElementById('bloan-repay-principal').value = '';
+        if (document.getElementById('bloan-allow-overdraft')) document.getElementById('bloan-allow-overdraft').checked = false;
+        this.closeModals();
+        this.showToast('Business loan repayment recorded.', 'success');
+        await this.loadAccountingPage('accounting-bloans');
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { this.showToast(data.error || 'Business loan repayment failed.', 'error'); return; }
-      document.getElementById('bloan-repay-principal').value = '';
-      this.closeModals();
-      this.showToast('Business loan repayment recorded.', 'success');
-      await this.loadAccountingPage('accounting-bloans');
     },
 
     async submitFixedAsset(e) {
@@ -11977,7 +12677,7 @@
     },
 
     // Unified Phase 3 Accounting Page Loader
-    async loadAccountingPage(section, page = 1) {
+    async loadAccountingPage(section, page = 1, periodId = null) {
       this._initDateRange();
       this.applyAccountingPermissions();
       await this._ensureAccountingDropdowns();
@@ -12024,7 +12724,7 @@
           <div class="kpi-card" style="border-top:3px solid #F59E0B;"><span class="kpi-title">Still Owed (1130)</span><div class="kpi-value" style="color:#F59E0B;">KES ${this.fmtKes(totBal)}</div><small style="color:var(--text-muted);">Outstanding driver loans</small></div>
         `;
         const repaySel = document.getElementById('dloan-repay-id');
-        if (repaySel) repaySel.innerHTML = loans.filter(l => Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0).map(l => `<option value="${l.id}">#${l.id} — ${this.escapeHtml(l.driverName)} (Bal: ${this.fmtKes(l.outstandingPrincipal ?? l.outstandingBalance ?? 0)})</option>`).join('') || '<option value="">No active loans</option>';
+        if (repaySel) repaySel.innerHTML = loans.filter(l => (l.status === 'Active' || l.status === 1 || l.status === undefined) && Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0).map(l => `<option value="${l.id}">#${l.id} — ${this.escapeHtml(l.driverName)} (Bal: ${this.fmtKes(l.outstandingPrincipal ?? l.outstandingBalance ?? 0)})</option>`).join('') || '<option value="">No pending active loans</option>';
         document.getElementById('acct-dloans-body').innerHTML = loans.length ? loans.map(l => {
           const p = Number(l.principalAmount || 0), out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0);
           return `<tr><td>#${l.id}</td><td>${this.escapeHtml(l.driverName)}</td><td>${(l.disbursementDate || '').slice(0, 10)}</td><td class="num">${this.fmtKes(p)}</td><td class="num">${this.fmtKes(p - out)}</td><td class="num"><strong>${this.fmtKes(out)}</strong></td><td>${this.escapeHtml(String(l.status))}</td><td>${canEdit && out > 0 ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.openModal('modal-subledger-dloan-repay');document.getElementById('dloan-repay-id').value='${l.id}';">Repay</button>` : '-'}</td></tr>`;
@@ -12041,7 +12741,7 @@
           <div class="kpi-card" style="border-top:3px solid #EF4444;"><span class="kpi-title">Outstanding Debt (2210)</span><div class="kpi-value" style="color:#EF4444;">KES ${this.fmtKes(totBal)}</div><small style="color:var(--text-muted);">Remaining business loans</small></div>
         `;
         const repaySel = document.getElementById('bloan-repay-id');
-        if (repaySel) repaySel.innerHTML = loans.filter(l => Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0).map(l => `<option value="${l.id}">#${l.id} — ${this.escapeHtml(l.lenderName)} (Bal: ${this.fmtKes(l.outstandingPrincipal ?? l.outstandingBalance ?? 0)})</option>`).join('') || '<option value="">No active loans</option>';
+        if (repaySel) repaySel.innerHTML = loans.filter(l => (l.status === 'Active' || l.status === 1 || l.status === undefined) && Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0).map(l => `<option value="${l.id}">#${l.id} — ${this.escapeHtml(l.lenderName)} (Bal: ${this.fmtKes(l.outstandingPrincipal ?? l.outstandingBalance ?? 0)})</option>`).join('') || '<option value="">No pending active loans</option>';
         document.getElementById('acct-bloans-body').innerHTML = loans.length ? loans.map(l => {
           const p = Number(l.principalAmount || 0), out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0);
           return `<tr><td>#${l.id}</td><td>${this.escapeHtml(l.lenderName)}</td><td>${l.vehicleId ? ('Vehicle #' + l.vehicleId) : 'General Fleet'}</td><td>${(l.startDate || '').slice(0, 10)}</td><td class="num">${this.fmtKes(p)}</td><td class="num">${this.fmtKes(p - out)}</td><td class="num"><strong>${this.fmtKes(out)}</strong></td><td>${this.escapeHtml(String(l.status))}</td><td>${canEdit && out > 0 ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.openModal('modal-subledger-bloan-repay');document.getElementById('bloan-repay-id').value='${l.id}';">Repay</button>` : '-'}</td></tr>`;
@@ -12182,19 +12882,27 @@
           `<tr><td>${this.escapeHtml(r.subledgerName)}</td><td><a href="#" onclick="event.preventDefault();FleetLedger.drillDownToGl('${r.accountCode}')">${this.escapeHtml(r.accountCode)}</a></td><td class="num">${this.fmtKes(r.expectedSubledgerBalance)}</td><td class="num">${this.fmtKes(r.generalLedgerBalance)}</td><td class="num">${this.fmtKes(r.difference)}</td><td><span class="badge ${r.isReconciled ? 'badge-success' : 'badge-danger'}">${r.isReconciled ? 'Matched' : 'Mismatch'}</span></td></tr>`
         ).join('');
       } else if (section === 'accounting-periods') {
-        await this.loadMonthEndWorkflow();
         const res = await fetch('/api/accounting/periods');
         const rows = res.ok ? await res.json() : [];
+        await this.loadMonthEndWorkflow(periodId || null, rows);
         document.getElementById('acct-periods-body').innerHTML = rows.map(p => {
           const isClosed = p.status === 'Closed' || p.status === 2;
           const act = !canEdit ? '-' : (isClosed
             ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.reopenAccountingPeriod(${p.id})">Reopen</button>`
-            : `<button class="btn btn-primary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.closeAccountingPeriod(${p.id})">Close Period</button>`);
+            : `<div style="display:inline-flex; gap:6px; flex-wrap:wrap;">
+                         <button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.loadMonthEndWorkflow(${p.id})">Checklist</button>
+                         <button class="btn btn-primary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.closeAccountingPeriod(${p.id}, this)">Close Period</button>
+                       </div>`);
           return `<tr><td><strong>${this.escapeHtml(p.name)}</strong> (${this.escapeHtml(p.periodCode)})</td><td>${(p.startDate || '').slice(0, 10)} to ${(p.endDate || '').slice(0, 10)}</td><td><span class="badge ${isClosed ? 'badge-secondary' : 'badge-success'}">${isClosed ? 'Closed' : 'Open'}</span></td><td>${act}</td></tr>`;
         }).join('');
       }
     }
   });
+
+  // Global Administration convenience aliases
+  window.loadRolesMatrix = () => window.FleetLedger.loadRolesMatrix();
+  window.saveRolesMatrix = () => window.FleetLedger.saveRolesMatrix();
+  window.resetRolesMatrix = () => window.FleetLedger.resetRolesMatrix();
 
   // Launch on DOM ready
   document.addEventListener('DOMContentLoaded', () => {

@@ -47,6 +47,8 @@ public class BackupManifestDto
 public class RestoreBackupRequestDto
 {
     public string BackupFilePath { get; set; } = string.Empty;
+    public string? FileName { get; set; }
+    public string? ConfirmationPhrase { get; set; }
     public string? DecryptionPassword { get; set; }
     public bool CreateSafetySnapshot { get; set; } = true;
     public string RestoredBy { get; set; } = "Owner";

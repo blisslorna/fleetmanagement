@@ -11,6 +11,8 @@ public class AuditFilterDto
     public string? PerformedBy { get; set; }
     public string? SearchTerm { get; set; }
     public string? Outcome { get; set; }
+    public string? Category { get; set; }
+    public string? Severity { get; set; }
     public int PageNumber { get; set; } = 1;
     public int PageSize { get; set; } = 50;
 }
@@ -24,6 +26,10 @@ public class AuditLogEntryDto
     public string Entity { get; set; } = string.Empty;
     public string? EntityId { get; set; }
     public string PerformedBy { get; set; } = "Owner";
+    public string ActorRole { get; set; } = "-";
+    public string Source { get; set; } = "Web / API";
+    public string Category { get; set; } = "System & Backups";
+    public string Severity { get; set; } = "Info";
     public string? Description { get; set; }
     public string? PreviousValue { get; set; }
     public string? NewValue { get; set; }

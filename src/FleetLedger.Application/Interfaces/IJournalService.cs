@@ -45,6 +45,7 @@ public interface IJournalService
         int? vehicleId = null);
 
     Task<MonthEndStatusDto> GetMonthEndStatusAsync(DateTime? asOfDate = null);
+    Task<MonthEndChecklistDto> GetMonthEndChecklistAsync(int? periodId = null);
 
     Task<Result<GeneralLedgerReportDto>> GetGeneralLedgerAsync(
         string accountCode,
@@ -61,6 +62,7 @@ public interface IJournalService
     Task<IReadOnlyList<AccountingPeriodDto>> GetAccountingPeriodsAsync();
     Task<Result<AccountingPeriodDto>> CreateAccountingPeriodAsync(CreateAccountingPeriodRequestDto request, string actor = "Owner");
     Task<Result<AccountingPeriodDto>> CloseAccountingPeriodAsync(int periodId, string actor = "Owner");
+    Task<Result<AccountingPeriodDto>> CloseAccountingPeriodAsync(int periodId, string actor, bool enforceChecklist, bool allowOverride = false, string? overrideReason = null);
     Task<Result<AccountingPeriodDto>> ReopenAccountingPeriodAsync(int periodId, string reason, string actor = "Owner");
 
     Task<HistoricalInitializationPreviewDto> GetHistoricalInitializationPreviewAsync();

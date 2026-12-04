@@ -1,11 +1,15 @@
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("financial.maintenance_view", "financial.maintenance")]
 [Route("api/[controller]")]
 public class MaintenanceController(IMaintenanceService maintenanceService) : ControllerBase
 {
@@ -27,6 +31,7 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
     }
 
     [HttpPost]
+    [RequirePermission("financial.maintenance")]
     public async Task<IActionResult> Create([FromBody] CreateMaintenanceDto dto)
     {
         var record = await _maintenanceService.CreateMaintenanceAsync(dto);

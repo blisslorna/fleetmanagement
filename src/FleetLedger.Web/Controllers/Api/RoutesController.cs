@@ -1,11 +1,15 @@
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("fleet.view", "fleet.manage")]
 [Route("api/[controller]")]
 public class RoutesController(IRouteService routeService) : ControllerBase
 {
@@ -19,6 +23,7 @@ public class RoutesController(IRouteService routeService) : ControllerBase
     }
 
     [HttpPost]
+    [RequirePermission("fleet.manage")]
     public async Task<IActionResult> CreateRoute([FromBody] CreateRouteDto dto)
     {
         var result = await _routeService.CreateRouteAsync(dto);

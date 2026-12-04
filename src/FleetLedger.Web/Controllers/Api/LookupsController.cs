@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
@@ -31,6 +32,7 @@ public class LookupsController(IFleetLookupService lookupService) : ControllerBa
 
     [HttpPost]
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("fleet.manage", "admin.settings")]
     public async Task<IActionResult> Create([FromBody] CreateFleetLookupItemDto dto)
     {
         string user = User.Identity?.Name ?? "Admin";
@@ -43,6 +45,7 @@ public class LookupsController(IFleetLookupService lookupService) : ControllerBa
 
     [HttpPut("{id}")]
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("fleet.manage", "admin.settings")]
     public async Task<IActionResult> Update(int id, [FromBody] UpdateFleetLookupItemDto dto)
     {
         if (id != dto.Id)
@@ -58,6 +61,7 @@ public class LookupsController(IFleetLookupService lookupService) : ControllerBa
 
     [HttpPost("{id}/toggle-status")]
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("fleet.manage", "admin.settings")]
     public async Task<IActionResult> ToggleStatus(int id)
     {
         string user = User.Identity?.Name ?? "Admin";
@@ -70,6 +74,7 @@ public class LookupsController(IFleetLookupService lookupService) : ControllerBa
 
     [HttpDelete("{id}")]
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("fleet.manage", "admin.settings")]
     public async Task<IActionResult> Delete(int id)
     {
         string user = User.Identity?.Name ?? "Admin";

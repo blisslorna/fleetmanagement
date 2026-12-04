@@ -1,15 +1,19 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("dashboard.view")]
 [Route("api/[controller]")]
 public class DashboardController(IDashboardService dashboardService, FleetLedgerDbContext dbContext) : ControllerBase
 {

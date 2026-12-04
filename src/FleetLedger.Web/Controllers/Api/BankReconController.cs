@@ -13,10 +13,13 @@ using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Entities;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("financial.view", "financial.reconcile")]
 [Route("api/bank-recon")]
 public class BankReconController(
     IBankReconciliationService reconService,
@@ -65,6 +68,7 @@ public class BankReconController(
     }
 
     [HttpPost("confirm/{id}")]
+    [RequirePermission("financial.reconcile")]
     public async Task<IActionResult> Confirm(int id)
     {
         try
@@ -79,6 +83,7 @@ public class BankReconController(
     }
 
     [HttpPost("manual-correction")]
+    [RequirePermission("financial.reconcile")]
     public async Task<IActionResult> ApplyCorrection([FromBody] ManualCorrectionDto dto)
     {
         try
@@ -93,6 +98,7 @@ public class BankReconController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("financial.reconcile")]
     [HttpPost("route-deposit")]
     public async Task<IActionResult> RouteDeposit([FromBody] RouteBankDepositDto dto)
     {
@@ -109,6 +115,7 @@ public class BankReconController(
     }
 
     [HttpPost("api-payment")]
+    [RequirePermission("financial.reconcile")]
     public async Task<IActionResult> ProcessApiPayment([FromBody] IncomingBankPaymentRequest request)
     {
         try
@@ -123,6 +130,7 @@ public class BankReconController(
     }
 
     [HttpPost("manual-receipt")]
+    [RequirePermission("financial.reconcile", "financial.remittance")]
     public async Task<IActionResult> RecordManualReceipt([FromBody] ManualCashMpesaReceiptDto dto)
     {
         try

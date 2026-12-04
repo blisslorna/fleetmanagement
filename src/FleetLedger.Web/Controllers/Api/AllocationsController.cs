@@ -1,14 +1,18 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("financial.view", "financial.remittance")]
 [Route("api/[controller]")]
 public class AllocationsController(IPaymentAllocationService allocationService, FleetLedgerDbContext dbContext) : ControllerBase
 {
@@ -107,6 +111,7 @@ public class AllocationsController(IPaymentAllocationService allocationService, 
     }
 
     [HttpPost]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> Allocate([FromBody] ManualAllocationRequest request)
     {
         var result = await _allocationService.AllocatePaymentAsync(request.PaymentId, request.DailyRemittanceId, request.Amount, request.Notes);
@@ -123,6 +128,7 @@ public class AllocationsController(IPaymentAllocationService allocationService, 
     }
 
     [HttpPost("specific-date")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> AllocateSpecificDate([FromBody] SpecificDateAllocationRequestDto request)
     {
         var result = await _allocationService.AllocateSpecificDateAsync(request);
@@ -131,6 +137,7 @@ public class AllocationsController(IPaymentAllocationService allocationService, 
     }
 
     [HttpPost("fifo")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> AllocateFifo([FromBody] FifoAllocationRequestDto request)
     {
         var result = await _allocationService.AllocateFifoAsync(request);
@@ -139,6 +146,7 @@ public class AllocationsController(IPaymentAllocationService allocationService, 
     }
 
     [HttpPost("{id}/reallocate-date")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> ReallocateDate(int id, [FromBody] ReallocateDateRequest request)
     {
         var result = await _allocationService.ReallocatePaymentDateAsync(id, request.TargetDate, request.Reason);

@@ -1,13 +1,17 @@
 using System;
 using System.IO;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("financial.export_reports", "financial.view", "accounting.view")]
 [Route("api/[controller]")]
 public class ReportsController(IReportService reportService) : ControllerBase
 {
@@ -44,6 +48,7 @@ public class ReportsController(IReportService reportService) : ControllerBase
     }
 
     [HttpPost("export")]
+    [RequirePermission("financial.export_reports")]
     public async Task<IActionResult> ExportReport([FromBody] ExportRequestDto request)
     {
         var exportResult = await _reportService.ExportReportAsync(request);

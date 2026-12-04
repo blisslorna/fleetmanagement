@@ -6,11 +6,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
 [Authorize]
+[RequirePermission("financial.view", "financial.void_expense", "financial.reverse_allocation")]
 [Route("api/[controller]")]
 public class RefundsController(FleetLedgerDbContext dbContext) : ControllerBase
 {

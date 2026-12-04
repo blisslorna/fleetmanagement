@@ -8,11 +8,13 @@ using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
 [Authorize]
+[RequirePermission("financial.view", "financial.remittance")]
 [Route("api/[controller]")]
 public class PrepaymentsController(
     IVehiclePrepaymentService prepaymentService,
@@ -35,6 +37,7 @@ public class PrepaymentsController(
     }
 
     [HttpPost]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> CreateFromPayment([FromBody] CreatePrepaymentRequestDto request)
     {
         string actor = User?.Identity?.Name ?? "Owner";
@@ -47,6 +50,7 @@ public class PrepaymentsController(
     }
 
     [HttpPost("allocate")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> Allocate([FromBody] AllocatePrepaymentRequestDto request)
     {
         string actor = User?.Identity?.Name ?? "Owner";
@@ -55,6 +59,7 @@ public class PrepaymentsController(
     }
 
     [HttpPost("mature")]
+    [RequirePermission("financial.remittance", "accounting.manage")]
     public async Task<IActionResult> Mature([FromQuery] int? vehicleId = null)
     {
         string actor = User?.Identity?.Name ?? "Owner";
@@ -63,6 +68,7 @@ public class PrepaymentsController(
     }
 
     [HttpPost("refund")]
+    [RequirePermission("financial.void_expense", "financial.reverse_allocation")]
     public async Task<IActionResult> Refund([FromBody] RefundPrepaymentRequestDto request)
     {
         string actor = User?.Identity?.Name ?? "Owner";
@@ -73,6 +79,7 @@ public class PrepaymentsController(
     public record ConfirmSurplusRequest(int PaymentId, decimal Amount, DateTime NextOperatingDate);
 
     [HttpPost("confirm-surplus")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> ConfirmSurplusToTomorrow([FromBody] ConfirmSurplusRequest request)
     {
         if (request.Amount <= 0m)

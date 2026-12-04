@@ -107,11 +107,11 @@
             <svg class="chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
           </button>
           <div class="nav-children">
-            <button class="nav-sub-item" data-section="users" data-accounting-deep="true">User Management</button>
-            <button class="nav-sub-item" data-section="roles" data-accounting-deep="true">Roles &amp; Permissions</button>
-            <button class="nav-sub-item" data-section="audit">Audit Management</button>
-            <button class="nav-sub-item" data-section="settings">System Settings</button>
-            <button class="nav-sub-item" data-section="backups" data-accounting-deep="true">Backup &amp; Recovery</button>
+            <button class="nav-sub-item" data-section="users" data-perm-any="admin.users_view,admin.users">User Management</button>
+            <button class="nav-sub-item" data-section="roles" data-perm-any="admin.roles_view,admin.roles">Roles &amp; Permissions</button>
+            <button class="nav-sub-item" data-section="audit" data-perm-any="admin.audit,admin.audit_export">Audit Management</button>
+            <button class="nav-sub-item" data-section="settings" data-perm-any="admin.settings_view,admin.settings">System Settings</button>
+            <button class="nav-sub-item" data-section="backups" data-owner-only="true" data-perm-any="admin.backups">Backup &amp; Recovery</button>
           </div>
         </div>
         <div id="sidebar-full-accounting-toggle-wrap" style="display:none; padding:10px 14px; border-top:1px solid var(--border-color); margin-top:8px;">

@@ -243,7 +243,7 @@ public partial class BankReconciliationService(
 
         if (!explicitPurpose.HasValue && !string.IsNullOrWhiteSpace(request.PhoneNumber))
         {
-            string digits = new string(request.PhoneNumber.Where(char.IsDigit).ToArray());
+            string digits = new([.. request.PhoneNumber.Where(char.IsDigit)]);
             string tail = digits.Length >= 9 ? digits[^9..] : digits;
             if (tail.Length >= 9)
             {
@@ -1595,7 +1595,7 @@ public partial class BankReconciliationService(
                     {
                         int? loanId = split.DriverLoanId ?? dto.DriverLoanId;
                         if (!loanId.HasValue)
-                            throw new InvalidOperationException("Active Driver Loan is required for the Loan Repayment split.");
+                            throw new InvalidOperationException("No pending active driver loan is selected for the Loan Repayment split.");
                         decimal pPaid = split.PrincipalPaid ?? split.Amount;
                         decimal iPaid = split.InterestPaid ?? 0m;
                         var lRes = await _subledgerService.RecordDriverLoanRepaymentAsync(new DriverLoanRepaymentRequestDto(
@@ -1604,7 +1604,8 @@ public partial class BankReconciliationService(
                             InterestPaid: iPaid,
                             PaymentDate: bankTx.TransactionDate.Date,
                             PaymentMethod: paymentMethod,
-                            Reference: $"{bankTx.ExternalTransactionReference}-L"), dto.OverriddenBy);
+                            Reference: $"{bankTx.ExternalTransactionReference}-L",
+                            ExpectedDriverId: drvId), dto.OverriddenBy);
                         if (!lRes.IsSuccess)
                             throw new InvalidOperationException(lRes.ErrorMessage ?? "Split loan repayment failed.");
                         summaries.Add($"Loan Repay KES {split.Amount:N2}");
@@ -1820,10 +1821,12 @@ public partial class BankReconciliationService(
             if (dto.Purpose == BankDepositPurpose.DriverLoanRepayment)
             {
                 if (!dto.DriverLoanId.HasValue)
-                    throw new InvalidOperationException("An active Driver Loan must be selected for a Driver Loan Repayment.");
+                    throw new InvalidOperationException("No pending active driver loan is selected for this Driver Loan Repayment.");
 
                 decimal principalPaid = dto.PrincipalPaid ?? bankTx.Amount;
                 decimal interestPaid = dto.InterestPaid ?? 0m;
+                if (principalPaid < 0m || interestPaid < 0m)
+                    throw new InvalidOperationException("Principal and interest paid cannot be negative.");
                 if (principalPaid + interestPaid != bankTx.Amount)
                     throw new InvalidOperationException($"Principal (KES {principalPaid:N2}) + Interest (KES {interestPaid:N2}) must equal deposit amount (KES {bankTx.Amount:N2}).");
 
@@ -1833,7 +1836,8 @@ public partial class BankReconciliationService(
                     InterestPaid: interestPaid,
                     PaymentDate: bankTx.TransactionDate.Date,
                     PaymentMethod: paymentMethod,
-                    Reference: bankTx.ExternalTransactionReference),
+                    Reference: bankTx.ExternalTransactionReference,
+                    ExpectedDriverId: dto.DriverId),
                     dto.OverriddenBy);
 
                 if (!loanRes.IsSuccess)
@@ -1944,10 +1948,12 @@ public partial class BankReconciliationService(
             if (dto.Purpose == BankDepositPurpose.BusinessLoanRepayment)
             {
                 if (!dto.BusinessLoanId.HasValue)
-                    throw new InvalidOperationException("A Business Loan must be selected for a Business Loan Repayment.");
+                    throw new InvalidOperationException("No pending active business or vehicle loan is selected for this repayment.");
 
                 decimal principalPaid = dto.PrincipalPaid ?? bankTx.Amount;
                 decimal interestPaid = dto.InterestPaid ?? 0m;
+                if (principalPaid < 0m || interestPaid < 0m)
+                    throw new InvalidOperationException("Principal and interest paid cannot be negative.");
                 if (principalPaid + interestPaid != bankTx.Amount)
                     throw new InvalidOperationException($"Principal (KES {principalPaid:N2}) + Interest (KES {interestPaid:N2}) must equal transaction amount (KES {bankTx.Amount:N2}).");
 
@@ -1957,7 +1963,8 @@ public partial class BankReconciliationService(
                     InterestPaid: interestPaid,
                     PaymentDate: bankTx.TransactionDate.Date,
                     PaymentMethod: paymentMethod,
-                    Reference: bankTx.ExternalTransactionReference),
+                    Reference: bankTx.ExternalTransactionReference,
+                    ExpectedVehicleId: dto.VehicleId),
                     dto.OverriddenBy);
 
                 if (!loanRes.IsSuccess)
@@ -2163,7 +2170,7 @@ public partial class BankReconciliationService(
             .AsNoTracking()
             .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed && txDate >= p.StartDate.Date && txDate <= p.EndDate.Date, cancellationToken);
 
-        bool hasAllocations = bankTx.Payment != null && (bankTx.Payment.Allocations.Any() ||
+        bool hasAllocations = bankTx.Payment != null && (bankTx.Payment.Allocations.Count > 0 ||
             bankTx.Status == BankTransactionStatus.AutoReconciled ||
             bankTx.Status == BankTransactionStatus.ManuallyReconciled ||
             bankTx.Status == BankTransactionStatus.Confirmed);

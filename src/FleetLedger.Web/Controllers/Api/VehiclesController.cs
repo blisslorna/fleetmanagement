@@ -2,16 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("fleet.view", "fleet.manage")]
 [Route("api/[controller]")]
 public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbContext dbContext) : ControllerBase
 {
@@ -78,6 +82,7 @@ public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbCon
     }
 
     [HttpPost]
+    [RequirePermission("fleet.manage")]
     public async Task<IActionResult> CreateVehicle([FromBody] CreateVehicleDto dto)
     {
         var result = await _vehicleService.CreateVehicleAsync(dto);
@@ -86,6 +91,7 @@ public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbCon
     }
 
     [HttpPut("{id}")]
+    [RequirePermission("fleet.manage")]
     public async Task<IActionResult> UpdateVehicle(int id, [FromBody] UpdateVehicleDto dto)
     {
         if (id != dto.Id) return BadRequest(new { message = "Vehicle ID mismatch." });
@@ -104,6 +110,7 @@ public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbCon
     }
 
     [HttpPost("{id}/status")]
+    [RequirePermission("fleet.manage")]
     public async Task<IActionResult> ChangeStatus(int id, [FromBody] VehicleStatusChangeDto dto)
     {
         if (id != dto.VehicleId) return BadRequest(new { message = "Vehicle ID mismatch." });
@@ -113,6 +120,7 @@ public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbCon
     }
 
     [HttpDelete("{id}")]
+    [RequirePermission("fleet.manage")]
     public async Task<IActionResult> DeleteVehicle(int id)
     {
         var result = await _vehicleService.DeleteVehicleAsync(id);
@@ -148,6 +156,7 @@ public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbCon
     }
 
     [HttpPost("{id}/mileage-logs")]
+    [RequirePermission("fleet.manage", "fleet.shifts")]
     public async Task<IActionResult> CreateMileageLog(int id, [FromBody] CreateVehicleMileageLogRequest request)
     {
         var vehicle = await _dbContext.Vehicles.FirstOrDefaultAsync(v => v.Id == id);

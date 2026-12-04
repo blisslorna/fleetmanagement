@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FleetLedger.Application.DTOs;
@@ -10,10 +11,13 @@ using FleetLedger.Domain.Common;
 using FleetLedger.Domain.Entities;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("fleet.view", "drivers.view", "fleet.shifts")]
 [Route("api/[controller]")]
 public class ShiftsController(
     FleetLedgerDbContext dbContext,
@@ -274,6 +278,7 @@ public class ShiftsController(
     }
 
     [HttpPost]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> CreateShift([FromBody] CreateOrUpdateShiftDto dto)
     {
         var targetDate = dto.OperatingDate.Date;
@@ -403,6 +408,7 @@ public class ShiftsController(
     }
 
     [HttpPut("{id}")]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> UpdateShift(int id, [FromBody] CreateOrUpdateShiftDto dto)
     {
         var shift = await _dbContext.DailyRemittanceDriverShifts
@@ -474,6 +480,7 @@ public class ShiftsController(
     }
 
     [HttpPost("{id}/day-off")]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> MarkDayOff(int id, [FromBody] DayOffRequestDto? req)
     {
         var shift = await _dbContext.DailyRemittanceDriverShifts
@@ -526,6 +533,7 @@ public class ShiftsController(
 
     [HttpPost("{id}/cancel")]
     [HttpDelete("{id}")]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> CancelShift(int id, [FromBody] CancelShiftRequestDto? req)
     {
         var shift = await _dbContext.DailyRemittanceDriverShifts
@@ -973,6 +981,7 @@ public class ShiftsController(
     }
 
     [HttpPut("driver/{driverId}/routine-day-off")]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> UpdateRoutineDayOff(int driverId, [FromBody] UpdateRoutineDayOffDto dto)
     {
         var driver = await _dbContext.Drivers.FindAsync(driverId);
@@ -1002,6 +1011,7 @@ public class ShiftsController(
     }
 
     [HttpPost("driver/{driverId}/swap-day-off")]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> SwapDayOff(int driverId, [FromBody] SwapDayOffDto dto)
     {
         var driver = await _dbContext.Drivers.FindAsync(driverId);
@@ -1084,6 +1094,7 @@ public class ShiftsController(
     }
 
     [HttpPost("driver/{driverId}/adhoc-day-off")]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> GrantAdHocDayOff(int driverId, [FromBody] AdHocDayOffDto dto)
     {
         var driver = await _dbContext.Drivers.FindAsync(driverId);
@@ -1163,6 +1174,7 @@ public class ShiftsController(
     }
 
     [HttpPost("driver/{driverId}/cancel-day-off")]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> CancelDayOff(int driverId, [FromBody] CancelDayOffDto dto)
     {
         var driver = await _dbContext.Drivers.FindAsync(driverId);
@@ -1344,6 +1356,7 @@ public class ShiftsController(
     }
 
     [HttpPost("vehicle-occurrence")]
+    [RequirePermission("fleet.shifts", "fleet.manage")]
     public async Task<IActionResult> LogVehicleOccurrence([FromBody] LogVehicleOccurrenceDto dto)
     {
         var vehicle = await _dbContext.Vehicles
@@ -1483,6 +1496,7 @@ public class ShiftsController(
     }
 
     [HttpPost("vehicle-occurrence/restore")]
+    [RequirePermission("fleet.shifts", "fleet.manage")]
     public async Task<IActionResult> RestoreVehicleOccurrence([FromBody] RestoreVehicleOccurrenceDto dto)
     {
         var targetIds = new List<int>();
@@ -1672,6 +1686,7 @@ public class ShiftsController(
     }
 
     [HttpPost("public-holidays")]
+    [RequirePermission("fleet.shifts", "fleet.manage")]
     public async Task<IActionResult> CreatePublicHoliday([FromBody] CreatePublicHolidayDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.Name))
@@ -1726,6 +1741,7 @@ public class ShiftsController(
     }
 
     [HttpDelete("public-holidays/{id:int}")]
+    [RequirePermission("fleet.shifts", "fleet.manage")]
     public async Task<IActionResult> DeletePublicHoliday(int id)
     {
         var holiday = await _dbContext.PublicHolidays.FindAsync(id);

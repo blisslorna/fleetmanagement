@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -10,10 +11,13 @@ using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("drivers.view", "drivers.manage")]
 [Route("api/[controller]")]
 public class DriversController(
     IDriverService driverService,
@@ -78,6 +82,7 @@ public class DriversController(
     }
 
     [HttpPost("{id}/status")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> ChangeStatus(int id, [FromBody] ChangeDriverStatusDto dto)
     {
         if (id != dto.DriverId) return BadRequest(new { message = "Driver ID mismatch." });
@@ -87,6 +92,7 @@ public class DriversController(
     }
 
     [HttpDelete("{id}")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> DeleteDriver(int id)
     {
         var result = await _driverService.DeleteDriverAsync(id);
@@ -95,6 +101,7 @@ public class DriversController(
     }
 
     [HttpPost]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> CreateDriver([FromBody] CreateDriverDto dto)
     {
         var result = await _driverService.CreateDriverAsync(dto);
@@ -103,6 +110,7 @@ public class DriversController(
     }
 
     [HttpPut("{id}")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> UpdateDriver(int id, [FromBody] UpdateDriverDto dto)
     {
         if (id != dto.Id) return BadRequest(new { message = "Driver ID mismatch." });
@@ -116,6 +124,7 @@ public class DriversController(
         => Ok(await _driverService.GetDriverRoutesAsync(id));
 
     [HttpPost("{id}/assign-route")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> AssignDriverRoute(int id, [FromBody] AssignDriverRouteDto dto)
     {
         var actor = User?.Identity?.Name ?? "Owner";
@@ -128,6 +137,7 @@ public class DriversController(
         => Ok(await _driverService.GetDriverIncidentsAsync(id));
 
     [HttpPost("{id}/incidents")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> CreateDriverIncident(int id, [FromBody] CreateDriverIncidentDto dto)
     {
         var actor = User?.Identity?.Name ?? dto.CreatedBy ?? "Owner";
@@ -136,6 +146,7 @@ public class DriversController(
     }
 
     [HttpPatch("{id}/incidents/{incidentId}/resolve")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> ResolveDriverIncident(int id, int incidentId, [FromBody] ResolveDriverIncidentDto dto)
     {
         var result = await _driverService.ResolveDriverIncidentAsync(id, incidentId, dto);
@@ -173,6 +184,7 @@ public class DriversController(
     }
 
     [HttpPost("{id}/aliases")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> AddAlias(int id, [FromBody] AddAliasRequest request)
     {
         var result = await _driverService.AddAliasAsync(id, request.RecognizedName, request.IsPrimary);
@@ -201,6 +213,7 @@ public class DriversController(
     }
 
     [HttpPut("aliases/{aliasId}")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> UpdateAlias(int aliasId, [FromBody] UpdateAliasRequest request)
     {
         var result = await _driverService.UpdateAliasAsync(aliasId, request.DriverId, request.RecognizedName, request.IsPrimary);
@@ -209,6 +222,7 @@ public class DriversController(
     }
 
     [HttpDelete("aliases/{aliasId}")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> RemoveAlias(int aliasId)
     {
         var result = await _driverService.RemoveAliasAsync(aliasId);
@@ -217,6 +231,7 @@ public class DriversController(
     }
 
     [HttpPost("{id}/photo")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> UploadPhoto(int id, [FromForm] IFormFile? photo)
     {
         if (photo == null || photo.Length == 0)
@@ -265,6 +280,7 @@ public class DriversController(
     }
 
     [HttpPost("{id}/compliance")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> AddCompliance(int id, [FromForm] AddComplianceRequest request)
     {
         var driver = await _dbContext.Drivers.FindAsync(id);
@@ -318,6 +334,7 @@ public class DriversController(
     }
 
     [HttpPut("{id}/compliance/{complianceId}")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> UpdateCompliance(int id, int complianceId, [FromForm] UpdateComplianceRequest request)
     {
         var record = await _dbContext.DriverComplianceRecords.FirstOrDefaultAsync(c => c.Id == complianceId && c.DriverId == id);
@@ -380,6 +397,7 @@ public class DriversController(
     }
 
     [HttpDelete("{id}/compliance/{complianceId}")]
+    [RequirePermission("drivers.manage")]
     public async Task<IActionResult> DeleteCompliance(int id, int complianceId)
     {
         var record = await _dbContext.DriverComplianceRecords.FirstOrDefaultAsync(c => c.Id == complianceId && c.DriverId == id);

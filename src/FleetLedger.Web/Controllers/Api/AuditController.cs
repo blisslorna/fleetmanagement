@@ -26,6 +26,12 @@ public class AuditController(
     private readonly IAuditService _auditService = auditService;
     private readonly FleetLedgerDbContext? _dbContext = dbContext;
     private readonly IBankReconciliationService? _reconService = reconService;
+    private static readonly JsonSerializerOptions _caseInsensitiveJsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    private static DateTime? NormalizeToDate(DateTime? dt)
+        => dt.HasValue && dt.Value.TimeOfDay == TimeSpan.Zero
+            ? dt.Value.Date.AddDays(1).AddTicks(-1)
+            : dt;
 
     [HttpGet]
     public async Task<IActionResult> GetLogs(
@@ -37,24 +43,32 @@ public class AuditController(
         [FromQuery] DateTime? fromDate = null,
         [FromQuery] DateTime? toDate = null,
         [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 50)
+        [FromQuery] int pageSize = 50,
+        [FromQuery] string? category = null,
+        [FromQuery] string? severity = null)
     {
+        string? role = User?.FindFirstValue(ClaimTypes.Role);
+        if (!string.IsNullOrWhiteSpace(role) && !RolePermissions.CanViewAudit(role))
+            return StatusCode(403, new { success = false, message = "You do not have permission to view the audit trail." });
+
         var filter = new AuditFilterDto
         {
             Action = action,
-            EntityType = entity,
-            PerformedBy = user,
+            EntityType = string.IsNullOrWhiteSpace(entity) ? null : entity.Trim(),
+            PerformedBy = string.IsNullOrWhiteSpace(user) ? null : user.Trim(),
             Outcome = outcome,
             SearchTerm = searchTerm,
-            FromDate = fromDate,
-            ToDate = toDate,
+            FromDate = fromDate?.Date,
+            ToDate = NormalizeToDate(toDate),
+            Category = string.IsNullOrWhiteSpace(category) ? null : category.Trim(),
+            Severity = string.IsNullOrWhiteSpace(severity) ? null : severity.Trim(),
             PageNumber = Math.Max(1, page),
             PageSize = Math.Clamp(pageSize, 1, 100)
         };
 
         var result = await _auditService.GetAuditLogsAsync(filter);
         return Ok(new PagedAuditResultDto(
-            result.Items.Select(RedactAuditItem).ToList(),
+            [.. result.Items.Select(RedactAuditItem)],
             result.PageNumber,
             result.PageSize,
             result.TotalCount,
@@ -131,7 +145,12 @@ public class AuditController(
         [FromQuery] string? entity = null,
         [FromQuery] string? user = null,
         [FromQuery] DateTime? fromDate = null,
-        [FromQuery] DateTime? toDate = null)
+        [FromQuery] DateTime? toDate = null,
+        [FromQuery] string? entityType = null,
+        [FromQuery] DateTime? dateFrom = null,
+        [FromQuery] DateTime? dateTo = null,
+        [FromQuery] string? category = null,
+        [FromQuery] string? severity = null)
     {
         string? role = User.FindFirstValue(ClaimTypes.Role);
         if (!RolePermissions.CanExportAudit(role))
@@ -148,14 +167,21 @@ public class AuditController(
             return StatusCode(403, new { message = "You do not have permission to export the audit trail." });
         }
 
+        string? resolvedEntity = !string.IsNullOrWhiteSpace(entity) ? entity.Trim() : entityType?.Trim();
+        string? resolvedUser = string.IsNullOrWhiteSpace(user) ? null : user.Trim();
+        DateTime? resolvedFrom = (fromDate ?? dateFrom)?.Date;
+        DateTime? resolvedTo = NormalizeToDate(toDate ?? dateTo);
+
         // Fetch logs with a bounded page size for export
         var filter = new AuditFilterDto
         {
             Action = action,
-            EntityType = entity,
-            PerformedBy = user,
-            FromDate = fromDate,
-            ToDate = toDate,
+            EntityType = resolvedEntity,
+            PerformedBy = resolvedUser,
+            FromDate = resolvedFrom,
+            ToDate = resolvedTo,
+            Category = string.IsNullOrWhiteSpace(category) ? null : category.Trim(),
+            Severity = string.IsNullOrWhiteSpace(severity) ? null : severity.Trim(),
             PageNumber = 1,
             PageSize = 10_000
         };
@@ -163,17 +189,21 @@ public class AuditController(
         var result = await _auditService.GetAuditLogsAsync(filter);
 
         var sb = new StringBuilder();
-        sb.AppendLine("Timestamp,Action,Entity Type,Entity ID,Performed By,Outcome,Description,Previous Value,New Value");
+        sb.AppendLine("Category,Severity,Timestamp,Action,Entity Type,Entity ID,Performed By,Actor Role,Source,Outcome,Description,Previous Value,New Value");
 
         foreach (var log in result.Items)
         {
             var redacted = RedactAuditItem(log);
             sb.AppendLine(string.Join(",",
+                $"\"{EscapeCsv(redacted.Category)}\"",
+                $"\"{EscapeCsv(redacted.Severity)}\"",
                 $"\"{redacted.Timestamp:yyyy-MM-dd HH:mm:ss}\"",
                 $"\"{EscapeCsv(redacted.Action)}\"",
                 $"\"{EscapeCsv(redacted.Entity)}\"",
                 $"\"{EscapeCsv(redacted.EntityId?.ToString() ?? "")}\"",
                 $"\"{EscapeCsv(redacted.PerformedBy)}\"",
+                $"\"{EscapeCsv(redacted.ActorRole)}\"",
+                $"\"{EscapeCsv(redacted.Source)}\"",
                 $"\"{EscapeCsv(redacted.Outcome)}\"",
                 $"\"{EscapeCsv(redacted.Description)}\"",
                 $"\"{EscapeCsv(redacted.PreviousValue)}\"",
@@ -205,6 +235,10 @@ public class AuditController(
             Entity = item.Entity,
             EntityId = item.EntityId,
             PerformedBy = item.PerformedBy,
+            ActorRole = item.ActorRole,
+            Source = item.Source,
+            Category = item.Category,
+            Severity = item.Severity,
             Description = RedactSecrets(item.Description),
             PreviousValue = RedactSecrets(item.PreviousValue),
             NewValue = RedactSecrets(item.NewValue),
@@ -229,12 +263,16 @@ public class AuditController(
         => (value ?? string.Empty).Replace("\"", "\"\"").Replace("\r", " ").Replace("\n", " ");
 
     [HttpGet("webhooks")]
-    [Authorize(Roles = "Owner,Admin,Accountant")]
+    [Authorize]
     public async Task<IActionResult> GetWebhookLogs(
         [FromQuery] string? outcome = null,
         [FromQuery] string? channel = null,
         [FromQuery] int limit = 100)
     {
+        string? role = User?.FindFirstValue(ClaimTypes.Role);
+        if (!string.IsNullOrWhiteSpace(role) && !RolePermissions.CanViewAudit(role))
+            return StatusCode(403, new { success = false, message = "You do not have permission to view webhook logs." });
+
         if (_dbContext == null) return Ok(Array.Empty<object>());
         var query = _dbContext.WebhookAuditLogs.AsNoTracking().AsQueryable();
         if (!string.IsNullOrWhiteSpace(outcome))
@@ -281,7 +319,7 @@ public class AuditController(
         {
             if (string.Equals(log.EventType, "Reversal", StringComparison.OrdinalIgnoreCase))
             {
-                var req = JsonSerializer.Deserialize<WebhookReversalRequestDto>(log.RawPayload, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var req = JsonSerializer.Deserialize<WebhookReversalRequestDto>(log.RawPayload, _caseInsensitiveJsonOptions);
                 if (req == null) return BadRequest(new { success = false, message = "Invalid reversal payload." });
                 var res = await _reconService.ProcessWebhookReversalAsync(req);
                 sw.Stop();
@@ -294,7 +332,7 @@ public class AuditController(
             }
             else
             {
-                var req = JsonSerializer.Deserialize<IncomingBankPaymentRequest>(log.RawPayload, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var req = JsonSerializer.Deserialize<IncomingBankPaymentRequest>(log.RawPayload, _caseInsensitiveJsonOptions);
                 if (req == null) return BadRequest(new { success = false, message = "Invalid payment payload." });
                 var res = await _reconService.ProcessIncomingBankPaymentAsync(req);
                 sw.Stop();

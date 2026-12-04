@@ -1,5 +1,5 @@
 /* FleetLedger Production PWA Service Worker */
-const CACHE_VERSION = 'fleetledger-v1.0.92';
+const CACHE_VERSION = 'fleetledger-v1.0.102';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const READ_API_CACHE = `${CACHE_VERSION}-api-read`;
@@ -17,6 +17,7 @@ const STATIC_ASSETS = [
   '/offline.html',
   '/css/site.css',
   '/js/app.js',
+  '/js/users-admin.js',
   '/js/pwa.js',
   '/manifest.webmanifest',
   '/icons/icon.svg',
@@ -169,10 +170,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 5. HTML Navigation Pages & Application Routes -> Network-First, fallback to cached shell / offline page
-  const isNav = event.request.mode === 'navigate' ||
-    event.request.headers.get('accept')?.includes('text/html') ||
-    ['/drivers', '/vehicles', '/remittances', '/dashboard', '/expenses', '/maintenance', '/reports', '/settings', '/bank-recon', '/login'].includes(url.pathname);
+  // 5. HTML Navigation Pages & SPA Routes -> Network-First, fallback to cached shell / offline page
+  const isSpaRoute = !url.pathname.includes('.')
+    && !url.pathname.startsWith('/api/')
+    && !url.pathname.startsWith('/hubs/');
+  const isNav = event.request.mode === 'navigate'
+    || event.request.headers.get('accept')?.includes('text/html')
+    || isSpaRoute;
 
   if (isNav) {
     event.respondWith(

@@ -191,4 +191,299 @@ public class AuditControllerTests
         Assert.Equal(1, payload.AuthorizationDenials);
         Assert.Equal(1, payload.FailedOperations);
     }
+
+    [Fact]
+    public async Task ExportCsv_AppliesFilters_InclusiveToDate_AndRedactsSecrets()
+    {
+        var (db, controller, _) = CreateTestContext("audit_export_filtered", role: "Owner", username: "OwnerUser");
+        var targetDay = new DateTime(2026, 12, 4, 14, 30, 0, DateTimeKind.Utc);
+
+        db.AuditLogs.AddRange(
+            new AuditLog
+            {
+                Action = "JournalPosted",
+                Entity = "JournalEntry",
+                EntityId = "10",
+                PerformedBy = "OwnerAlice",
+                Timestamp = targetDay,
+                Description = "Posted monthly journal",
+                PreviousValue = "Token=secret_tok_999"
+            },
+            new AuditLog
+            {
+                Action = "ExpenseCreated",
+                Entity = "Expense",
+                EntityId = "11",
+                PerformedBy = "OwnerAlice",
+                Timestamp = targetDay,
+                Description = "Should be excluded by entity filter"
+            },
+            new AuditLog
+            {
+                Action = "JournalPosted",
+                Entity = "JournalEntry",
+                EntityId = "12",
+                PerformedBy = "OtherUser",
+                Timestamp = targetDay.AddDays(-5),
+                Description = "Should be excluded by date/user filter"
+            }
+        );
+        await db.SaveChangesAsync();
+
+        var result = await controller.ExportCsv(
+            entity: "JournalEntry",
+            user: "OwnerAlice",
+            fromDate: new DateTime(2026, 12, 4),
+            toDate: new DateTime(2026, 12, 4));
+
+        var fileResult = Assert.IsType<FileContentResult>(result);
+        string csv = System.Text.Encoding.UTF8.GetString(fileResult.FileContents);
+
+        Assert.Contains("Posted monthly journal", csv);
+        Assert.Contains("[REDACTED SECURITY SENSITIVE DATA]", csv);
+        Assert.DoesNotContain("secret_tok_999", csv);
+        Assert.DoesNotContain("Should be excluded by entity filter", csv);
+        Assert.DoesNotContain("Should be excluded by date/user filter", csv);
+    }
+
+    [Fact]
+    public async Task SettingsAndBackupControllers_EnforceAuthorizationAndRoleBoundaries()
+    {
+        var settingsAuth = typeof(SettingsController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), inherit: true);
+        Assert.NotEmpty(settingsAuth);
+
+        var saveMethod = typeof(SettingsController).GetMethod(nameof(SettingsController.SaveSettings));
+        var saveAuth = Assert.Single(saveMethod!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), inherit: true)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
+        Assert.Equal("Owner,Admin", saveAuth.Roles);
+
+        var backupAuth = Assert.Single(typeof(BackupController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), inherit: true)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
+        Assert.Equal("Owner", backupAuth.Roles);
+
+        foreach (var role in new[] { "Viewer", "Admin" })
+        {
+            var backupController = new BackupController(null!, null!)
+            {
+                ControllerContext = new ControllerContext
+                {
+                    HttpContext = new DefaultHttpContext
+                    {
+                        User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [
+                            new Claim(ClaimTypes.Name, role + "User"),
+                            new Claim(ClaimTypes.Role, role)
+                        ], "TestAuth"))
+                    }
+                }
+            };
+
+            var deniedHist = Assert.IsType<ObjectResult>(await backupController.GetHistory());
+            Assert.Equal(403, deniedHist.StatusCode);
+
+            var deniedCreate = Assert.IsType<ObjectResult>(await backupController.CreateBackup(new CreateBackupRequest()));
+            Assert.Equal(403, deniedCreate.StatusCode);
+
+            var deniedRestore = Assert.IsType<ObjectResult>(await backupController.RestoreBackup(new RestoreBackupRequestDto { BackupFilePath = "C:\\fake.flb", ConfirmationPhrase = "RESTORE" }));
+            Assert.Equal(403, deniedRestore.StatusCode);
+
+            var deniedDownload = Assert.IsType<ObjectResult>(await backupController.DownloadBackup("C:\\fake.flb"));
+            Assert.Equal(403, deniedDownload.StatusCode);
+        }
+
+        var ownerBackupController = new BackupController(null!, null!)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [
+                        new Claim(ClaimTypes.Name, "OwnerMain"),
+                        new Claim(ClaimTypes.Role, "Owner")
+                    ], "TestAuth"))
+                }
+            }
+        };
+
+        var missingConfirmRes = Assert.IsType<BadRequestObjectResult>(
+            await ownerBackupController.RestoreBackup(new RestoreBackupRequestDto { FileName = "test.flb", ConfirmationPhrase = "WRONG" }));
+        Assert.Equal(400, missingConfirmRes.StatusCode);
+    }
+
+    private sealed class StubPasswordHasher : FleetLedger.Application.Common.IPasswordHasher
+    {
+        public string HashPassword(string password, out string salt) { salt = "salt"; return "hash:" + password; }
+        public bool VerifyPassword(string password, string hash, string salt) => hash == "hash:" + password;
+    }
+
+    private sealed class StubEmailService : FleetLedger.Application.Interfaces.IEmailService
+    {
+        public int InviteCount { get; private set; }
+        public int ResetCustomCount { get; private set; }
+        public string LastTempPassword { get; private set; }
+        public Task SendAsync(string toAddress, string toName, string subject, string htmlBody) { ResetCustomCount++; return Task.CompletedTask; }
+        public Task SendDocumentExpiryAlertAsync(string toAddress, string toName, string vehicleReg, string documentType, int daysRemaining) => Task.CompletedTask;
+        public Task SendOutstandingRemittanceAlertAsync(string toAddress, string toName, string vehicleReg, decimal outstanding, DateTime date) => Task.CompletedTask;
+        public Task SendUserInviteAsync(string toAddress, string fullName, string temporaryPassword) { InviteCount++; LastTempPassword = temporaryPassword; return Task.CompletedTask; }
+        public Task SendPasswordResetAsync(string toAddress, string fullName, string resetCode) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task UsersController_EnforcesPasswordPolicy_DispatchesEmailAndNeverExposesRawPasswords()
+    {
+        var (db, _, auditService) = CreateTestContext("users_email_dispatch");
+        var ownerIdentity = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, "OwnerMain"),
+            new Claim(ClaimTypes.Role, "Owner")
+        ], "TestAuth"));
+
+        var emailStubOff = new StubEmailService();
+        var smtpOff = Microsoft.Extensions.Options.Options.Create(new FleetLedger.Application.Common.SmtpSettings { Enabled = false });
+        var usersCtrlOff = new UsersController(db, new StubPasswordHasher(), auditService, emailStubOff, smtpOff)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = ownerIdentity } }
+        };
+
+        // Mismatched confirm password -> 400
+        Assert.IsType<BadRequestObjectResult>(await usersCtrlOff.CreateUser(
+            new CreateUserDto("bad.match", "Bad Match", "bad@fleet.test", "0712000000", "OperationsOfficer", "StrongP@ss1!", "Mismatch1!")));
+
+        // Weak password -> 400
+        Assert.IsType<BadRequestObjectResult>(await usersCtrlOff.CreateUser(
+            new CreateUserDto("bad.weak", "Bad Weak", "weak@fleet.test", "0712000000", "OperationsOfficer", "weak", "weak")));
+
+        // 1. SMTP disabled -> succeeds with explicit password, never echoes raw password in JSON or audit logs
+        var createOffRes = Assert.IsType<OkObjectResult>(await usersCtrlOff.CreateUser(
+            new CreateUserDto("alice.ops", "Alice Ops", "alice@fleet.test", "0712000001", "OperationsOfficer", "StrongP@ss1!", "StrongP@ss1!")));
+        string jsonOff = System.Text.Json.JsonSerializer.Serialize(createOffRes.Value);
+        Assert.Contains("\"emailSent\":false", jsonOff);
+        Assert.DoesNotContain("StrongP@ss1!", jsonOff);
+        Assert.DoesNotContain("temporaryPassword", jsonOff);
+        Assert.Equal(0, emailStubOff.InviteCount);
+
+        // 2. SMTP enabled -> sends invite email and never exposes password
+        var emailStubOn = new StubEmailService();
+        var smtpOn = Microsoft.Extensions.Options.Options.Create(new FleetLedger.Application.Common.SmtpSettings { Enabled = true, Host = "smtp.fleet.test" });
+        var usersCtrlOn = new UsersController(db, new StubPasswordHasher(), auditService, emailStubOn, smtpOn)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = ownerIdentity } }
+        };
+
+        var createOnRes = Assert.IsType<OkObjectResult>(await usersCtrlOn.CreateUser(
+            new CreateUserDto("bob.fin", "Bob Fin", "bob@fleet.test", "0712000002", "FinanceOfficer", "BobF1n@2026!", "BobF1n@2026!")));
+        string jsonOn = System.Text.Json.JsonSerializer.Serialize(createOnRes.Value);
+        Assert.Contains("\"emailSent\":true", jsonOn);
+        Assert.DoesNotContain("BobF1n@2026!", jsonOn);
+        Assert.Equal(1, emailStubOn.InviteCount);
+        Assert.Equal("BobF1n@2026!", emailStubOn.LastTempPassword);
+
+        // 3. Password reset requires matching confirmed password, sends email when SMTP enabled, and never exposes/logs password
+        var bob = await db.Owners.FirstAsync(o => o.Username == "bob.fin");
+        Assert.IsType<BadRequestObjectResult>(await usersCtrlOn.ResetUserPassword(bob.Id, new ResetUserPasswordDto("NewStr0ng!Pass", "WrongConfirm!")));
+
+        var resetOnRes = Assert.IsType<OkObjectResult>(await usersCtrlOn.ResetUserPassword(bob.Id, new ResetUserPasswordDto("NewStr0ng!Pass", "NewStr0ng!Pass")));
+        string jsonReset = System.Text.Json.JsonSerializer.Serialize(resetOnRes.Value);
+        Assert.Contains("\"emailSent\":true", jsonReset);
+        Assert.DoesNotContain("NewStr0ng!Pass", jsonReset);
+        Assert.Equal(1, emailStubOn.ResetCustomCount);
+
+        var updatedBob = await db.Owners.AsNoTracking().FirstAsync(o => o.Id == bob.Id);
+        Assert.Equal("hash:NewStr0ng!Pass", updatedBob.PasswordHash);
+
+        var allLogs = await db.AuditLogs.AsNoTracking().ToListAsync();
+        Assert.DoesNotContain(allLogs, l => (l.Description ?? "").Contains("NewStr0ng!Pass") || (l.Description ?? "").Contains("StrongP@ss1!"));
+    }
+
+    [Fact]
+    public async Task AuditController_FiltersByCategoryAndSeverity_AndPopulatesActorRoleAndSource()
+    {
+        var (db, controller, _) = CreateTestContext("audit_category_severity");
+        db.Owners.Add(new Owner
+        {
+            Username = "OwnerMain",
+            FullName = "Owner Main",
+            Role = "Owner",
+            PasswordHash = "h",
+            PasswordSalt = "s"
+        });
+        db.AuditLogs.AddRange(
+            new AuditLog
+            {
+                Action = "BackupRestored",
+                Entity = "SystemBackup",
+                EntityId = "b1.flb",
+                PerformedBy = "OwnerMain",
+                Timestamp = DateTime.UtcNow.AddMinutes(-2),
+                Description = "Restored backup b1.flb after safety snapshot"
+            },
+            new AuditLog
+            {
+                Action = "VehicleCreated",
+                Entity = "Vehicle",
+                EntityId = "10",
+                PerformedBy = "OwnerMain",
+                Timestamp = DateTime.UtcNow.AddMinutes(-1),
+                Description = "Registered KDA 123B"
+            }
+        );
+        await db.SaveChangesAsync();
+
+        var filteredRes = Assert.IsType<OkObjectResult>(await controller.GetLogs(category: "System & Backups", severity: "Critical"));
+        var payload = Assert.IsType<PagedAuditResultDto>(filteredRes.Value);
+        Assert.Equal(1, payload.TotalCount);
+        var item = Assert.Single(payload.Items);
+        Assert.Equal("BackupRestored", item.Action);
+        Assert.Equal("System & Backups", item.Category);
+        Assert.Equal("Critical", item.Severity);
+        Assert.Equal("Owner", item.ActorRole);
+        Assert.False(string.IsNullOrWhiteSpace(item.Source));
+
+        var csvResult = Assert.IsType<FileContentResult>(await controller.ExportCsv(category: "System & Backups", severity: "Critical"));
+        string csvText = System.Text.Encoding.UTF8.GetString(csvResult.FileContents);
+        Assert.Contains("Category", csvText);
+        Assert.Contains("Severity", csvText);
+        Assert.Contains("BackupRestored", csvText);
+        Assert.DoesNotContain("VehicleCreated", csvText);
+    }
+
+    [Fact]
+    public async Task UsersController_EnforcesGranularViewVsManagePermissions()
+    {
+        var (db, _, auditService) = CreateTestContext("users_granular_perms");
+        db.Owners.Add(new Owner
+        {
+            Username = "auditor.jane",
+            FullName = "Auditor Jane",
+            Role = "Auditor",
+            PasswordHash = "h",
+            PasswordSalt = "s"
+        });
+        await db.SaveChangesAsync();
+
+        var auditorIdentity = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, "auditor.jane"),
+            new Claim(ClaimTypes.Role, "Auditor")
+        ], "TestAuth"));
+
+        var usersCtrl = new UsersController(
+            db,
+            new StubPasswordHasher(),
+            auditService,
+            new StubEmailService(),
+            Microsoft.Extensions.Options.Options.Create(new FleetLedger.Application.Common.SmtpSettings()))
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = auditorIdentity } }
+        };
+
+        // Auditor has admin.users_view -> 200 on GetUsers
+        Assert.IsType<OkObjectResult>(await usersCtrl.GetUsers());
+
+        // Auditor lacks admin.users -> 403 on CreateUser
+        var createDenied = Assert.IsType<ObjectResult>(await usersCtrl.CreateUser(
+            new CreateUserDto("new.user", "New User", "new@fleet.test", "0712000003", "Viewer", "StrongP@ss1!", "StrongP@ss1!")));
+        Assert.Equal(403, createDenied.StatusCode);
+    }
 }

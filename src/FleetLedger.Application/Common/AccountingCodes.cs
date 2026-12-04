@@ -73,4 +73,65 @@ public static class AccountingCodes
             || m.Contains("Unpaid", System.StringComparison.OrdinalIgnoreCase)
             || m.Contains("Supplier", System.StringComparison.OrdinalIgnoreCase);
     }
+
+    public static bool TryResolveExplicitLiquidAccount(string? paymentMethodOrCode, out string accountCode)
+    {
+        accountCode = string.Empty;
+        if (string.IsNullOrWhiteSpace(paymentMethodOrCode))
+            return false;
+
+        var m = paymentMethodOrCode.Trim();
+        if (m == MpesaClearing || m.Contains("M-Pesa", System.StringComparison.OrdinalIgnoreCase) || m.Contains("MPesa", System.StringComparison.OrdinalIgnoreCase))
+        {
+            accountCode = MpesaClearing;
+            return true;
+        }
+        if (m == BankAccount || m.Contains("Bank", System.StringComparison.OrdinalIgnoreCase) || m.Contains("Equity", System.StringComparison.OrdinalIgnoreCase) ||
+            m.Contains("KCB", System.StringComparison.OrdinalIgnoreCase) || m.Contains("Co-op", System.StringComparison.OrdinalIgnoreCase) ||
+            m.Contains("Transfer", System.StringComparison.OrdinalIgnoreCase) || m.Contains("Cheque", System.StringComparison.OrdinalIgnoreCase))
+        {
+            accountCode = BankAccount;
+            return true;
+        }
+        if (m == CashOnHand || m.Contains("Cash", System.StringComparison.OrdinalIgnoreCase))
+        {
+            accountCode = CashOnHand;
+            return true;
+        }
+        return false;
+    }
+
+    public static bool IsLiquidAssetAccount(string? accountCode)
+        => accountCode == CashOnHand || accountCode == BankAccount || accountCode == MpesaClearing;
+
+    public static string GetAccountDisplayName(string? accountCode) => accountCode switch
+    {
+        CashOnHand => "Cash (1010)",
+        BankAccount => "Bank (1020)",
+        MpesaClearing => "M-Pesa (1030)",
+        VehicleFixedAssets => "Vehicles (1510)",
+        DriverLoansReceivable => "Driver Loans Receivable (1130)",
+        BusinessLoansPayable => "Business Loans Payable (2210)",
+        _ => accountCode ?? "Unknown Account"
+    };
+
+    public static string GetDefaultPaymentMethodForAccount(string? accountCode) => accountCode switch
+    {
+        BankAccount => "Bank",
+        MpesaClearing => "M-Pesa",
+        _ => "Cash"
+    };
+
+    public static bool IsNonCashSettlementMethod(string? paymentMethod)
+    {
+        if (string.IsNullOrWhiteSpace(paymentMethod))
+            return false;
+
+        var m = paymentMethod.Trim();
+        return m.Equals("Clearing", System.StringComparison.OrdinalIgnoreCase)
+            || m.Contains("Non-Cash", System.StringComparison.OrdinalIgnoreCase)
+            || m.Equals("Financed", System.StringComparison.OrdinalIgnoreCase)
+            || m.Contains("DirectVehiclePurchase", System.StringComparison.OrdinalIgnoreCase)
+            || IsUnpaidOrCreditMethod(m);
+    }
 }

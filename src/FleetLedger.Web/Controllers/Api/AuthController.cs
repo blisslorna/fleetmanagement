@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 
@@ -45,7 +46,8 @@ public class AuthController(IAuthService authService) : ControllerBase
                 username,
                 fullName,
                 email,
-                role
+                role,
+                permissions = RolePermissions.GetRolePermissionsMap(role)
             }
         });
     }

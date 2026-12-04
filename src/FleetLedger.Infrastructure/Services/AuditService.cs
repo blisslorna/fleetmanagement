@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -100,39 +101,184 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
                 query = query.Where(a => !a.Action.Contains("Denied") && !a.Action.Contains("Failed") && !a.Action.Contains("Pending"));
         }
 
-        int totalCount = await query.CountAsync();
-
         int pageNumber = filter.PageNumber < 1 ? 1 : filter.PageNumber;
         int pageSize = filter.PageSize < 1 ? 50 : filter.PageSize;
 
-        var items = await query
-            .OrderByDescending(a => a.Timestamp)
-            .Skip((pageNumber - 1) * pageSize)
-            .Take(pageSize)
-            .Select(a => new AuditLogEntryDto
+        var actorRoles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var owners = await _dbContext.Owners
+            .AsNoTracking()
+            .Select(o => new { o.Username, o.Role })
+            .ToListAsync();
+        foreach (var o in owners)
+        {
+            if (!string.IsNullOrWhiteSpace(o.Username))
+                actorRoles[o.Username] = o.Role;
+        }
+
+        bool needsClassificationFilter = !string.IsNullOrWhiteSpace(filter.Category) && filter.Category != "All"
+            || (!string.IsNullOrWhiteSpace(filter.Severity) && filter.Severity != "All");
+
+        var rawList = needsClassificationFilter
+            ? await query.OrderByDescending(a => a.Timestamp).ToListAsync()
+            : await query.OrderByDescending(a => a.Timestamp).Skip((pageNumber - 1) * pageSize).Take(pageSize).ToListAsync();
+
+        var mapped = rawList.Select(a =>
+        {
+            var (category, severity) = ClassifyAudit(a.Action, a.Entity, a.Description);
+            string actorRole = string.Equals(a.PerformedBy, "System", StringComparison.OrdinalIgnoreCase)
+                ? "System"
+                : (actorRoles.TryGetValue(a.PerformedBy ?? string.Empty, out var r) ? r : "Owner");
+            string source = string.Equals(a.PerformedBy, "System", StringComparison.OrdinalIgnoreCase)
+                ? "Background / System"
+                : (a.Entity.Contains("Webhook", StringComparison.OrdinalIgnoreCase) ? "Webhook Gateway" : "Web UI / API");
+
+            return new AuditLogEntryDto
             {
                 Id = a.Id,
                 Timestamp = a.Timestamp,
                 Action = a.Action,
                 Entity = a.Entity,
                 EntityId = a.EntityId,
-                PerformedBy = a.PerformedBy,
+                PerformedBy = a.PerformedBy ?? string.Empty,
+                ActorRole = actorRole,
+                Source = source,
+                Category = category,
+                Severity = severity,
                 Description = a.Description,
                 PreviousValue = a.PreviousValue,
                 NewValue = a.NewValue,
-                Outcome = a.Action.Contains("Denied") ? "Denied"
-                        : (a.Action.Contains("Failed") ? "Failed"
-                        : (a.Action.Contains("Pending") ? "Pending" : "Success"))
-            })
-            .ToListAsync();
+                Outcome = a.Action.Contains("Denied", StringComparison.OrdinalIgnoreCase) ? "Denied"
+                        : (a.Action.Contains("Failed", StringComparison.OrdinalIgnoreCase) ? "Failed"
+                        : (a.Action.Contains("Pending", StringComparison.OrdinalIgnoreCase) ? "Pending" : "Success"))
+            };
+        });
+
+        List<AuditLogEntryDto> finalItems;
+        int finalTotalCount;
+        if (needsClassificationFilter)
+        {
+            if (!string.IsNullOrWhiteSpace(filter.Category) && filter.Category != "All")
+                mapped = mapped.Where(x => string.Equals(x.Category, filter.Category.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(filter.Severity) && filter.Severity != "All")
+                mapped = mapped.Where(x => string.Equals(x.Severity, filter.Severity.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            var filteredList = mapped.ToList();
+            finalTotalCount = filteredList.Count;
+            finalItems = [.. filteredList.Skip((pageNumber - 1) * pageSize).Take(pageSize)];
+        }
+        else
+        {
+            finalTotalCount = await query.CountAsync();
+            finalItems = [.. mapped];
+        }
 
         return new PagedResult<AuditLogEntryDto>
         {
-            Items = items,
-            TotalCount = totalCount,
+            Items = finalItems,
+            TotalCount = finalTotalCount,
             PageNumber = pageNumber,
             PageSize = pageSize
         };
+    }
+
+    public static (string Category, string Severity) ClassifyAudit(string action, string entity, string? description = null)
+    {
+        string act = action ?? string.Empty;
+        string ent = entity ?? string.Empty;
+        string desc = description ?? string.Empty;
+
+        string category;
+        if (ent.Equals("Owner", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("RolePermissions", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("Audit", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("Login", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("Password", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("Role", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("User", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("AuthorizationDenied", StringComparison.OrdinalIgnoreCase))
+        {
+            category = "Auth & Access";
+        }
+        else if (ent.Equals("JournalEntry", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("AccountingPeriod", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("FixedAsset", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("Expense", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("BusinessLoan", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("DriverSavings", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("FinancialReversal", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("SupplierRefund", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("ChartOfAccount", StringComparison.OrdinalIgnoreCase))
+        {
+            category = "Financial & Ledger";
+        }
+        else if (ent.Equals("DailyRemittance", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("Payment", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("PaymentAllocation", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("VehiclePrepayment", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("DriverLoan", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("BankTransaction", StringComparison.OrdinalIgnoreCase))
+        {
+            category = "Remittances & Loans";
+        }
+        else if (ent.Equals("Shift", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("DriverAssignment", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("PublicHoliday", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("VehicleOccurrence", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("DayClosed", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Holiday", StringComparison.OrdinalIgnoreCase))
+        {
+            category = "Shifts & Holidays";
+        }
+        else if (ent.Equals("Vehicle", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("Driver", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("Route", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("Maintenance", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Contains("Document", StringComparison.OrdinalIgnoreCase))
+        {
+            category = "Fleet & Compliance";
+        }
+        else
+        {
+            category = "System & Backups";
+        }
+
+        string severity;
+        if (act.Contains("Denied", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("Restore", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("Override", StringComparison.OrdinalIgnoreCase) ||
+            act.Equals("UserDeleted", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("RolePermissions", StringComparison.OrdinalIgnoreCase) ||
+            act.Contains("ReversalApproved", StringComparison.OrdinalIgnoreCase) ||
+            desc.Contains("CRITICAL", StringComparison.OrdinalIgnoreCase))
+        {
+            severity = "Critical";
+        }
+        else if (act.Contains("Failed", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Reversed", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Void", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("PasswordReset", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("RoleUpdated", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Reopen", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Cleared", StringComparison.OrdinalIgnoreCase))
+        {
+            severity = "Warning";
+        }
+        else if (act.Contains("Created", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Closed", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Backup", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Exported", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("UPDATE_SETTINGS", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Disbursed", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Holiday", StringComparison.OrdinalIgnoreCase))
+        {
+            severity = "Notice";
+        }
+        else
+        {
+            severity = "Info";
+        }
+
+        return (category, severity);
     }
 
     public async Task<byte[]> ExportAuditLogsAsync(AuditFilterDto filter, ReportExportFormat format)
@@ -146,6 +292,9 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
             Action = filter.Action,
             PerformedBy = filter.PerformedBy,
             SearchTerm = filter.SearchTerm,
+            Outcome = filter.Outcome,
+            Category = filter.Category,
+            Severity = filter.Severity,
             PageNumber = 1,
             PageSize = 5000
         };

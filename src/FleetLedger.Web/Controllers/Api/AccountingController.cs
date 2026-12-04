@@ -7,11 +7,13 @@ using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
 [Authorize]
+[RequirePermission("accounting.view", "accounting.manage")]
 [Route("api/[controller]")]
 public class AccountingController(
     IJournalService journalService,
@@ -27,6 +29,7 @@ public class AccountingController(
         => Ok(await _journalService.GetChartOfAccountsAsync());
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("accounts")]
     public async Task<IActionResult> CreateAccount([FromBody] CreateChartOfAccountRequestDto request)
     {
@@ -60,6 +63,16 @@ public class AccountingController(
     public async Task<IActionResult> GetMonthEndStatus([FromQuery] DateTime? asOfDate = null)
         => Ok(await _journalService.GetMonthEndStatusAsync(asOfDate));
 
+    [Authorize(Roles = "Owner,Admin")]
+    [HttpGet("month-end-checklist")]
+    public async Task<IActionResult> GetMonthEndChecklist([FromQuery] int? periodId = null)
+    {
+        var checklist = await _journalService.GetMonthEndChecklistAsync(periodId);
+        if (periodId.HasValue && checklist.PeriodId == null)
+            return NotFound(new { error = $"Accounting period ID {periodId.Value} not found." });
+        return Ok(checklist);
+    }
+
     [HttpGet("export/{reportType}")]
     public async Task<IActionResult> ExportReport(
         string reportType,
@@ -76,6 +89,7 @@ public class AccountingController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("journals")]
     public async Task<IActionResult> PostJournal([FromBody] PostJournalRequestDto request)
     {
@@ -84,6 +98,7 @@ public class AccountingController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("journals/{id:int}/reverse")]
     public async Task<IActionResult> ReverseJournal(int id, [FromBody] ReverseJournalBody body)
     {
@@ -131,6 +146,7 @@ public class AccountingController(
         => Ok(await _journalService.GetAccountingPeriodsAsync());
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("periods")]
     public async Task<IActionResult> CreatePeriod([FromBody] CreateAccountingPeriodRequestDto request)
     {
@@ -139,14 +155,27 @@ public class AccountingController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("periods/{id:int}/close")]
-    public async Task<IActionResult> ClosePeriod(int id)
+    public async Task<IActionResult> ClosePeriod(
+        int id,
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CloseAccountingPeriodRequestDto? request = null,
+        [FromHeader(Name = "X-Idempotency-Key")] string? idempotencyKey = null)
     {
-        var res = await _journalService.CloseAccountingPeriodAsync(id, User?.Identity?.Name ?? "Owner");
+        if (request?.AllowOverride == true && !(User?.IsInRole("Owner") ?? false))
+            return Forbid();
+
+        var res = await _journalService.CloseAccountingPeriodAsync(
+            id,
+            User?.Identity?.Name ?? "Owner",
+            enforceChecklist: true,
+            allowOverride: request?.AllowOverride == true,
+            overrideReason: request?.OverrideReason);
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("periods/{id:int}/reopen")]
     public async Task<IActionResult> ReopenPeriod(int id, [FromBody] ReopenPeriodBody body)
     {
@@ -160,6 +189,7 @@ public class AccountingController(
         => Ok(await _subledgerService.GetDriverSavingsAsync(driverId));
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("driver-savings/contribution")]
     public async Task<IActionResult> RecordSavingsContribution([FromBody] DriverSavingsRequestDto request)
     {
@@ -168,6 +198,7 @@ public class AccountingController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("driver-savings/withdrawal")]
     public async Task<IActionResult> RecordSavingsWithdrawal([FromBody] DriverSavingsRequestDto request)
     {
@@ -175,19 +206,38 @@ public class AccountingController(
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
+    [HttpGet("funding-balances")]
+    public async Task<IActionResult> GetFundingBalances([FromQuery] DateTime? asOfDate = null)
+        => Ok(await _subledgerService.GetLiquidAccountBalancesAsync(asOfDate));
+
     [HttpGet("driver-loans")]
     public async Task<IActionResult> GetDriverLoans([FromQuery] int? driverId = null)
         => Ok(await _subledgerService.GetDriverLoansAsync(driverId));
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("driver-loans/disburse")]
-    public async Task<IActionResult> DisburseDriverLoan([FromBody] DisburseDriverLoanRequestDto request)
+    public async Task<IActionResult> DisburseDriverLoan(
+        [FromBody] DisburseDriverLoanRequestDto request,
+        [FromHeader(Name = "X-Idempotency-Key")] string? idempotencyKey = null)
     {
-        var res = await _subledgerService.DisburseDriverLoanAsync(request, User?.Identity?.Name ?? "Owner");
-        return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
+        var req = request with
+        {
+            ValidateSourceBalance = true,
+            IdempotencyKey = request.IdempotencyKey ?? idempotencyKey
+        };
+        var res = await _subledgerService.DisburseDriverLoanAsync(req, User?.Identity?.Name ?? "Owner");
+        return res.IsSuccess
+            ? Ok(res.Value)
+            : BadRequest(new
+            {
+                error = res.ErrorMessage,
+                insufficientBalance = res.ErrorMessage?.StartsWith("Insufficient balance", StringComparison.OrdinalIgnoreCase) == true
+            });
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("driver-loans/repay")]
     public async Task<IActionResult> RepayDriverLoan([FromBody] DriverLoanRepaymentRequestDto request)
     {
@@ -200,19 +250,37 @@ public class AccountingController(
         => Ok(await _subledgerService.GetBusinessLoansAsync());
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("business-loans")]
-    public async Task<IActionResult> CreateBusinessLoan([FromBody] CreateBusinessLoanRequestDto request)
+    public async Task<IActionResult> CreateBusinessLoan(
+        [FromBody] CreateBusinessLoanRequestDto request,
+        [FromHeader(Name = "X-Idempotency-Key")] string? idempotencyKey = null)
     {
-        var res = await _subledgerService.RecordBusinessLoanProceedsAsync(request, User?.Identity?.Name ?? "Owner");
+        var req = request with { IdempotencyKey = request.IdempotencyKey ?? idempotencyKey };
+        var res = await _subledgerService.RecordBusinessLoanProceedsAsync(req, User?.Identity?.Name ?? "Owner");
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("business-loans/repay")]
-    public async Task<IActionResult> RepayBusinessLoan([FromBody] BusinessLoanRepaymentRequestDto request)
+    public async Task<IActionResult> RepayBusinessLoan(
+        [FromBody] BusinessLoanRepaymentRequestDto request,
+        [FromHeader(Name = "X-Idempotency-Key")] string? idempotencyKey = null)
     {
-        var res = await _subledgerService.RecordBusinessLoanRepaymentAsync(request, User?.Identity?.Name ?? "Owner");
-        return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
+        var req = request with
+        {
+            ValidateSourceBalance = true,
+            IdempotencyKey = request.IdempotencyKey ?? idempotencyKey
+        };
+        var res = await _subledgerService.RecordBusinessLoanRepaymentAsync(req, User?.Identity?.Name ?? "Owner");
+        return res.IsSuccess
+            ? Ok(res.Value)
+            : BadRequest(new
+            {
+                error = res.ErrorMessage,
+                insufficientBalance = res.ErrorMessage?.StartsWith("Insufficient balance", StringComparison.OrdinalIgnoreCase) == true
+            });
     }
 
     [HttpGet("fixed-assets")]
@@ -220,6 +288,7 @@ public class AccountingController(
         => Ok(await _subledgerService.GetFixedAssetsAsync());
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("fixed-assets")]
     public async Task<IActionResult> AcquireFixedAsset([FromBody] AcquireFixedAssetRequestDto request)
     {
@@ -228,6 +297,7 @@ public class AccountingController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("fixed-assets/depreciate")]
     public async Task<IActionResult> DepreciateFixedAsset([FromBody] RecordDepreciationRequestDto request)
     {
@@ -236,8 +306,11 @@ public class AccountingController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("run-depreciation")]
-    public async Task<IActionResult> RunMonthlyDepreciation([FromBody] RunDepreciationRequestDto request)
+    public async Task<IActionResult> RunMonthlyDepreciation(
+        [FromBody] RunDepreciationRequestDto request,
+        [FromHeader(Name = "X-Idempotency-Key")] string? idempotencyKey = null)
     {
         var res = await _subledgerService.RunMonthlyDepreciationAsync(request.PeriodMonth, User?.Identity?.Name ?? "Owner");
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
@@ -248,6 +321,7 @@ public class AccountingController(
         => Ok(await _subledgerService.GetVehicleRoiScorecardAsync());
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("admin.audit")]
     [HttpGet("audit-logs")]
     public async Task<IActionResult> GetAccountingAuditLogs(
         [FromQuery] DateTime? dateFrom = null,
@@ -267,6 +341,7 @@ public class AccountingController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage", "admin.backups")]
     [HttpGet("export-backup")]
     public async Task<IActionResult> ExportFullLedgerBackupZip()
     {
@@ -327,6 +402,7 @@ public class AccountingController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("fixed-assets/dispose")]
     public async Task<IActionResult> DisposeFixedAsset([FromBody] DisposeFixedAssetRequestDto request)
     {
@@ -335,6 +411,7 @@ public class AccountingController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("equity")]
     public async Task<IActionResult> RecordEquityMovement([FromBody] OwnerEquityMovementRequestDto request)
     {
@@ -347,6 +424,7 @@ public class AccountingController(
         => Ok(await _journalService.GetHistoricalInitializationPreviewAsync());
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.manage")]
     [HttpPost("historical-init")]
     public async Task<IActionResult> InitializeHistoricalAccounting([FromBody] HistoricalInitializationRequestDto request)
     {

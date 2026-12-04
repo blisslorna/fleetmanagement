@@ -5,11 +5,13 @@ using Microsoft.AspNetCore.Mvc;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Enums;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
 [Authorize]
+[RequirePermission("financial.expense_view", "financial.expense")]
 [Route("api/[controller]")]
 public class ExpensesController(
     IExpenseService expenseService,
@@ -33,6 +35,7 @@ public class ExpensesController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("financial.expense")]
     [HttpPost]
     public async Task<IActionResult> RecordExpense([FromBody] CreateExpenseDto dto)
     {
@@ -42,6 +45,7 @@ public class ExpensesController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("financial.void_expense")]
     [HttpPost("{id:int}/reverse-mode")]
     public async Task<IActionResult> ReverseWithMode(int id, [FromBody] ExpenseReversalModeRequest body)
     {
@@ -72,6 +76,7 @@ public class ExpensesController(
     }
 
     [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("financial.expense")]
     [HttpPost("{id:int}/settle")]
     public async Task<IActionResult> SettleCreditExpense(int id, [FromBody] SettleCreditExpenseBody body)
     {

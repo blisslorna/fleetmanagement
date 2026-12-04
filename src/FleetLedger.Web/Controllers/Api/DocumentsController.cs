@@ -2,15 +2,19 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("fleet.view", "drivers.view", "fleet.manage", "drivers.manage")]
 [Route("api/[controller]")]
 public class DocumentsController(
     IVehicleDocumentService documentService,
@@ -47,6 +51,7 @@ public class DocumentsController(
     }
 
     [HttpPost]
+    [RequirePermission("fleet.manage", "drivers.manage")]
     public async Task<IActionResult> AddDocument([FromBody] CreateVehicleDocumentDto dto)
     {
         var result = await _documentService.AddDocumentAsync(dto);
@@ -55,6 +60,7 @@ public class DocumentsController(
     }
 
     [HttpPut("{id}")]
+    [RequirePermission("fleet.manage", "drivers.manage")]
     public async Task<IActionResult> UpdateDocument(int id, [FromBody] UpdateVehicleDocumentDto dto)
     {
         if (id != dto.Id) return BadRequest(new { message = "Document ID mismatch." });
@@ -64,6 +70,7 @@ public class DocumentsController(
     }
 
     [HttpDelete("{id}")]
+    [RequirePermission("fleet.manage", "drivers.manage")]
     public async Task<IActionResult> DeleteDocument(int id)
     {
         var result = await _documentService.DeleteDocumentAsync(id);
@@ -72,6 +79,7 @@ public class DocumentsController(
     }
 
     [HttpPost("{id}/file")]
+    [RequirePermission("fleet.manage", "drivers.manage")]
     public async Task<IActionResult> UploadDocumentFile(int id, [FromForm] IFormFile? file)
     {
         if (file == null || file.Length == 0)

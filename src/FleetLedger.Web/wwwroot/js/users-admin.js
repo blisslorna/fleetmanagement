@@ -7,15 +7,14 @@
         if (!Array.isArray(users)) return;
         const tbody = document.getElementById('users-tbody');
         if (!tbody) return;
+        const canManageUsers = !window.FleetLedger?.hasPermission || window.FleetLedger.hasPermission('admin.users');
+        const canDelegateRoles = !window.FleetLedger?.hasPermission || window.FleetLedger.hasPermission('admin.roles');
+        const esc = window.FleetLedger?.escapeHtml ? (v => window.FleetLedger.escapeHtml(v)) : (v => String(v ?? ''));
         tbody.innerHTML = '';
         users.forEach(u => {
           const tr = document.createElement('tr');
-          tr.innerHTML = `
-            <td>${u.username}</td>
-            <td>${u.fullName}</td>
-            <td>${u.email || '-'}</td>
-            <td>
-              <select onchange="changeUserRole(${u.id}, this.value)" class="form-control" style="width: auto; display: inline-block;">
+          const roleCell = canDelegateRoles
+            ? `<select onchange="changeUserRole(${u.id}, this.value)" class="form-control" style="width: auto; display: inline-block;">
                 <option value="Owner" ${u.role === 'Owner' ? 'selected' : ''}>👑 Owner</option>
                 <option value="FinanceOfficer" ${u.role === 'FinanceOfficer' ? 'selected' : ''}>💼 Finance Officer</option>
                 <option value="FleetManager" ${u.role === 'FleetManager' ? 'selected' : ''}>🚗 Fleet Manager</option>
@@ -23,12 +22,20 @@
                 <option value="Auditor" ${u.role === 'Auditor' ? 'selected' : ''}>🔍 Auditor</option>
                 <option value="Admin" ${u.role === 'Admin' ? 'selected' : ''}>Admin (Legacy)</option>
                 <option value="Viewer" ${u.role === 'Viewer' ? 'selected' : ''}>Viewer (Legacy)</option>
-              </select>
-            </td>
-            <td>
-              <button class="btn btn-secondary" onclick="resetUserPassword(${u.id})">Reset Password</button>
-              <button class="btn btn-secondary" style="color:var(--color-danger); border-color:var(--color-danger);" onclick="deleteUser(${u.id})">Delete</button>
-            </td>
+              </select>`
+            : `<span class="badge badge-secondary">${esc(u.role)}</span>`;
+
+          const actionsCell = canManageUsers
+            ? `<button class="btn btn-secondary" data-username="${esc(u.username)}" onclick="resetUserPassword(${u.id}, this.dataset.username)">Reset Password</button>
+               <button class="btn btn-secondary" style="color:var(--color-danger); border-color:var(--color-danger);" onclick="deleteUser(${u.id})">Delete</button>`
+            : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>';
+
+          tr.innerHTML = `
+            <td>${esc(u.username)}</td>
+            <td>${esc(u.fullName)}</td>
+            <td>${esc(u.email || '-')}</td>
+            <td>${roleCell}</td>
+            <td>${actionsCell}</td>
           `;
           tbody.appendChild(tr);
         });
@@ -37,20 +44,109 @@
       }
     }
 
+    function checkPasswordComplexity(pwd) {
+      if (!pwd || pwd.length < 8) return { valid: false, message: 'Password must be at least 8 characters.' };
+      if (!/[A-Z]/.test(pwd) || !/[a-z]/.test(pwd) || !/[0-9]/.test(pwd) || !/[^A-Za-z0-9\s]/.test(pwd)) {
+        return { valid: false, message: 'Include uppercase, lowercase, digit, and special character.' };
+      }
+      return { valid: true, message: 'Strong password policy satisfied.' };
+    }
+
+    function validateUserPasswordInputs(prefix) {
+      const pEl = document.getElementById(prefix === 'add-user' ? 'add-user-password' : 'reset-user-new-password');
+      const cEl = document.getElementById(`${prefix}-confirm-password`);
+      const fb = document.getElementById(`${prefix}-pwd-feedback`);
+      if (!pEl || !cEl || !fb) return true;
+      const p = pEl.value;
+      const c = cEl.value;
+      if (!p && !c) {
+        fb.textContent = 'Min 8 chars with uppercase, lowercase, digit & symbol.';
+        fb.style.color = 'var(--text-muted)';
+        return false;
+      }
+      const policy = checkPasswordComplexity(p);
+      if (!policy.valid) {
+        fb.textContent = policy.message;
+        fb.style.color = '#EF4444';
+        return false;
+      }
+      if (c && p !== c) {
+        fb.textContent = 'Passwords do not match.';
+        fb.style.color = '#EF4444';
+        return false;
+      }
+      if (p === c && c.length > 0) {
+        fb.textContent = 'Strong password matches confirmation.';
+        fb.style.color = '#10B981';
+        return true;
+      }
+      fb.textContent = 'Strong password — enter confirmation to proceed.';
+      fb.style.color = '#3B82F6';
+      return false;
+    }
+    window.validateUserPasswordInputs = validateUserPasswordInputs;
+
+    function generateStrongUserPassword(prefix) {
+      const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+      const lower = 'abcdefghijkmnopqrstuvwxyz';
+      const digits = '23456789';
+      const syms = '!@#$%&*?_-';
+      const all = upper + lower + digits + syms;
+      const pick = (pool) => {
+        if (window.crypto?.getRandomValues) {
+          const buf = new Uint32Array(1);
+          window.crypto.getRandomValues(buf);
+          return pool[buf[0] % pool.length];
+        }
+        return pool[Math.floor(Math.random() * pool.length)];
+      };
+      const chars = [pick(upper), pick(lower), pick(digits), pick(syms)];
+      for (let i = 0; i < 8; i++) chars.push(pick(all));
+      for (let i = chars.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+      }
+      const pwd = chars.join('');
+      const pEl = document.getElementById(prefix === 'add-user' ? 'add-user-password' : 'reset-user-new-password');
+      const cEl = document.getElementById(`${prefix}-confirm-password`);
+      if (pEl) { pEl.value = pwd; pEl.type = 'text'; }
+      if (cEl) { cEl.value = pwd; cEl.type = 'text'; }
+      validateUserPasswordInputs(prefix);
+    }
+    window.generateStrongUserPassword = generateStrongUserPassword;
+
     function showAddUserModal() {
       document.getElementById('add-user-error').style.display = 'none';
       document.getElementById('add-user-form').reset();
+      validateUserPasswordInputs('add-user');
       document.getElementById('add-user-modal').style.display = 'flex';
     }
 
     async function handleUserAdd(e) {
       e.preventDefault();
+      const errEl = document.getElementById('add-user-error');
+      const password = document.getElementById('add-user-password').value;
+      const confirmPassword = document.getElementById('add-user-confirm-password').value;
+      const policy = checkPasswordComplexity(password);
+      if (!policy.valid) {
+        errEl.textContent = policy.message;
+        errEl.style.display = 'block';
+        return;
+      }
+      if (password !== confirmPassword) {
+        errEl.textContent = 'Password and Confirm Password do not match.';
+        errEl.style.display = 'block';
+        return;
+      }
+
       const payload = {
-        username: document.getElementById('add-user-username').value,
-        fullName: document.getElementById('add-user-fullname').value,
-        email: document.getElementById('add-user-email').value,
+        username: document.getElementById('add-user-username').value.trim(),
+        fullName: document.getElementById('add-user-fullname').value.trim(),
+        email: document.getElementById('add-user-email').value.trim(),
         role: document.getElementById('add-user-role').value,
-        phoneNumber: ""
+        phoneNumber: "",
+        password,
+        confirmPassword
       };
 
       try {
@@ -69,12 +165,11 @@
             alert(d.message);
           }
         } else {
-          document.getElementById('add-user-error').textContent = d.message || `Error (${res.status}): Unable to create user.`;
-          document.getElementById('add-user-error').style.display = 'block';
+          errEl.textContent = d.message || `Error (${res.status}): Unable to create user.`;
+          errEl.style.display = 'block';
         }
       } catch (ex) {
         console.error(ex);
-        const errEl = document.getElementById('add-user-error');
         if (errEl) {
           errEl.textContent = 'Connection error: Please ensure the server is running and try again.';
           errEl.style.display = 'block';
@@ -118,16 +213,65 @@
       }
     }
 
-    async function resetUserPassword(id) {
-      if (!confirm('Are you sure you want to reset this user\'s password? A new password will be sent to their email.')) return;
+    function resetUserPassword(id, username = '') {
+      const modal = document.getElementById('reset-user-password-modal');
+      if (!modal) return;
+      document.getElementById('reset-user-id').value = String(id);
+      document.getElementById('reset-user-label').textContent = username
+        ? `Set a new password for account '${username}'.`
+        : `Set a new password for user #${id}.`;
+      document.getElementById('reset-user-error').style.display = 'none';
+      document.getElementById('reset-user-password-form').reset();
+      document.getElementById('reset-user-id').value = String(id);
+      validateUserPasswordInputs('reset-user');
+      modal.style.display = 'flex';
+    }
+    window.resetUserPassword = resetUserPassword;
+
+    async function handleResetUserPassword(e) {
+      e.preventDefault();
+      const id = document.getElementById('reset-user-id').value;
+      const errEl = document.getElementById('reset-user-error');
+      const newPassword = document.getElementById('reset-user-new-password').value;
+      const confirmNewPassword = document.getElementById('reset-user-confirm-password').value;
+
+      const policy = checkPasswordComplexity(newPassword);
+      if (!policy.valid) {
+        errEl.textContent = policy.message;
+        errEl.style.display = 'block';
+        return;
+      }
+      if (newPassword !== confirmNewPassword) {
+        errEl.textContent = 'New password and confirmation do not match.';
+        errEl.style.display = 'block';
+        return;
+      }
+
       try {
-        const res = await fetch('/api/users/' + id + '/reset-password', { method: 'POST' });
-        const d = await res.json();
-        alert(d.message);
+        const res = await fetch('/api/users/' + id + '/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ newPassword, confirmNewPassword })
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.success) {
+          errEl.textContent = d.message || `Password reset failed (HTTP ${res.status}).`;
+          errEl.style.display = 'block';
+          return;
+        }
+        document.getElementById('reset-user-password-modal').style.display = 'none';
+        if (window.FleetLedger && typeof window.FleetLedger.showToast === 'function') {
+          window.FleetLedger.showToast('Password Updated', d.message || 'Password updated successfully.', 'success');
+        } else {
+          alert(d.message);
+        }
       } catch (ex) {
         console.error(ex);
+        errEl.textContent = 'Connection error during password reset.';
+        errEl.style.display = 'block';
       }
     }
+    window.handleResetUserPassword = handleResetUserPassword;
 
     // Users loading is handled by FleetLedger.loadSectionData('users') via window.loadUsers
 

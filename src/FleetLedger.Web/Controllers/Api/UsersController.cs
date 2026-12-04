@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Application.Common;
@@ -22,11 +24,15 @@ namespace FleetLedger.Web.Controllers.Api;
 public class UsersController(
     FleetLedgerDbContext dbContext,
     IPasswordHasher passwordHasher,
-    IAuditService auditService) : ControllerBase
+    IAuditService auditService,
+    IEmailService? emailService = null,
+    IOptions<SmtpSettings>? smtpOptions = null) : ControllerBase
 {
     private readonly FleetLedgerDbContext _dbContext = dbContext;
     private readonly IPasswordHasher _passwordHasher = passwordHasher;
     private readonly IAuditService _auditService = auditService;
+    private readonly IEmailService? _emailService = emailService;
+    private readonly SmtpSettings? _smtpSettings = smtpOptions?.Value;
     private static bool _matrixHydrated;
 
     private async Task EnsureMatrixHydratedAsync()
@@ -55,6 +61,9 @@ public class UsersController(
     {
         await EnsureMatrixHydratedAsync();
         string? callerRole = User.FindFirstValue(ClaimTypes.Role) ?? RolePermissions.Owner;
+        if (!RolePermissions.CanViewRoles(callerRole))
+            return StatusCode(403, new { success = false, message = "You do not have permission to view the roles & permissions matrix." });
+
         var hasCustom = await _dbContext.SystemSettings
             .AsNoTracking()
             .AnyAsync(s => s.SettingKey == RolePermissions.MatrixSettingKey);
@@ -171,8 +180,8 @@ public class UsersController(
     {
         await EnsureMatrixHydratedAsync();
         string? callerRole = User.FindFirstValue(ClaimTypes.Role);
-        if (!RolePermissions.CanManageUsers(callerRole))
-            return StatusCode(403, new { success = false, message = "You do not have permission to view or manage users." });
+        if (!RolePermissions.CanViewUsers(callerRole))
+            return StatusCode(403, new { success = false, message = "You do not have permission to view system users." });
 
         var users = await _dbContext.Owners
             .OrderBy(u => u.FullName)
@@ -190,13 +199,26 @@ public class UsersController(
         if (!RolePermissions.CanManageUsers(callerRole))
             return StatusCode(403, new { success = false, message = "You do not have permission to create users." });
 
+        if (string.IsNullOrWhiteSpace(dto.Username) || string.IsNullOrWhiteSpace(dto.FullName))
+            return BadRequest(new { success = false, message = "Username and full name are required." });
+
         if (await _dbContext.Owners.AnyAsync(o => o.Username == dto.Username.Trim()))
             return BadRequest(new { success = false, message = "Username already exists." });
 
-        string generatedPassword = GenerateRandomPassword();
-        string passwordHash = _passwordHasher.HashPassword(generatedPassword, out string salt);
+        if (string.IsNullOrWhiteSpace(dto.Password))
+            return BadRequest(new { success = false, message = "Password and confirmation are required when creating a user." });
 
+        if (!string.Equals(dto.Password, dto.ConfirmPassword, StringComparison.Ordinal))
+            return BadRequest(new { success = false, message = "Password and confirm password do not match." });
+
+        if (!ValidatePasswordPolicy(dto.Password, out string policyError))
+            return BadRequest(new { success = false, message = policyError });
+
+        string passwordHash = _passwordHasher.HashPassword(dto.Password, out string salt);
         string requestedRole = dto.Role ?? RolePermissions.Viewer;
+
+        if (!RolePermissions.IsValidRole(requestedRole))
+            return BadRequest(new { success = false, message = $"Invalid role specified: '{requestedRole}'." });
 
         if (requestedRole.Equals(RolePermissions.Owner, StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(callerRole, RolePermissions.Owner, StringComparison.OrdinalIgnoreCase))
@@ -218,11 +240,19 @@ public class UsersController(
         _dbContext.Owners.Add(user);
         await _dbContext.SaveChangesAsync();
 
-        await _auditService.LogAsync("UserCreated", "Owner", user.Id.ToString(), null, user.Username, $"User '{user.Username}' created with role '{user.Role}'.", User.Identity?.Name ?? "System");
+        await _auditService.LogAsync("UserCreated", "Owner", user.Id.ToString(), null, $"{user.Username} ({user.Role})", $"User '{user.Username}' created with role '{user.Role}'.", User.Identity?.Name ?? "System");
 
-        Console.WriteLine($"[SIMULATED EMAIL] New user created. Username: {user.Username}, Password: {generatedPassword}, Email: {user.Email}");
+        var (smtpConfigured, emailSent, deliveryNote) = await TrySendUserCredentialEmailAsync(
+            user, dto.Password, isReset: false);
 
-        return Ok(new { success = true, message = "User created successfully. Password sent to email." });
+        return Ok(new
+        {
+            success = true,
+            emailSent,
+            smtpConfigured,
+            username = user.Username,
+            message = deliveryNote
+        });
     }
 
     [HttpPut("{id}/role")]
@@ -284,33 +314,113 @@ public class UsersController(
     }
 
     [HttpPost("{id}/reset-password")]
-    public async Task<IActionResult> ResetUserPassword(int id)
+    public async Task<IActionResult> ResetUserPassword(int id, [FromBody] ResetUserPasswordDto dto)
     {
         await EnsureMatrixHydratedAsync();
         string? callerRole = User.FindFirstValue(ClaimTypes.Role);
         if (!RolePermissions.CanManageUsers(callerRole))
             return StatusCode(403, new { success = false, message = "You do not have permission to reset user passwords." });
 
+        if (dto == null || string.IsNullOrWhiteSpace(dto.NewPassword))
+            return BadRequest(new { success = false, message = "New password and confirmation are required." });
+
+        if (!string.Equals(dto.NewPassword, dto.ConfirmNewPassword, StringComparison.Ordinal))
+            return BadRequest(new { success = false, message = "New password and confirmation do not match." });
+
+        if (!ValidatePasswordPolicy(dto.NewPassword, out string policyError))
+            return BadRequest(new { success = false, message = policyError });
+
         var user = await _dbContext.Owners.FindAsync(id);
         if (user == null) return NotFound(new { success = false, message = "User not found." });
 
-        string generatedPassword = GenerateRandomPassword();
-        string passwordHash = _passwordHasher.HashPassword(generatedPassword, out string salt);
+        string passwordHash = _passwordHasher.HashPassword(dto.NewPassword, out string salt);
 
         user.PasswordHash = passwordHash;
         user.PasswordSalt = salt;
+        user.UpdatedAt = DateTime.UtcNow;
         await _dbContext.SaveChangesAsync();
 
         await _auditService.LogAsync("PasswordResetAdmin", "Owner", user.Id.ToString(), null, null, $"Admin reset password for '{user.Username}'.", User.Identity?.Name ?? "System");
 
-        Console.WriteLine($"[SIMULATED EMAIL] Password reset. New password for {user.Username}: {generatedPassword}, sent to Email: {user.Email}");
+        var (smtpConfigured, emailSent, deliveryNote) = await TrySendUserCredentialEmailAsync(
+            user, dto.NewPassword, isReset: true);
 
-        return Ok(new { success = true, message = "Password reset successfully. Sent to user's email." });
+        return Ok(new
+        {
+            success = true,
+            emailSent,
+            smtpConfigured,
+            username = user.Username,
+            message = deliveryNote
+        });
     }
 
-    private static string GenerateRandomPassword()
+    private static bool ValidatePasswordPolicy(string password, out string error)
     {
-        const string chars = "ABCDEFGHJKLMNOPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789!@$?_-";
-        return new string(Random.Shared.GetItems<char>(chars, 10));
+        if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
+        {
+            error = "Password must be at least 8 characters long.";
+            return false;
+        }
+        bool hasUpper = false, hasLower = false, hasDigit = false, hasSymbol = false;
+        foreach (char c in password)
+        {
+            if (char.IsUpper(c)) hasUpper = true;
+            else if (char.IsLower(c)) hasLower = true;
+            else if (char.IsDigit(c)) hasDigit = true;
+            else if (!char.IsWhiteSpace(c)) hasSymbol = true;
+        }
+        if (!hasUpper || !hasLower || !hasDigit || !hasSymbol)
+        {
+            error = "Password must include uppercase, lowercase, numeric digit, and special character.";
+            return false;
+        }
+        error = string.Empty;
+        return true;
+    }
+
+    private async Task<(bool SmtpConfigured, bool EmailSent, string Message)> TrySendUserCredentialEmailAsync(
+        Owner user,
+        string password,
+        bool isReset)
+    {
+        bool smtpConfigured = _smtpSettings?.Enabled == true
+            && !string.IsNullOrWhiteSpace(_smtpSettings.Host)
+            && _emailService != null;
+        string actionWord = isReset ? "Password updated" : "User created";
+
+        if (string.IsNullOrWhiteSpace(user.Email) || !smtpConfigured)
+        {
+            return (smtpConfigured, false, $"{actionWord} for '{user.Username}'. SMTP email is not configured — share the password securely with the user.");
+        }
+
+        try
+        {
+            if (isReset)
+            {
+                string encodedName = WebUtility.HtmlEncode(user.FullName);
+                string encodedUser = WebUtility.HtmlEncode(user.Username);
+                string encodedPwd = WebUtility.HtmlEncode(password);
+                string html = $"""
+                    <h2>FleetLedger — Password Reset</h2>
+                    <p>Hi {encodedName},</p>
+                    <p>An administrator set a new password for your FleetLedger account (<strong>{encodedUser}</strong>).</p>
+                    <p><strong>Password:</strong> <code style="background:#f3f4f6;padding:4px 8px;border-radius:4px;">{encodedPwd}</code></p>
+                    <p>Please sign in and change your password promptly.</p>
+                    <hr><small>FleetLedger — Track Every Payment</small>
+                    """;
+                await _emailService!.SendAsync(user.Email, user.FullName, "FleetLedger — Your Password Was Reset", html);
+            }
+            else
+            {
+                await _emailService!.SendUserInviteAsync(user.Email, user.FullName, password);
+            }
+
+            return (true, true, $"{actionWord} successfully. Notification sent to {user.Email}.");
+        }
+        catch (Exception ex)
+        {
+            return (true, false, $"{actionWord} for '{user.Username}', but email notification failed ({ex.Message}). Share the password securely.");
+        }
     }
 }

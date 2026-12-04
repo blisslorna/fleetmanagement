@@ -47,6 +47,19 @@ public class ExpenseService(
                 return Result<ExpenseDto>.Failure("Fleet-general expenses must not be tied to a specific vehicle. VehicleId must be null.");
         }
 
+        if (dto.Category == ExpenseCategory.LoanAmortization)
+        {
+            bool hasPendingLoan = dto.Scope == ExpenseScope.Vehicle
+                ? await _dbContext.BusinessLoans.AnyAsync(l => l.Status == LoanStatus.Active && l.OutstandingPrincipal > 0m && l.VehicleId == dto.VehicleId)
+                : await _dbContext.BusinessLoans.AnyAsync(l => l.Status == LoanStatus.Active && l.OutstandingPrincipal > 0m);
+            if (!hasPendingLoan)
+            {
+                return Result<ExpenseDto>.Failure(dto.Scope == ExpenseScope.Vehicle
+                    ? "There is no pending active loan for the selected vehicle."
+                    : "There is no pending active business loan to pay.");
+            }
+        }
+
         var isRelational = _dbContext.Database.IsRelational();
         var manageTx = isRelational && _dbContext.Database.CurrentTransaction == null;
         using var transaction = manageTx ? await _dbContext.Database.BeginTransactionAsync() : null;

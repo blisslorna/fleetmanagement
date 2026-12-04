@@ -317,7 +317,7 @@ public class JournalService(
             .Select(g => new { AccountId = g.Key, Debits = g.Sum(x => x.DebitAmount), Credits = g.Sum(x => x.CreditAmount) })
             .ToDictionaryAsync(x => x.AccountId);
 
-        return accounts.Select(a =>
+        return [.. accounts.Select(a =>
         {
             decimal debits = totals.TryGetValue(a.Id, out var t) ? t.Debits : 0m;
             decimal credits = totals.TryGetValue(a.Id, out var t2) ? t2.Credits : 0m;
@@ -325,7 +325,7 @@ public class JournalService(
             return new ChartOfAccountDto(
                 a.Id, a.Code, a.Name, a.Category, a.SubCategory, a.NormalBalance,
                 a.IsSystemAccount, a.IsActive, a.Description, bal);
-        }).ToList();
+        })];
     }
 
     public async Task<Result<ChartOfAccountDto>> CreateAccountAsync(CreateChartOfAccountRequestDto request, string actor = "Owner")
@@ -388,7 +388,7 @@ public class JournalService(
             .ThenByDescending(j => j.Id)
             .ToListAsync();
 
-        return list.Select(MapToDto).ToList();
+        return [.. list.Select(MapToDto)];
     }
 
     public async Task<JournalPagedResultDto> GetJournalEntriesPagedAsync(
@@ -440,7 +440,7 @@ public class JournalService(
             .Take(pageSize)
             .ToListAsync();
 
-        return new JournalPagedResultDto(items.Select(MapToDto).ToList(), totalCount, page, pageSize);
+        return new JournalPagedResultDto([.. items.Select(MapToDto)], totalCount, page, pageSize);
     }
 
     public async Task<Result<GeneralLedgerReportDto>> GetGeneralLedgerAsync(
@@ -478,13 +478,13 @@ public class JournalService(
                     ? l.DebitAmount - l.CreditAmount
                     : l.CreditAmount - l.DebitAmount;
             }
-            allLines = allLines.Where(x => x.JournalEntry.AccountingDate >= start).ToList();
+            allLines = [.. allLines.Where(x => x.JournalEntry.AccountingDate >= start)];
         }
 
         if (toDate.HasValue)
         {
             var end = toDate.Value.Date;
-            allLines = allLines.Where(x => x.JournalEntry.AccountingDate <= end).ToList();
+            allLines = [.. allLines.Where(x => x.JournalEntry.AccountingDate <= end)];
         }
 
         decimal running = opening;
@@ -930,20 +930,23 @@ public class JournalService(
                 expected += s.MovementType == DriverSavingsMovementType.Withdrawal ? -s.Amount : s.Amount;
             foreach (var dl in allDriverLoans)
             {
-                if (AccountingCodes.ResolveCashOrBankAccount(dl.PaymentMethod) == code) expected -= dl.PrincipalAmount;
-                foreach (var rep in dl.Repayments.Where(r => !r.IsReversed && r.PaymentDate <= cutoff && !string.Equals(r.PaymentMethod, "Clearing", StringComparison.OrdinalIgnoreCase) && AccountingCodes.ResolveCashOrBankAccount(r.PaymentMethod) == code))
+                if (!AccountingCodes.IsNonCashSettlementMethod(dl.PaymentMethod) && AccountingCodes.ResolveCashOrBankAccount(dl.PaymentMethod) == code)
+                    expected -= dl.PrincipalAmount;
+                foreach (var rep in dl.Repayments.Where(r => !r.IsReversed && r.PaymentDate <= cutoff && !AccountingCodes.IsNonCashSettlementMethod(r.PaymentMethod) && AccountingCodes.ResolveCashOrBankAccount(r.PaymentMethod) == code))
                     expected += rep.PrincipalPaid + rep.InterestPaid;
             }
             foreach (var bl in allBizLoans)
             {
-                if (AccountingCodes.ResolveCashOrBankAccount(bl.PaymentMethod) == code) expected += bl.PrincipalAmount;
-                foreach (var rep in bl.Repayments.Where(r => !r.IsReversed && r.PaymentDate <= cutoff && AccountingCodes.ResolveCashOrBankAccount(r.PaymentMethod) == code))
+                if (!AccountingCodes.IsNonCashSettlementMethod(bl.PaymentMethod) && AccountingCodes.ResolveCashOrBankAccount(bl.PaymentMethod) == code)
+                    expected += bl.PrincipalAmount;
+                foreach (var rep in bl.Repayments.Where(r => !r.IsReversed && r.PaymentDate <= cutoff && !AccountingCodes.IsNonCashSettlementMethod(r.PaymentMethod) && AccountingCodes.ResolveCashOrBankAccount(r.PaymentMethod) == code))
                     expected -= rep.PrincipalPaid + rep.InterestPaid;
             }
             foreach (var fa in allFixedAssets)
             {
-                if (AccountingCodes.ResolveCashOrBankAccount(fa.PaymentMethod) == code) expected -= fa.AcquisitionCost;
-                if (fa.Status == FixedAssetStatus.Disposed && fa.DisposalDate <= cutoff && fa.DisposalProceeds.HasValue && AccountingCodes.ResolveCashOrBankAccount(fa.PaymentMethod) == code)
+                if (!AccountingCodes.IsNonCashSettlementMethod(fa.PaymentMethod) && AccountingCodes.ResolveCashOrBankAccount(fa.PaymentMethod) == code)
+                    expected -= fa.AcquisitionCost;
+                if (fa.Status == FixedAssetStatus.Disposed && fa.DisposalDate <= cutoff && fa.DisposalProceeds.HasValue && !AccountingCodes.IsNonCashSettlementMethod(fa.PaymentMethod) && AccountingCodes.ResolveCashOrBankAccount(fa.PaymentMethod) == code)
                     expected += fa.DisposalProceeds.Value;
             }
             expected += manualCashAdjustments.Where(m => m.Code == code).Sum(m => m.Net);
@@ -1072,10 +1075,10 @@ public class JournalService(
             .OrderByDescending(p => p.StartDate)
             .ToListAsync();
 
-        return list.Select(p => new AccountingPeriodDto(
+        return [.. list.Select(p => new AccountingPeriodDto(
             p.Id, p.PeriodCode, p.Name, p.StartDate, p.EndDate,
             p.Status, p.IsAdjustmentPeriod, p.ClosedAt, p.ClosedBy,
-            p.ReopenedAt, p.ReopenedBy, p.Notes)).ToList();
+            p.ReopenedAt, p.ReopenedBy, p.Notes))];
     }
 
     public async Task<Result<AccountingPeriodDto>> CreateAccountingPeriodAsync(CreateAccountingPeriodRequestDto request, string actor = "Owner")
@@ -1117,7 +1120,15 @@ public class JournalService(
         return Result<AccountingPeriodDto>.Success(MapPeriodToDto(period));
     }
 
-    public async Task<Result<AccountingPeriodDto>> CloseAccountingPeriodAsync(int periodId, string actor = "Owner")
+    public Task<Result<AccountingPeriodDto>> CloseAccountingPeriodAsync(int periodId, string actor = "Owner")
+        => CloseAccountingPeriodAsync(periodId, actor, enforceChecklist: false, allowOverride: false, overrideReason: null);
+
+    public async Task<Result<AccountingPeriodDto>> CloseAccountingPeriodAsync(
+        int periodId,
+        string actor,
+        bool enforceChecklist,
+        bool allowOverride = false,
+        string? overrideReason = null)
     {
         var period = await _dbContext.AccountingPeriods.FindAsync(periodId);
         if (period == null)
@@ -1126,15 +1137,64 @@ public class JournalService(
         if (period.Status == AccountingPeriodStatus.Closed)
             return Result<AccountingPeriodDto>.Success(MapPeriodToDto(period));
 
-        var tb = await GetTrialBalanceAsync(period.EndDate);
-        if (!tb.IsBalanced)
-            return Result<AccountingPeriodDto>.Failure($"Cannot close period {period.PeriodCode}: Trial Balance is out of balance.");
+        string? trimmedOverrideReason = string.IsNullOrWhiteSpace(overrideReason) ? null : overrideReason.Trim();
+        bool usedOverride = false;
 
-        var recon = await ReconcileSubledgersAsync(period.EndDate);
-        if (!recon.AllReconciled)
+        if (enforceChecklist)
         {
-            var mismatches = string.Join(", ", recon.Items.Where(i => !i.IsReconciled).Select(i => $"{i.SubledgerName} diff={i.Difference:N2}"));
-            return Result<AccountingPeriodDto>.Failure($"Cannot close period {period.PeriodCode}: Subledger discrepancies remain ({mismatches}).");
+            var checklist = await GetMonthEndChecklistAsync(periodId);
+            if (!checklist.TrialBalanceBalanced)
+            {
+                return Result<AccountingPeriodDto>.Failure(
+                    $"Cannot close period {period.PeriodCode}: Trial Balance is out of balance " +
+                    $"(Debits KES {checklist.TrialBalanceTotalDebits:N2}, Credits KES {checklist.TrialBalanceTotalCredits:N2}).");
+            }
+
+            var blockers = new List<string>();
+            if (checklist.PendingBankTransactionsCount > 0)
+                blockers.Add($"{checklist.PendingBankTransactionsCount} pending Bank/M-Pesa transaction(s) (KES {checklist.PendingBankTransactionsAmount:N2})");
+            if (!checklist.DepreciationRunCompleted)
+                blockers.Add("monthly depreciation has not been run for all active depreciable assets");
+            if (!checklist.AllReconciled)
+            {
+                var mismatches = string.Join(", ", checklist.FailedReconciliations.Select(i => $"{i.SubledgerName} ({i.AccountCode}) diff={i.Difference:N2}"));
+                blockers.Add($"subledger discrepancies remain ({mismatches})");
+            }
+
+            if (blockers.Count > 0)
+            {
+                if (!allowOverride)
+                {
+                    return Result<AccountingPeriodDto>.Failure(
+                        $"Cannot close period {period.PeriodCode}: {string.Join("; ", blockers)}. " +
+                        "Complete all checklist steps first or have an Owner close with a documented override reason.");
+                }
+
+                if (string.IsNullOrWhiteSpace(trimmedOverrideReason))
+                {
+                    return Result<AccountingPeriodDto>.Failure(
+                        $"Cannot override close for period {period.PeriodCode}: a documented Owner override reason is required.");
+                }
+
+                usedOverride = true;
+                var overrideNote = $"[Owner Override by {actor} at {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC] Reason: {trimmedOverrideReason} (Bypassed: {string.Join("; ", blockers)})";
+                period.Notes = string.IsNullOrWhiteSpace(period.Notes)
+                    ? overrideNote
+                    : $"{period.Notes}\n{overrideNote}";
+            }
+        }
+        else
+        {
+            var tb = await GetTrialBalanceAsync(period.EndDate);
+            if (!tb.IsBalanced)
+                return Result<AccountingPeriodDto>.Failure($"Cannot close period {period.PeriodCode}: Trial Balance is out of balance.");
+
+            var recon = await ReconcileSubledgersAsync(period.EndDate);
+            if (!recon.AllReconciled)
+            {
+                var mismatches = string.Join(", ", recon.Items.Where(i => !i.IsReconciled).Select(i => $"{i.SubledgerName} diff={i.Difference:N2}"));
+                return Result<AccountingPeriodDto>.Failure($"Cannot close period {period.PeriodCode}: Subledger discrepancies remain ({mismatches}).");
+            }
         }
 
         period.Status = AccountingPeriodStatus.Closed;
@@ -1143,7 +1203,11 @@ public class JournalService(
         period.UpdatedAt = DateTime.UtcNow;
         await _dbContext.SaveChangesAsync();
 
-        await _auditService.LogAsync("AccountingPeriodClosed", "AccountingPeriod", period.Id.ToString(), "Open", "Closed", $"Closed accounting period {period.PeriodCode} by {actor}");
+        var auditAction = usedOverride ? "AccountingPeriodClosedOverride" : "AccountingPeriodClosed";
+        var auditSummary = usedOverride
+            ? $"Closed accounting period {period.PeriodCode} by {actor} with Owner override: {trimmedOverrideReason}"
+            : $"Closed accounting period {period.PeriodCode} by {actor}";
+        await _auditService.LogAsync(auditAction, "AccountingPeriod", period.Id.ToString(), "Open", "Closed", auditSummary);
         return Result<AccountingPeriodDto>.Success(MapPeriodToDto(period));
     }
 
@@ -1247,6 +1311,272 @@ public class JournalService(
             tb.TotalDebits,
             tb.TotalCredits,
             recon.AllReconciled && tb.IsBalanced);
+    }
+
+    public async Task<MonthEndChecklistDto> GetMonthEndChecklistAsync(int? periodId = null)
+    {
+        AccountingPeriod? period;
+        if (periodId.HasValue)
+        {
+            period = await _dbContext.AccountingPeriods
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == periodId.Value);
+
+            if (period == null)
+            {
+                var eatNow = BusinessTime.GetCurrentBusinessDateEat().Date;
+                return new MonthEndChecklistDto(
+                    null,
+                    string.Empty,
+                    $"Period #{periodId.Value} Not Found",
+                    eatNow,
+                    eatNow,
+                    null,
+                    0, 0m,
+                    false, false, 0, 0, 0m,
+                    false, 0m, 0m,
+                    false, 0, [],
+                    false, false,
+                    []);
+            }
+        }
+        else
+        {
+            period = await _dbContext.AccountingPeriods
+                .AsNoTracking()
+                .Where(p => p.Status == AccountingPeriodStatus.Open && !p.IsAdjustmentPeriod)
+                .OrderBy(p => p.StartDate)
+                .FirstOrDefaultAsync();
+
+            period ??= await _dbContext.AccountingPeriods
+                .AsNoTracking()
+                .Where(p => p.Status == AccountingPeriodStatus.Open)
+                .OrderBy(p => p.StartDate)
+                .FirstOrDefaultAsync();
+
+            period ??= await _dbContext.AccountingPeriods
+                .AsNoTracking()
+                .OrderByDescending(p => p.EndDate)
+                .FirstOrDefaultAsync();
+        }
+
+        var fallbackDate = BusinessTime.GetCurrentBusinessDateEat().Date;
+        DateTime start = period?.StartDate.Date ?? new DateTime(fallbackDate.Year, fallbackDate.Month, 1);
+        DateTime end = period?.EndDate.Date ?? start.AddMonths(1).AddDays(-1);
+        string periodCode = period?.PeriodCode ?? $"{start:yyyy-MM}";
+        string periodName = period?.Name ?? $"{start:MMMM yyyy}";
+        string periodMonth = $"{end:yyyy-MM}";
+
+        // Step 1: Pending Bank & M-Pesa Deposits in [start .. end]
+        var periodExclusiveEnd = end.AddDays(1);
+        var pendingBankTxs = await _dbContext.BankTransactions
+            .AsNoTracking()
+            .Where(b => b.TransactionDate >= start
+                     && b.TransactionDate < periodExclusiveEnd
+                     && (b.Status == BankTransactionStatus.Imported
+                         || b.Status == BankTransactionStatus.MatchedPendingConfirmation
+                         || b.Status == BankTransactionStatus.NeedsReview
+                         || b.Status == BankTransactionStatus.Unmatched))
+            .OrderBy(b => b.TransactionDate)
+            .Select(b => new
+            {
+                b.TransactionDate,
+                b.SourceChannel,
+                b.ExternalTransactionReference,
+                b.DepositorName,
+                b.Amount,
+                b.Status
+            })
+            .ToListAsync();
+
+        int pendingBankCount = pendingBankTxs.Count;
+        decimal pendingBankAmount = pendingBankTxs.Sum(x => x.Amount);
+        bool step1Passed = pendingBankCount == 0;
+        var step1Details = pendingBankTxs
+            .Take(5)
+            .Select(x => $"{x.TransactionDate:yyyy-MM-dd} • {x.SourceChannel} • {x.ExternalTransactionReference} ({x.DepositorName}): KES {x.Amount:N2} [{x.Status}]")
+            .ToList();
+        if (pendingBankCount > 5)
+            step1Details.Add($"...and {pendingBankCount - 5} more pending transaction(s).");
+
+        // Step 2: Monthly Depreciation Run for periodMonth (yyyy-MM)
+        var activeAssets = await _dbContext.FixedAssets
+            .AsNoTracking()
+            .Where(a => a.Status == FixedAssetStatus.Active
+                     && a.UsefulLifeMonths > 0
+                     && a.AcquisitionDate <= end)
+            .Select(a => new
+            {
+                a.Id,
+                a.AssetCode,
+                a.Name,
+                Remaining = (a.AcquisitionCost - a.SalvageValue) - a.AccumulatedDepreciation
+            })
+            .ToListAsync();
+
+        string deprSuffix = $":{periodMonth}";
+        var postedDeprEntries = await _dbContext.JournalEntries
+            .AsNoTracking()
+            .Where(j => j.Status == JournalEntryStatus.Posted
+                     && j.SourceType == AccountingSourceType.Depreciation
+                     && j.IdempotencyKey != null
+                     && j.IdempotencyKey.EndsWith(deprSuffix))
+            .Select(j => new
+            {
+                j.IdempotencyKey,
+                Amount = j.Lines.Where(l => l.DebitAmount > 0m).Sum(l => l.DebitAmount)
+            })
+            .ToListAsync();
+
+        var postedAssetKeys = postedDeprEntries
+            .Where(x => !string.IsNullOrEmpty(x.IdempotencyKey))
+            .Select(x => x.IdempotencyKey!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var unrunAssets = activeAssets
+            .Where(a => a.Remaining > 0m && !postedAssetKeys.Contains($"DEPR:{a.Id}:{periodMonth}"))
+            .ToList();
+
+        int eligibleAssetCount = activeAssets.Count(a => a.Remaining > 0m || postedAssetKeys.Contains($"DEPR:{a.Id}:{periodMonth}"));
+        bool hasDepreciableAssets = eligibleAssetCount > 0 || postedDeprEntries.Count > 0;
+        bool depreciationRunCompleted = unrunAssets.Count == 0;
+        decimal postedDeprAmount = postedDeprEntries.Sum(x => x.Amount);
+
+        var step2Details = unrunAssets
+            .Take(5)
+            .Select(a => $"{a.AssetCode} ({a.Name}): Remaining depreciable KES {a.Remaining:N2}")
+            .ToList();
+        if (unrunAssets.Count > 5)
+            step2Details.Add($"...and {unrunAssets.Count - 5} more asset(s) awaiting depreciation.");
+
+        // Step 3: Subledger-to-GL Reconciliation & Balanced Trial Balance
+        var recon = await ReconcileSubledgersAsync(end);
+        var tb = await GetTrialBalanceAsync(end);
+        var failedReconItems = recon.Items.Where(i => !i.IsReconciled).ToList();
+        bool step3Passed = recon.AllReconciled && tb.IsBalanced;
+
+        var step3Details = new List<string>();
+        if (!tb.IsBalanced)
+        {
+            step3Details.Add($"Trial Balance out of balance: Debits KES {tb.TotalDebits:N2} vs Credits KES {tb.TotalCredits:N2} (Period cannot close until balanced).");
+        }
+        foreach (var item in failedReconItems)
+        {
+            step3Details.Add($"{item.SubledgerName} ({item.AccountCode}): Subledger KES {item.ExpectedSubledgerBalance:N2} vs GL KES {item.GeneralLedgerBalance:N2} (Diff KES {item.Difference:N2})");
+        }
+
+        // Step 4: Lock & Close Period
+        bool isClosed = period?.Status == AccountingPeriodStatus.Closed;
+        bool canCloseSafely = period != null && !isClosed && step1Passed && depreciationRunCompleted && step3Passed;
+        bool canOwnerOverride = period != null && !isClosed && !canCloseSafely && tb.IsBalanced;
+
+        var steps = new List<MonthEndChecklistStepDto>
+        {
+            new(
+                StepKey: "bank-deposits",
+                StepNumber: 1,
+                Title: "Pending Bank & M-Pesa Deposits",
+                Description: "Verify zero unreviewed or pending bank/M-Pesa transactions remain within the period dates.",
+                Status: step1Passed ? "pass" : "warning",
+                Passed: step1Passed,
+                BlocksClose: !step1Passed,
+                SummaryMetric: step1Passed
+                    ? "0 pending transactions"
+                    : $"{pendingBankCount} pending (KES {pendingBankAmount:N2})",
+                ActionLabel: step1Passed ? null : "Go to Bank Reconciliation",
+                ActionKey: step1Passed ? null : "open-bank-recon",
+                Details: step1Details
+            ),
+            new(
+                StepKey: "depreciation",
+                StepNumber: 2,
+                Title: "Monthly Depreciation Run",
+                Description: $"Confirm straight-line depreciation (5210 / 1590) has been posted for {periodMonth}.",
+                Status: depreciationRunCompleted ? "pass" : "action_required",
+                Passed: depreciationRunCompleted,
+                BlocksClose: !depreciationRunCompleted,
+                SummaryMetric: !hasDepreciableAssets
+                    ? "No active depreciable assets"
+                    : depreciationRunCompleted
+                        ? $"{postedDeprEntries.Count} entry(ies) posted (KES {postedDeprAmount:N2})"
+                        : $"{unrunAssets.Count} asset(s) pending {periodMonth} run",
+                ActionLabel: depreciationRunCompleted ? null : $"Run Depreciation ({periodMonth})",
+                ActionKey: depreciationRunCompleted ? null : "run-depreciation",
+                Details: step2Details
+            ),
+            new(
+                StepKey: "reconciliation",
+                StepNumber: 3,
+                Title: "Subledger-to-GL Reconciliation",
+                Description: "Verify 0.00 variance across control accounts (2110, 2120, 2130, 1130, 2210, 1510) and balanced journals.",
+                Status: step3Passed ? "pass" : "warning",
+                Passed: step3Passed,
+                BlocksClose: !step3Passed,
+                SummaryMetric: step3Passed
+                    ? $"All {recon.Items.Count} subledgers reconciled • TB Balanced (KES {tb.TotalDebits:N2})"
+                    : $"{failedReconItems.Count} mismatch(es) • TB {(tb.IsBalanced ? "Balanced" : "UNBALANCED")}",
+                ActionLabel: step3Passed ? null : "Inspect Subledger Reconciliations",
+                ActionKey: step3Passed ? null : "open-reconciliation",
+                Details: step3Details
+            ),
+            new(
+                StepKey: "lock-period",
+                StepNumber: 4,
+                Title: "Lock & Close Period",
+                Description: "Lock the accounting period to block backdated postings once checks pass (or Owner override with reason).",
+                Status: isClosed ? "pass" : (canCloseSafely ? "action_required" : "warning"),
+                Passed: isClosed,
+                BlocksClose: false,
+                SummaryMetric: period == null
+                    ? "No accounting period record found"
+                    : isClosed
+                        ? $"Closed by {period.ClosedBy ?? "Owner"}"
+                        : canCloseSafely
+                            ? $"Ready to close {periodCode}"
+                            : tb.IsBalanced
+                                ? "Prerequisites incomplete (Owner override allowed with reason)"
+                                : "Blocked: Trial Balance unbalanced",
+                ActionLabel: period == null || isClosed
+                    ? null
+                    : canCloseSafely
+                        ? $"Close Period {periodCode}"
+                        : canOwnerOverride
+                            ? $"Owner Override Close ({periodCode})"
+                            : null,
+                ActionKey: period == null || isClosed
+                    ? null
+                    : canCloseSafely
+                        ? "close-period"
+                        : canOwnerOverride
+                            ? "override-close-period"
+                            : null,
+                Details: isClosed && !string.IsNullOrWhiteSpace(period?.Notes) ? [period!.Notes!] : []
+            )
+        };
+
+        return new MonthEndChecklistDto(
+            period?.Id,
+            periodCode,
+            periodName,
+            start,
+            end,
+            period?.Status,
+            pendingBankCount,
+            pendingBankAmount,
+            hasDepreciableAssets,
+            depreciationRunCompleted,
+            eligibleAssetCount,
+            postedDeprEntries.Count,
+            postedDeprAmount,
+            tb.IsBalanced,
+            tb.TotalDebits,
+            tb.TotalCredits,
+            recon.AllReconciled,
+            failedReconItems.Count,
+            failedReconItems,
+            canCloseSafely,
+            canOwnerOverride,
+            steps);
     }
 
     public async Task<Result<AccountingExportFileDto>> ExportReportAsync(
@@ -1422,8 +1752,8 @@ public class JournalService(
                         Description: $"Approved Historical Opening Balances ({request.SourceReference ?? "Owner Approved"})",
                         SourceType: AccountingSourceType.Manual,
                         SourceRecordId: request.SourceReference ?? $"OPENING-{request.OpeningBalanceDate:yyyyMMdd}",
-                        Lines: request.ApprovedOpeningBalances.Select(l => new JournalLineInputDto(
-                            l.AccountCode, l.DebitAmount, l.CreditAmount, l.Description ?? "Opening balance", l.VehicleId)).ToList(),
+                        Lines: [.. request.ApprovedOpeningBalances.Select(l => new JournalLineInputDto(
+                            l.AccountCode, l.DebitAmount, l.CreditAmount, l.Description ?? "Opening balance", l.VehicleId))],
                         IdempotencyKey: obKey,
                         AllowAdjustmentPeriod: request.AllowAdjustmentPeriod), actor);
 

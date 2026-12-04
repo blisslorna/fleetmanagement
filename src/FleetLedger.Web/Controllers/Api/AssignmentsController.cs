@@ -1,11 +1,15 @@
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("fleet.view", "drivers.view", "fleet.shifts")]
 [Route("api/[controller]")]
 public class AssignmentsController(IDriverAssignmentService assignmentService) : ControllerBase
 {
@@ -19,6 +23,7 @@ public class AssignmentsController(IDriverAssignmentService assignmentService) :
     }
 
     [HttpPost]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> CreateAssignment([FromBody] CreateAssignmentDto dto)
     {
         var result = await _assignmentService.CreateAssignmentAsync(dto);
@@ -27,6 +32,7 @@ public class AssignmentsController(IDriverAssignmentService assignmentService) :
     }
 
     [HttpPut("{id}")]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> UpdateAssignment(int id, [FromBody] UpdateAssignmentDto dto)
     {
         if (id != dto.AssignmentId) return BadRequest(new { message = "Assignment ID mismatch." });
@@ -36,6 +42,7 @@ public class AssignmentsController(IDriverAssignmentService assignmentService) :
     }
 
     [HttpPost("{id}/cancel")]
+    [RequirePermission("fleet.shifts")]
     public async Task<IActionResult> CancelAssignment(int id, [FromBody] CancelAssignmentDto dto)
     {
         if (id != dto.AssignmentId) return BadRequest(new { message = "Assignment ID mismatch." });

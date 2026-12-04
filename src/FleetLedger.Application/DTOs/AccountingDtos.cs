@@ -274,6 +274,51 @@ public record MonthEndStatusDto(
     bool CanClosePeriod
 );
 
+public record MonthEndChecklistStepDto(
+    string StepKey,
+    int StepNumber,
+    string Title,
+    string Description,
+    string Status,
+    bool Passed,
+    bool BlocksClose,
+    string? SummaryMetric,
+    string? ActionLabel,
+    string? ActionKey,
+    IReadOnlyList<string>? Details = null
+);
+
+public record MonthEndChecklistDto(
+    int? PeriodId,
+    string PeriodCode,
+    string PeriodName,
+    DateTime StartDate,
+    DateTime EndDate,
+    AccountingPeriodStatus? PeriodStatus,
+    int PendingBankTransactionsCount,
+    decimal PendingBankTransactionsAmount,
+    bool HasDepreciableAssets,
+    bool DepreciationRunCompleted,
+    int EligibleDepreciableAssetsCount,
+    int PostedDepreciationEntriesCount,
+    decimal PostedDepreciationAmount,
+    bool TrialBalanceBalanced,
+    decimal TrialBalanceTotalDebits,
+    decimal TrialBalanceTotalCredits,
+    bool AllReconciled,
+    int FailedReconciliationCount,
+    IReadOnlyList<SubledgerReconciliationItemDto> FailedReconciliations,
+    bool CanCloseSafely,
+    bool CanOwnerOverride,
+    IReadOnlyList<MonthEndChecklistStepDto> Steps
+);
+
+public record CloseAccountingPeriodRequestDto(
+    bool AllowOverride = false,
+    string? OverrideReason = null,
+    string? IdempotencyKey = null
+);
+
 public record AccountingExportFileDto(
     byte[] Content,
     string ContentType,
@@ -327,13 +372,25 @@ public record DriverSavingsDto(
     int? JournalEntryId
 );
 
+public record LiquidAccountBalanceDto(
+    string AccountCode,
+    string AccountName,
+    decimal AvailableBalance
+);
+
 public record DisburseDriverLoanRequestDto(
     int DriverId,
     decimal PrincipalAmount,
     decimal InterestRatePercent,
     DateTime DisbursementDate,
     string PaymentMethod = "Cash",
-    string? Notes = null
+    string? Notes = null,
+    string? SourceAccountCode = null,
+    bool IsNonCashConversion = false,
+    string? NonCashCreditAccountCode = null,
+    bool AllowOverdraft = false,
+    bool ValidateSourceBalance = false,
+    string? IdempotencyKey = null
 );
 
 public record DriverLoanRepaymentRequestDto(
@@ -342,7 +399,8 @@ public record DriverLoanRepaymentRequestDto(
     decimal InterestPaid,
     DateTime PaymentDate,
     string PaymentMethod = "Cash",
-    string? Reference = null
+    string? Reference = null,
+    int? ExpectedDriverId = null
 );
 
 public record DriverLoanDto(
@@ -365,7 +423,10 @@ public record CreateBusinessLoanRequestDto(
     DateTime StartDate,
     int? VehicleId = null,
     string PaymentMethod = "Bank",
-    string? Notes = null
+    string? Notes = null,
+    bool PaidDirectlyToVehicleAsset = false,
+    string? DebitAccountCode = null,
+    string? IdempotencyKey = null
 );
 
 public record BusinessLoanRepaymentRequestDto(
@@ -374,7 +435,12 @@ public record BusinessLoanRepaymentRequestDto(
     decimal InterestPaid,
     DateTime PaymentDate,
     string PaymentMethod = "Bank",
-    string? Reference = null
+    string? Reference = null,
+    int? ExpectedVehicleId = null,
+    string? SourceAccountCode = null,
+    bool AllowOverdraft = false,
+    bool ValidateSourceBalance = false,
+    string? IdempotencyKey = null
 );
 
 public record BusinessLoanDto(

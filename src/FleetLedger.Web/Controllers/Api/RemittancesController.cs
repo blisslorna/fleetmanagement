@@ -3,16 +3,20 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
+[Authorize]
+[RequirePermission("financial.view", "financial.remittance")]
 [Route("api/[controller]")]
 public class RemittancesController(
     IDailyRemittanceService remittanceService,
@@ -67,6 +71,7 @@ public class RemittancesController(
     }
 
     [HttpPost("adjust-target")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> AdjustTarget([FromBody] UpdateRemittanceTargetDto dto)
     {
         var result = await _remittanceService.AdjustDailyTargetAsync(dto);
@@ -75,6 +80,7 @@ public class RemittancesController(
     }
 
     [HttpPost("{id}/configure-shifts")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> ConfigureShifts(int id, [FromBody] ConfigureDailyShiftsDto dto)
     {
         var request = dto with { RemittanceId = id };
@@ -84,6 +90,7 @@ public class RemittancesController(
     }
 
     [HttpPost("configure-shifts")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> ConfigureShiftsDirect([FromBody] ConfigureDailyShiftsDto dto)
     {
         var result = await _remittanceService.ConfigureDailyShiftsAsync(dto);
@@ -92,6 +99,7 @@ public class RemittancesController(
     }
 
     [HttpPost("auto-allocate")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> AutoAllocateAll()
     {
         var result = await _allocationService.AutoAllocateAllUnallocatedPaymentsAsync();
@@ -99,6 +107,7 @@ public class RemittancesController(
     }
 
     [HttpPost("rebuild-cache")]
+    [RequirePermission("financial.remittance")]
     public async Task<IActionResult> RebuildAllocationsCache()
     {
         var result = await _remittanceService.RebuildAllocationsCacheAsync();

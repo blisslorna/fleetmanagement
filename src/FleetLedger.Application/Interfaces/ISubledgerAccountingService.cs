@@ -14,6 +14,7 @@ public interface ISubledgerAccountingService
     Task<Result<DriverLoanDto>> DisburseDriverLoanAsync(DisburseDriverLoanRequestDto request, string actor = "Owner");
     Task<Result<DriverLoanDto>> RecordDriverLoanRepaymentAsync(DriverLoanRepaymentRequestDto request, string actor = "Owner");
     Task<IReadOnlyList<DriverLoanDto>> GetDriverLoansAsync(int? driverId = null);
+    Task<IReadOnlyList<LiquidAccountBalanceDto>> GetLiquidAccountBalancesAsync(DateTime? asOfDate = null);
 
     Task<Result<BusinessLoanDto>> RecordBusinessLoanProceedsAsync(CreateBusinessLoanRequestDto request, string actor = "Owner");
     Task<Result<BusinessLoanDto>> RecordBusinessLoanRepaymentAsync(BusinessLoanRepaymentRequestDto request, string actor = "Owner");
