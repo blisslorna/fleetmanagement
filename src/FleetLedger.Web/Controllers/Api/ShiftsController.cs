@@ -30,7 +30,7 @@ public class ShiftsController(
         var targetDate = ParseDateOrDefault(date);
 
         // Ensure remittances exist for vehicles on target date
-        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate);
+        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate, respectVehicleInceptionDate: true);
 
         var remittances = await _dbContext.DailyRemittances
             .Include(r => r.Vehicle)
@@ -82,7 +82,7 @@ public class ShiftsController(
         var targetDate = ParseDateOrDefault(date);
 
         // Ensure remittances exist
-        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate);
+        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate, respectVehicleInceptionDate: true);
 
         var query = _dbContext.DailyRemittances
             .Include(r => r.Vehicle)
@@ -174,7 +174,7 @@ public class ShiftsController(
         // Ensure remittances exist across all 7 days
         for (var d = monday; d <= sunday; d = d.AddDays(1))
         {
-            await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(d);
+            await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(d, respectVehicleInceptionDate: true);
         }
 
         var driversQuery = _dbContext.Drivers
@@ -315,7 +315,7 @@ public class ShiftsController(
         }
 
         // Ensure remittance exists for vehicle/date
-        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate);
+        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate, respectVehicleInceptionDate: true);
         var remittance = await _dbContext.DailyRemittances
             .Include(r => r.Vehicle)
             .Include(r => r.DriverShifts)
@@ -686,7 +686,7 @@ public class ShiftsController(
 
                     if (wasAssignedOnDay)
                     {
-                        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(d);
+                        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(d, respectVehicleInceptionDate: true);
                     }
                 }
             }
@@ -1015,8 +1015,8 @@ public class ShiftsController(
         fromDate = fromDate.Date;
         toDate = toDate.Date;
 
-        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(fromDate);
-        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(toDate);
+        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(fromDate, respectVehicleInceptionDate: true);
+        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(toDate, respectVehicleInceptionDate: true);
 
         // 1. On fromDate: change driver shift from DayOff to Scheduled
         var fromShifts = await _dbContext.DailyRemittanceDriverShifts
@@ -1095,7 +1095,7 @@ public class ShiftsController(
         }
         targetDate = targetDate.Date;
 
-        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate);
+        await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate, respectVehicleInceptionDate: true);
 
         var shifts = await _dbContext.DailyRemittanceDriverShifts
             .Include(s => s.DailyRemittance)
@@ -1376,7 +1376,7 @@ public class ShiftsController(
 
         for (var dt = startDate; dt <= endDate; dt = dt.AddDays(1))
         {
-            await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(dt);
+            await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(dt, respectVehicleInceptionDate: true);
 
             var rem = await _dbContext.DailyRemittances
                 .Include(r => r.Adjustments)

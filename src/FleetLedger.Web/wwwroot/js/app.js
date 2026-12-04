@@ -771,43 +771,6 @@
       } catch (_) { }
     },
 
-    openDailyDigestModal: async function () {
-      const dEl = document.getElementById('digest-date-input');
-      if (dEl && !dEl.value) dEl.value = new Date().toISOString().slice(0, 10);
-      this.openModal('modal-daily-digest');
-      await this.loadDailyDigest();
-    },
-
-    loadDailyDigest: async function () {
-      const body = document.getElementById('digest-summary-body');
-      const dt = document.getElementById('digest-date-input')?.value || '';
-      if (!body) return;
-      try {
-        const res = await fetch(`/api/dashboard/daily-digest${dt ? '?date=' + dt : ''}`);
-        if (!res.ok) throw new Error('Failed to load digest');
-        const d = await res.json();
-        const shortfallsHtml = (d.shortfallVehicles || []).length === 0
-          ? '<span style="color:#10B981;">All active vehicles settled for the day!</span>'
-          : d.shortfallVehicles.map(s => `<div>• <strong>${this.escapeHtml(s.registrationNumber)}</strong> (${this.escapeHtml(s.driverName)}): Shortfall <strong style="color:#EF4444;">${this.fmtMoney(s.shortfallAmount)}</strong></div>`).join('');
-        const compHtml = (d.expiringCompliance7Days || []).length === 0
-          ? '<span>None expiring within 7 days.</span>'
-          : d.expiringCompliance7Days.map(c => `<div>• <strong>${this.escapeHtml(c.registrationNumber)}</strong> ${this.escapeHtml(c.documentType)} (${c.expiryDate})</div>`).join('');
-        body.innerHTML = `
-          <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px;">
-            <div class="kpi-card" style="padding:10px;"><span class="kpi-title">Expected</span><div class="kpi-value" style="font-size:1.1rem;">${this.fmtMoney(d.totalExpected)}</div></div>
-            <div class="kpi-card" style="padding:10px;"><span class="kpi-title">Collected (${d.collectionRatePct}%)</span><div class="kpi-value" style="font-size:1.1rem; color:#10B981;">${this.fmtMoney(d.totalCollected)}</div></div>
-            <div class="kpi-card" style="padding:10px;"><span class="kpi-title">Cash / M-Pesa / Bank</span><div style="font-size:0.82rem; font-weight:600; margin-top:4px;">${this.fmtMoney(d.cashCollected)} / ${this.fmtMoney(d.mpesaCollected)} / ${this.fmtMoney(d.bankCollected)}</div></div>
-            <div class="kpi-card" style="padding:10px;"><span class="kpi-title">Pending Review</span><div class="kpi-value" style="font-size:1.1rem; color:#F59E0B;">${d.pendingReviewCount} (${this.fmtMoney(d.pendingReviewAmount)})</div></div>
-          </div>
-          <div style="padding:12px; border:1px solid var(--border-color); border-radius:6px;"><strong>Shortfall Vehicles:</strong><div style="margin-top:6px; font-size:0.85rem;">${shortfallsHtml}</div></div>
-          <div style="padding:12px; border:1px solid var(--border-color); border-radius:6px;"><strong>Grounded Vehicles:</strong> <span style="font-size:0.85rem;">${(d.groundedVehicles || []).join(', ') || 'None'}</span></div>
-          <div style="padding:12px; border:1px solid var(--border-color); border-radius:6px;"><strong>Compliance Expiring &le; 7 Days:</strong><div style="margin-top:6px; font-size:0.85rem;">${compHtml}</div></div>
-        `;
-      } catch (err) {
-        body.innerHTML = `<div style="color:#EF4444;">${this.escapeHtml(err.message)}</div>`;
-      }
-    },
-
     filterAccountingAuditLogs: async function () {
       const tbody = document.getElementById('audit-table-body');
       if (!tbody) return;
@@ -1279,8 +1242,12 @@
 
           const drvType = d.driverType || 'PSV';
           const expYrs = d.totalExperienceYears ?? 0;
-          const scoreVal = d.performanceScore ?? 100;
-          const scoreBadge = scoreVal >= 85 ? 'badge-success' : (scoreVal >= 70 ? 'badge-info' : (scoreVal >= 55 ? 'badge-warning' : 'badge-danger'));
+          const isUnrated = d.performanceScore === null || d.performanceScore === undefined || d.performanceTier === 'Not Rated';
+          const scoreVal = isUnrated ? null : Number(d.performanceScore);
+          const scoreBadge = isUnrated ? 'badge-secondary' : (scoreVal >= 85 ? 'badge-success' : (scoreVal >= 70 ? 'badge-info' : (scoreVal >= 55 ? 'badge-warning' : 'badge-danger')));
+          const scoreHtml = isUnrated
+            ? `<span class="badge badge-secondary" title="No shifts, remittances, or incidents logged yet">Unrated</span>`
+            : `<span class="badge ${scoreBadge}" title="${this.escapeHtml(d.performanceTier || '')}">${scoreVal.toFixed(0)}</span>`;
 
           return `
           <tr data-driver-id="${d.id}">
@@ -1301,7 +1268,7 @@
             </td>
             <td data-label="Assigned Vehicle">${assignedVehHtml}</td>
             <td data-label="Assigned Since">${assignedSinceHtml}</td>
-            <td data-label="Score"><span class="badge ${scoreBadge}">${Number(scoreVal).toFixed(0)}</span></td>
+            <td data-label="Score">${scoreHtml}</td>
             <td data-label="Status"><span class="badge ${badgeClass}">${d.status}</span></td>
             <td data-label="Actions">
               <div class="table-actions" style="display:inline-flex; gap:6px; flex-wrap:nowrap; align-items:center; white-space:nowrap;">
@@ -2961,7 +2928,7 @@
         tbody.innerHTML = rows.map(w => {
           const badgeClass = w.outcome === 'Created' || w.outcome === 'Reversed' ? 'badge-success'
             : (w.outcome === 'DuplicateIgnored' ? 'badge-info'
-            : (w.outcome === 'ReversalRequired' ? 'badge-warning' : 'badge-danger'));
+              : (w.outcome === 'ReversalRequired' ? 'badge-warning' : 'badge-danger'));
           const canReplay = w.outcome === 'Failed' || w.outcome === 'ReversalRequired';
           return `
             <tr>
@@ -8822,6 +8789,18 @@
         const res = await fetch(`/api/drivers/${driverId}/performance`);
         if (!res.ok) return;
         const p = await res.json();
+        if (p.ratingTier === 'Not Rated') {
+          el.innerHTML = `
+            <div style="background:var(--bg-input); border:1px solid var(--border-color); border-radius:10px; padding:14px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <strong style="font-size:1rem;">Performance Scorecard (30d)</strong>
+                <span class="badge badge-info" style="margin-left:8px;">${this.escapeHtml(p.driverType)}</span>
+                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:4px;">New or inactive driver — score will appear once shifts, remittances, mileage, or incidents are logged.</div>
+              </div>
+              <span class="badge badge-secondary">Not Rated</span>
+            </div>`;
+          return;
+        }
         const tierColor = p.overallScore >= 85 ? '#10B981' : (p.overallScore >= 70 ? '#3B82F6' : (p.overallScore >= 55 ? '#F59E0B' : '#EF4444'));
         el.innerHTML = `
           <div style="background:var(--bg-input); border:1px solid var(--border-color); border-radius:10px; padding:14px 16px;">
@@ -10952,15 +10931,15 @@
       try {
         const res = id > 0
           ? await fetch(`/api/lookups/${id}`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ id, displayName, description, metadataJson, sortOrder, isActive })
-            })
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, displayName, description, metadataJson, sortOrder, isActive })
+          })
           : await fetch('/api/lookups', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ category, displayName, code, description, metadataJson, sortOrder })
-            });
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ category, displayName, code, description, metadataJson, sortOrder })
+          });
         const data = await res.json();
         if (!res.ok || data.success === false) throw new Error(data.message || 'Failed to save lookup item');
         this.closeModal('modal-lookup-item');
@@ -10996,72 +10975,72 @@
       }
     },
 
-            switchPrepaymentTab: function (tab) {
-              const bal = document.getElementById('prep-tab-balances');
-              const mov = document.getElementById('prep-tab-movements');
-              const btnBal = document.getElementById('prep-tab-btn-balances');
-              const btnMov = document.getElementById('prep-tab-btn-movements');
-              const showMov = tab === 'movements';
-              if (bal) bal.style.display = showMov ? 'none' : '';
-              if (mov) mov.style.display = showMov ? '' : 'none';
-              if (btnBal) btnBal.className = showMov ? 'btn btn-secondary' : 'btn btn-primary';
-              if (btnMov) btnMov.className = showMov ? 'btn btn-primary' : 'btn btn-secondary';
-            },
+    switchPrepaymentTab: function (tab) {
+      const bal = document.getElementById('prep-tab-balances');
+      const mov = document.getElementById('prep-tab-movements');
+      const btnBal = document.getElementById('prep-tab-btn-balances');
+      const btnMov = document.getElementById('prep-tab-btn-movements');
+      const showMov = tab === 'movements';
+      if (bal) bal.style.display = showMov ? 'none' : '';
+      if (mov) mov.style.display = showMov ? '' : 'none';
+      if (btnBal) btnBal.className = showMov ? 'btn btn-secondary' : 'btn btn-primary';
+      if (btnMov) btnMov.className = showMov ? 'btn btn-primary' : 'btn btn-secondary';
+    },
 
-            resetPrepaymentFilters: function () {
-              const v = document.getElementById('prep-filter-vehicle');
-              const f = document.getElementById('prep-filter-from');
-              const t = document.getElementById('prep-filter-to');
-              const s = document.getElementById('prep-filter-status');
-              if (v) v.value = '';
-              if (f) f.value = '';
-              if (t) t.value = '';
-              if (s) s.value = '';
-              this.loadPrepaymentsLedger();
-            },
+    resetPrepaymentFilters: function () {
+      const v = document.getElementById('prep-filter-vehicle');
+      const f = document.getElementById('prep-filter-from');
+      const t = document.getElementById('prep-filter-to');
+      const s = document.getElementById('prep-filter-status');
+      if (v) v.value = '';
+      if (f) f.value = '';
+      if (t) t.value = '';
+      if (s) s.value = '';
+      this.loadPrepaymentsLedger();
+    },
 
-            loadPrepaymentsLedger: async function () {
-              try {
-                const vehSel = document.getElementById('prep-filter-vehicle');
-                if (vehSel && vehSel.options.length <= 1) {
-                  const vRes = await fetch('/api/vehicles');
-                  if (vRes.ok) {
-                    const vList = await vRes.json();
-                    vList.forEach(v => {
-                      const opt = document.createElement('option');
-                      opt.value = v.id;
-                      opt.textContent = v.registrationNumber;
-                      vehSel.appendChild(opt);
-                    });
-                  }
-                }
-                const params = new URLSearchParams();
-                const vehId = vehSel?.value;
-                const from = document.getElementById('prep-filter-from')?.value;
-                const to = document.getElementById('prep-filter-to')?.value;
-                const status = document.getElementById('prep-filter-status')?.value;
-                if (vehId) params.set('vehicleId', vehId);
-                if (from) params.set('fromDate', from);
-                if (to) params.set('toDate', to);
-                if (status) params.set('status', status);
+    loadPrepaymentsLedger: async function () {
+      try {
+        const vehSel = document.getElementById('prep-filter-vehicle');
+        if (vehSel && vehSel.options.length <= 1) {
+          const vRes = await fetch('/api/vehicles');
+          if (vRes.ok) {
+            const vList = await vRes.json();
+            vList.forEach(v => {
+              const opt = document.createElement('option');
+              opt.value = v.id;
+              opt.textContent = v.registrationNumber;
+              vehSel.appendChild(opt);
+            });
+          }
+        }
+        const params = new URLSearchParams();
+        const vehId = vehSel?.value;
+        const from = document.getElementById('prep-filter-from')?.value;
+        const to = document.getElementById('prep-filter-to')?.value;
+        const status = document.getElementById('prep-filter-status')?.value;
+        if (vehId) params.set('vehicleId', vehId);
+        if (from) params.set('fromDate', from);
+        if (to) params.set('toDate', to);
+        if (status) params.set('status', status);
 
-                const res = await fetch(`/api/prepayments?${params.toString()}`);
-                if (!res.ok) return;
-                const data = await res.json();
-                const sum = data.summary || {};
-                const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = this.fmtMoney(v || 0); };
-                setTxt('prep-kpi-liability', sum.totalLiabilityBalance2120);
-                setTxt('prep-kpi-available', sum.totalAvailableBalance);
-                setTxt('prep-kpi-applied', sum.totalAppliedToFutureBalance);
-                setTxt('prep-kpi-recognized', sum.totalRecognizedRevenue);
-                setTxt('prep-kpi-refunded', sum.totalRefundedOrReversed);
+        const res = await fetch(`/api/prepayments?${params.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const sum = data.summary || {};
+        const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = this.fmtMoney(v || 0); };
+        setTxt('prep-kpi-liability', sum.totalLiabilityBalance2120);
+        setTxt('prep-kpi-available', sum.totalAvailableBalance);
+        setTxt('prep-kpi-applied', sum.totalAppliedToFutureBalance);
+        setTxt('prep-kpi-recognized', sum.totalRecognizedRevenue);
+        setTxt('prep-kpi-refunded', sum.totalRefundedOrReversed);
 
-                const tbody = document.getElementById('prep-table-body');
-                if (tbody) {
-                  const list = data.prepayments || [];
-                  tbody.innerHTML = list.length === 0
-                    ? '<tr><td colspan="10" style="text-align:center; padding:24px; color:var(--text-muted);">No vehicle prepayments found.</td></tr>'
-                    : list.map(p => `
+        const tbody = document.getElementById('prep-table-body');
+        if (tbody) {
+          const list = data.prepayments || [];
+          tbody.innerHTML = list.length === 0
+            ? '<tr><td colspan="10" style="text-align:center; padding:24px; color:var(--text-muted);">No vehicle prepayments found.</td></tr>'
+            : list.map(p => `
               <tr>
                 <td><code>${this.escapeHtml(p.prepaymentReference || '')}</code></td>
                 <td><strong>${this.escapeHtml(p.vehicleRegistration || '')}</strong></td>
@@ -11074,14 +11053,14 @@
                 <td class="num"><strong>${this.fmtMoney(p.liabilityBalance)}</strong></td>
                 <td><span class="badge badge-info">${this.escapeHtml(p.status || '')}</span></td>
               </tr>`).join('');
-                }
+        }
 
-                const mBody = document.getElementById('prep-movements-body');
-                if (mBody) {
-                  const movs = data.movements || [];
-                  mBody.innerHTML = movs.length === 0
-                    ? '<tr><td colspan="10" style="text-align:center; padding:24px; color:var(--text-muted);">No prepayment activity found.</td></tr>'
-                    : movs.map(m => `
+        const mBody = document.getElementById('prep-movements-body');
+        if (mBody) {
+          const movs = data.movements || [];
+          mBody.innerHTML = movs.length === 0
+            ? '<tr><td colspan="10" style="text-align:center; padding:24px; color:var(--text-muted);">No prepayment activity found.</td></tr>'
+            : movs.map(m => `
               <tr>
                 <td>${(m.movementDate || '').substring(0, 10)}</td>
                 <td><code>${this.escapeHtml(m.prepaymentReference || '')}</code></td>
@@ -11094,289 +11073,289 @@
                 <td>${this.escapeHtml(m.explanation || '')}</td>
                 <td>${this.escapeHtml(m.actor || 'System')}</td>
               </tr>`).join('');
-                }
-              } catch (err) {
-                console.error('Failed to load prepayments:', err);
-              }
-            },
+        }
+      } catch (err) {
+        console.error('Failed to load prepayments:', err);
+      }
+    },
 
     async matureEligiblePrepayments() {
-              const vehId = document.getElementById('prep-filter-vehicle')?.value;
-              const url = vehId ? `/api/prepayments/mature?vehicleId=${encodeURIComponent(vehId)}` : '/api/prepayments/mature';
-              const res = await fetch(url, { method: 'POST' });
-              if (res.ok) {
-                await this.loadPrepaymentsLedger();
-              }
-            },
+      const vehId = document.getElementById('prep-filter-vehicle')?.value;
+      const url = vehId ? `/api/prepayments/mature?vehicleId=${encodeURIComponent(vehId)}` : '/api/prepayments/mature';
+      const res = await fetch(url, { method: 'POST' });
+      if (res.ok) {
+        await this.loadPrepaymentsLedger();
+      }
+    },
 
-            _initDateRange(fromId, toId) {
-              const today = new Date().toISOString().slice(0, 10);
-              const monthStart = today.slice(0, 8) + '01';
-              const f = fromId ? document.getElementById(fromId) : null;
-              const t = toId ? document.getElementById(toId) : null;
-              if (f && !f.value) f.value = monthStart;
-              if (t && !t.value) t.value = today;
-              return { fromDate: f?.value || monthStart, toDate: t?.value || today };
-            },
+    _initDateRange(fromId, toId) {
+      const today = new Date().toISOString().slice(0, 10);
+      const monthStart = today.slice(0, 8) + '01';
+      const f = fromId ? document.getElementById(fromId) : null;
+      const t = toId ? document.getElementById(toId) : null;
+      if (f && !f.value) f.value = monthStart;
+      if (t && !t.value) t.value = today;
+      return { fromDate: f?.value || monthStart, toDate: t?.value || today };
+    },
 
     async loadAccountingPage(section) {
-              const fmt = v => `KES ${Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-              const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-              this._lastAccountingSection = section;
+      const fmt = v => `KES ${Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+      this._lastAccountingSection = section;
 
-              if (section === 'accounting-coa') {
-                const coa = await fetch('/api/accounting/accounts').then(r => r.json());
-                const body = document.getElementById('acct-coa-body');
-                if (body) body.innerHTML = (coa || []).map(a => `<tr><td>${a.code}</td><td>${a.name}</td><td>${a.category}</td><td>${a.normalBalance}</td><td class="num">${fmt(a.currentBalance)}</td></tr>`).join('');
-              } else if (section === 'accounting-journals') {
-                const { fromDate, toDate } = this._initDateRange('acct-jrn-from', 'acct-jrn-to');
-                const [coa, journals] = await Promise.all([
-                  fetch('/api/accounting/accounts').then(r => r.json()),
-                  fetch(`/api/accounting/journals?fromDate=${fromDate}&toDate=${toDate}`).then(r => r.json())
-                ]);
-                const opts = (coa || []).map(a => `<option value="${a.code}">${a.code} - ${a.name}</option>`).join('');
-                ['mj-dr-acct', 'mj-cr-acct'].forEach(id => { const s = document.getElementById(id); if (s && !s.options.length) s.innerHTML = opts; });
-                const body = document.getElementById('acct-journals-body');
-                if (body) body.innerHTML = (journals || []).map(j => `<tr><td>${j.journalReference}</td><td>${j.accountingDate.slice(0, 10)}</td><td>${j.sourceType}</td><td>${j.description}</td><td class="num">${fmt(j.totalDebits)}</td><td class="num">${fmt(j.totalCredits)}</td><td>${j.status}</td><td>${j.status === 'Posted' ? `<button class="btn btn-sm btn-secondary" onclick="FleetLedger.reverseJournalEntry(${j.id})">Reverse</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;">No journals in range.</td></tr>';
-              } else if (section === 'accounting-gl') {
-                this._initDateRange('acct-gl-from', 'acct-gl-to');
-                const coa = await fetch('/api/accounting/accounts').then(r => r.json());
-                const sel = document.getElementById('acct-gl-select');
-                if (sel && !sel.options.length) sel.innerHTML = (coa || []).map(a => `<option value="${a.code}">${a.code} - ${a.name}</option>`).join('');
-                await this.loadGeneralLedgerDrilldown();
-              } else if (section === 'accounting-tb') {
-                const { toDate } = this._initDateRange(null, 'acct-tb-date');
-                const tb = await fetch(`/api/accounting/trial-balance?asOfDate=${toDate}`).then(r => r.json());
-                setTxt('acct-tb-badge', tb.isBalanced ? `(Balanced: ${fmt(tb.totalDebits)})` : '(OUT OF BALANCE)');
-                const body = document.getElementById('acct-tb-body');
-                if (body) body.innerHTML = (tb.rows || []).map(r => `<tr><td>${r.accountCode}</td><td>${r.accountName}</td><td>${r.category}</td><td class="num">${fmt(r.debitBalance)}</td><td class="num">${fmt(r.creditBalance)}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;">No posted balances.</td></tr>';
-              } else if (section === 'accounting-pl') {
-                const { fromDate, toDate } = this._initDateRange('acct-pl-from', 'acct-pl-to');
-                const pl = await fetch(`/api/accounting/income-statement?fromDate=${fromDate}&toDate=${toDate}`).then(r => r.json());
-                const body = document.getElementById('acct-pl-body');
-                if (body) body.innerHTML = [
-                  `<tr><td>Operating Revenue (4010)</td><td class="num">${fmt(pl.operatingRevenue)}</td></tr>`,
-                  `<tr><td>Other Operating Income</td><td class="num">${fmt(pl.otherRevenue)}</td></tr>`,
-                  `<tr><td><strong>Total Revenue</strong></td><td class="num"><strong>${fmt(pl.totalRevenue)}</strong></td></tr>`,
-                  `<tr><td>Direct Operating Expenses</td><td class="num">${fmt(pl.directOperatingExpenses)}</td></tr>`,
-                  `<tr><td>Administrative Expenses</td><td class="num">${fmt(pl.administrativeExpenses)}</td></tr>`,
-                  `<tr><td>Depreciation Expenses</td><td class="num">${fmt(pl.depreciationExpenses)}</td></tr>`,
-                  `<tr><td>Loan Interest Expenses</td><td class="num">${fmt(pl.interestExpenses)}</td></tr>`,
-                  `<tr><td><strong>Net Profit / Loss</strong></td><td class="num"><strong>${fmt(pl.netProfitLoss)}</strong></td></tr>`
-                ].join('');
-              } else if (section === 'accounting-bs') {
-                const { toDate } = this._initDateRange(null, 'acct-bs-date');
-                const bs = await fetch(`/api/accounting/balance-sheet?asOfDate=${toDate}`).then(r => r.json());
-                setTxt('acct-bs-eq-badge', bs.isBalanced ? '(Assets = Liab + Equity)' : '(OUT OF BALANCE)');
-                const body = document.getElementById('acct-bs-body');
-                if (body) {
-                  const rows = [];
-                  (bs.assetLines || []).forEach(a => rows.push(`<tr><td>Asset: ${a.accountCode} ${a.accountName}</td><td class="num">${fmt(a.amount)}</td></tr>`));
-                  rows.push(`<tr><td><strong>Total Assets</strong></td><td class="num"><strong>${fmt(bs.totalAssets)}</strong></td></tr>`);
-                  (bs.liabilityLines || []).forEach(l => rows.push(`<tr><td>Liability: ${l.accountCode} ${l.accountName}</td><td class="num">${fmt(l.amount)}</td></tr>`));
-                  (bs.equityLines || []).forEach(e => rows.push(`<tr><td>Equity: ${e.accountCode} ${e.accountName}</td><td class="num">${fmt(e.amount)}</td></tr>`));
-                  rows.push(`<tr><td><strong>Total Liabilities + Equity</strong></td><td class="num"><strong>${fmt((bs.totalLiabilities || 0) + (bs.totalEquity || 0))}</strong></td></tr>`);
-                  body.innerHTML = rows.join('');
-                }
-              } else if (section === 'accounting-cf') {
-                const { fromDate, toDate } = this._initDateRange('acct-cf-from', 'acct-cf-to');
-                const cf = await fetch(`/api/accounting/cash-flow?fromDate=${fromDate}&toDate=${toDate}`).then(r => r.json());
-                const body = document.getElementById('acct-cf-body');
-                if (body) body.innerHTML = [
-                  `<tr><td>Net Operating Cash Flow</td><td class="num">${fmt(cf.netOperatingCashFlow)}</td></tr>`,
-                  `<tr><td>Net Investing Cash Flow</td><td class="num">${fmt(cf.netInvestingCashFlow)}</td></tr>`,
-                  `<tr><td>Net Financing Cash Flow</td><td class="num">${fmt(cf.netFinancingCashFlow)}</td></tr>`,
-                  `<tr><td>Opening Cash Balance</td><td class="num">${fmt(cf.openingCashBalance)}</td></tr>`,
-                  `<tr><td>Net Cash Change</td><td class="num">${fmt(cf.netCashChange)}</td></tr>`,
-                  `<tr><td><strong>Closing Cash Balance</strong></td><td class="num"><strong>${fmt(cf.closingCashBalance)}</strong></td></tr>`,
-                  `<tr><td>GL Cash &amp; Bank Change (${cf.isReconciled ? 'Reconciled' : 'Mismatch'})</td><td class="num">${fmt(cf.glCashAndBankChange)}</td></tr>`
-                ].join('');
-              } else if (section === 'accounting-recon') {
-                const { toDate } = this._initDateRange(null, 'acct-recon-date');
-                const recon = await fetch(`/api/accounting/reconciliation?asOfDate=${toDate}`).then(r => r.json());
-                const body = document.getElementById('acct-recon-body');
-                if (body) body.innerHTML = (recon.items || []).map(i => `<tr><td>${i.subledgerName}</td><td>${i.accountCode}</td><td class="num">${fmt(i.expectedSubledgerBalance)}</td><td class="num">${fmt(i.generalLedgerBalance)}</td><td class="num">${fmt(i.difference)}</td><td>${i.isReconciled ? 'Reconciled' : `Mismatch (${(i.affectedReferences || []).join(', ') || i.notes})`}</td></tr>`).join('');
-              } else if (section === 'accounting-periods') {
-                const periods = await fetch('/api/accounting/periods').then(r => r.json());
-                const body = document.getElementById('acct-periods-body');
-                if (body) body.innerHTML = (periods || []).map(p => `<tr><td>${p.periodCode}</td><td>${p.startDate.slice(0, 10)}..${p.endDate.slice(0, 10)}</td><td>${p.status}</td><td>${p.status === 'Open' ? `<button class="btn btn-sm btn-secondary" onclick="FleetLedger.closeAccountingPeriod(${p.id})">Close</button>` : `<button class="btn btn-sm btn-secondary" onclick="FleetLedger.reopenAccountingPeriod(${p.id})">Reopen</button>`}</td></tr>`).join('') || '<tr><td colspan="4">No periods yet.</td></tr>';
-              }
-            },
+      if (section === 'accounting-coa') {
+        const coa = await fetch('/api/accounting/accounts').then(r => r.json());
+        const body = document.getElementById('acct-coa-body');
+        if (body) body.innerHTML = (coa || []).map(a => `<tr><td>${a.code}</td><td>${a.name}</td><td>${a.category}</td><td>${a.normalBalance}</td><td class="num">${fmt(a.currentBalance)}</td></tr>`).join('');
+      } else if (section === 'accounting-journals') {
+        const { fromDate, toDate } = this._initDateRange('acct-jrn-from', 'acct-jrn-to');
+        const [coa, journals] = await Promise.all([
+          fetch('/api/accounting/accounts').then(r => r.json()),
+          fetch(`/api/accounting/journals?fromDate=${fromDate}&toDate=${toDate}`).then(r => r.json())
+        ]);
+        const opts = (coa || []).map(a => `<option value="${a.code}">${a.code} - ${a.name}</option>`).join('');
+        ['mj-dr-acct', 'mj-cr-acct'].forEach(id => { const s = document.getElementById(id); if (s && !s.options.length) s.innerHTML = opts; });
+        const body = document.getElementById('acct-journals-body');
+        if (body) body.innerHTML = (journals || []).map(j => `<tr><td>${j.journalReference}</td><td>${j.accountingDate.slice(0, 10)}</td><td>${j.sourceType}</td><td>${j.description}</td><td class="num">${fmt(j.totalDebits)}</td><td class="num">${fmt(j.totalCredits)}</td><td>${j.status}</td><td>${j.status === 'Posted' ? `<button class="btn btn-sm btn-secondary" onclick="FleetLedger.reverseJournalEntry(${j.id})">Reverse</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;">No journals in range.</td></tr>';
+      } else if (section === 'accounting-gl') {
+        this._initDateRange('acct-gl-from', 'acct-gl-to');
+        const coa = await fetch('/api/accounting/accounts').then(r => r.json());
+        const sel = document.getElementById('acct-gl-select');
+        if (sel && !sel.options.length) sel.innerHTML = (coa || []).map(a => `<option value="${a.code}">${a.code} - ${a.name}</option>`).join('');
+        await this.loadGeneralLedgerDrilldown();
+      } else if (section === 'accounting-tb') {
+        const { toDate } = this._initDateRange(null, 'acct-tb-date');
+        const tb = await fetch(`/api/accounting/trial-balance?asOfDate=${toDate}`).then(r => r.json());
+        setTxt('acct-tb-badge', tb.isBalanced ? `(Balanced: ${fmt(tb.totalDebits)})` : '(OUT OF BALANCE)');
+        const body = document.getElementById('acct-tb-body');
+        if (body) body.innerHTML = (tb.rows || []).map(r => `<tr><td>${r.accountCode}</td><td>${r.accountName}</td><td>${r.category}</td><td class="num">${fmt(r.debitBalance)}</td><td class="num">${fmt(r.creditBalance)}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;">No posted balances.</td></tr>';
+      } else if (section === 'accounting-pl') {
+        const { fromDate, toDate } = this._initDateRange('acct-pl-from', 'acct-pl-to');
+        const pl = await fetch(`/api/accounting/income-statement?fromDate=${fromDate}&toDate=${toDate}`).then(r => r.json());
+        const body = document.getElementById('acct-pl-body');
+        if (body) body.innerHTML = [
+          `<tr><td>Operating Revenue (4010)</td><td class="num">${fmt(pl.operatingRevenue)}</td></tr>`,
+          `<tr><td>Other Operating Income</td><td class="num">${fmt(pl.otherRevenue)}</td></tr>`,
+          `<tr><td><strong>Total Revenue</strong></td><td class="num"><strong>${fmt(pl.totalRevenue)}</strong></td></tr>`,
+          `<tr><td>Direct Operating Expenses</td><td class="num">${fmt(pl.directOperatingExpenses)}</td></tr>`,
+          `<tr><td>Administrative Expenses</td><td class="num">${fmt(pl.administrativeExpenses)}</td></tr>`,
+          `<tr><td>Depreciation Expenses</td><td class="num">${fmt(pl.depreciationExpenses)}</td></tr>`,
+          `<tr><td>Loan Interest Expenses</td><td class="num">${fmt(pl.interestExpenses)}</td></tr>`,
+          `<tr><td><strong>Net Profit / Loss</strong></td><td class="num"><strong>${fmt(pl.netProfitLoss)}</strong></td></tr>`
+        ].join('');
+      } else if (section === 'accounting-bs') {
+        const { toDate } = this._initDateRange(null, 'acct-bs-date');
+        const bs = await fetch(`/api/accounting/balance-sheet?asOfDate=${toDate}`).then(r => r.json());
+        setTxt('acct-bs-eq-badge', bs.isBalanced ? '(Assets = Liab + Equity)' : '(OUT OF BALANCE)');
+        const body = document.getElementById('acct-bs-body');
+        if (body) {
+          const rows = [];
+          (bs.assetLines || []).forEach(a => rows.push(`<tr><td>Asset: ${a.accountCode} ${a.accountName}</td><td class="num">${fmt(a.amount)}</td></tr>`));
+          rows.push(`<tr><td><strong>Total Assets</strong></td><td class="num"><strong>${fmt(bs.totalAssets)}</strong></td></tr>`);
+          (bs.liabilityLines || []).forEach(l => rows.push(`<tr><td>Liability: ${l.accountCode} ${l.accountName}</td><td class="num">${fmt(l.amount)}</td></tr>`));
+          (bs.equityLines || []).forEach(e => rows.push(`<tr><td>Equity: ${e.accountCode} ${e.accountName}</td><td class="num">${fmt(e.amount)}</td></tr>`));
+          rows.push(`<tr><td><strong>Total Liabilities + Equity</strong></td><td class="num"><strong>${fmt((bs.totalLiabilities || 0) + (bs.totalEquity || 0))}</strong></td></tr>`);
+          body.innerHTML = rows.join('');
+        }
+      } else if (section === 'accounting-cf') {
+        const { fromDate, toDate } = this._initDateRange('acct-cf-from', 'acct-cf-to');
+        const cf = await fetch(`/api/accounting/cash-flow?fromDate=${fromDate}&toDate=${toDate}`).then(r => r.json());
+        const body = document.getElementById('acct-cf-body');
+        if (body) body.innerHTML = [
+          `<tr><td>Net Operating Cash Flow</td><td class="num">${fmt(cf.netOperatingCashFlow)}</td></tr>`,
+          `<tr><td>Net Investing Cash Flow</td><td class="num">${fmt(cf.netInvestingCashFlow)}</td></tr>`,
+          `<tr><td>Net Financing Cash Flow</td><td class="num">${fmt(cf.netFinancingCashFlow)}</td></tr>`,
+          `<tr><td>Opening Cash Balance</td><td class="num">${fmt(cf.openingCashBalance)}</td></tr>`,
+          `<tr><td>Net Cash Change</td><td class="num">${fmt(cf.netCashChange)}</td></tr>`,
+          `<tr><td><strong>Closing Cash Balance</strong></td><td class="num"><strong>${fmt(cf.closingCashBalance)}</strong></td></tr>`,
+          `<tr><td>GL Cash &amp; Bank Change (${cf.isReconciled ? 'Reconciled' : 'Mismatch'})</td><td class="num">${fmt(cf.glCashAndBankChange)}</td></tr>`
+        ].join('');
+      } else if (section === 'accounting-recon') {
+        const { toDate } = this._initDateRange(null, 'acct-recon-date');
+        const recon = await fetch(`/api/accounting/reconciliation?asOfDate=${toDate}`).then(r => r.json());
+        const body = document.getElementById('acct-recon-body');
+        if (body) body.innerHTML = (recon.items || []).map(i => `<tr><td>${i.subledgerName}</td><td>${i.accountCode}</td><td class="num">${fmt(i.expectedSubledgerBalance)}</td><td class="num">${fmt(i.generalLedgerBalance)}</td><td class="num">${fmt(i.difference)}</td><td>${i.isReconciled ? 'Reconciled' : `Mismatch (${(i.affectedReferences || []).join(', ') || i.notes})`}</td></tr>`).join('');
+      } else if (section === 'accounting-periods') {
+        const periods = await fetch('/api/accounting/periods').then(r => r.json());
+        const body = document.getElementById('acct-periods-body');
+        if (body) body.innerHTML = (periods || []).map(p => `<tr><td>${p.periodCode}</td><td>${p.startDate.slice(0, 10)}..${p.endDate.slice(0, 10)}</td><td>${p.status}</td><td>${p.status === 'Open' ? `<button class="btn btn-sm btn-secondary" onclick="FleetLedger.closeAccountingPeriod(${p.id})">Close</button>` : `<button class="btn btn-sm btn-secondary" onclick="FleetLedger.reopenAccountingPeriod(${p.id})">Reopen</button>`}</td></tr>`).join('') || '<tr><td colspan="4">No periods yet.</td></tr>';
+      }
+    },
 
     async loadGeneralLedgerDrilldown() {
-              const code = document.getElementById('acct-gl-select')?.value;
-              if (!code) return;
-              const fromDate = document.getElementById('acct-gl-from')?.value || '';
-              const toDate = document.getElementById('acct-gl-to')?.value || '';
-              const res = await fetch(`/api/accounting/general-ledger?accountCode=${encodeURIComponent(code)}&fromDate=${fromDate}&toDate=${toDate}`);
-              const data = await res.json();
-              const fmt = v => `KES ${Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-              const sumEl = document.getElementById('acct-gl-summary');
-              if (sumEl) sumEl.textContent = `${data.accountCode} ${data.accountName} | Opening: ${fmt(data.openingBalance)} | Debits: ${fmt(data.totalDebits)} | Credits: ${fmt(data.totalCredits)} | Closing: ${fmt(data.closingBalance)}`;
-              const body = document.getElementById('acct-gl-body');
-              if (body) body.innerHTML = (data.transactions || []).map(t => `<tr><td>${t.accountingDate.slice(0, 10)}</td><td>${t.journalReference}</td><td>${t.sourceType}</td><td>${t.description}</td><td class="num">${fmt(t.debitAmount)}</td><td class="num">${fmt(t.creditAmount)}</td><td class="num">${fmt(t.runningBalance)}</td></tr>`).join('') || '<tr><td colspan="7" style="text-align:center;">No movements in selected range.</td></tr>';
-            },
+      const code = document.getElementById('acct-gl-select')?.value;
+      if (!code) return;
+      const fromDate = document.getElementById('acct-gl-from')?.value || '';
+      const toDate = document.getElementById('acct-gl-to')?.value || '';
+      const res = await fetch(`/api/accounting/general-ledger?accountCode=${encodeURIComponent(code)}&fromDate=${fromDate}&toDate=${toDate}`);
+      const data = await res.json();
+      const fmt = v => `KES ${Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const sumEl = document.getElementById('acct-gl-summary');
+      if (sumEl) sumEl.textContent = `${data.accountCode} ${data.accountName} | Opening: ${fmt(data.openingBalance)} | Debits: ${fmt(data.totalDebits)} | Credits: ${fmt(data.totalCredits)} | Closing: ${fmt(data.closingBalance)}`;
+      const body = document.getElementById('acct-gl-body');
+      if (body) body.innerHTML = (data.transactions || []).map(t => `<tr><td>${t.accountingDate.slice(0, 10)}</td><td>${t.journalReference}</td><td>${t.sourceType}</td><td>${t.description}</td><td class="num">${fmt(t.debitAmount)}</td><td class="num">${fmt(t.creditAmount)}</td><td class="num">${fmt(t.runningBalance)}</td></tr>`).join('') || '<tr><td colspan="7" style="text-align:center;">No movements in selected range.</td></tr>';
+    },
 
     async submitOwnerEquity(e) {
-              e.preventDefault();
-              const today = new Date().toISOString().slice(0, 10);
-              const res = await fetch('/api/accounting/equity', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  movementType: document.getElementById('eq-type').value,
-                  amount: Number(document.getElementById('eq-amount').value),
-                  transactionDate: today,
-                  paymentMethod: document.getElementById('eq-method').value,
-                  description: document.getElementById('eq-desc').value || null
-                })
-              });
-              if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Failed to post equity.'); return; }
-              e.target.reset();
-              await this.loadAccountingPage('accounting-journals');
-            },
+      e.preventDefault();
+      const today = new Date().toISOString().slice(0, 10);
+      const res = await fetch('/api/accounting/equity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          movementType: document.getElementById('eq-type').value,
+          amount: Number(document.getElementById('eq-amount').value),
+          transactionDate: today,
+          paymentMethod: document.getElementById('eq-method').value,
+          description: document.getElementById('eq-desc').value || null
+        })
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Failed to post equity.'); return; }
+      e.target.reset();
+      await this.loadAccountingPage('accounting-journals');
+    },
 
     async submitManualJournal(e) {
-              e.preventDefault();
-              const today = new Date().toISOString().slice(0, 10);
-              const amt = Number(document.getElementById('mj-amount').value);
-              const desc = document.getElementById('mj-desc').value;
-              const dr = document.getElementById('mj-dr-acct').value;
-              const cr = document.getElementById('mj-cr-acct').value;
-              const res = await fetch('/api/accounting/journals', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  accountingDate: today,
-                  description: desc,
-                  sourceType: 'Manual',
-                  sourceRecordId: `UI-${Date.now()}`,
-                  lines: [
-                    { accountCode: dr, debitAmount: amt, creditAmount: 0, description: desc },
-                    { accountCode: cr, debitAmount: 0, creditAmount: amt, description: desc }
-                  ]
-                })
-              });
-              if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Failed to post journal.'); return; }
-              e.target.reset();
-              await this.loadAccountingPage('accounting-journals');
-            },
+      e.preventDefault();
+      const today = new Date().toISOString().slice(0, 10);
+      const amt = Number(document.getElementById('mj-amount').value);
+      const desc = document.getElementById('mj-desc').value;
+      const dr = document.getElementById('mj-dr-acct').value;
+      const cr = document.getElementById('mj-cr-acct').value;
+      const res = await fetch('/api/accounting/journals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accountingDate: today,
+          description: desc,
+          sourceType: 'Manual',
+          sourceRecordId: `UI-${Date.now()}`,
+          lines: [
+            { accountCode: dr, debitAmount: amt, creditAmount: 0, description: desc },
+            { accountCode: cr, debitAmount: 0, creditAmount: amt, description: desc }
+          ]
+        })
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Failed to post journal.'); return; }
+      e.target.reset();
+      await this.loadAccountingPage('accounting-journals');
+    },
 
     async reverseJournalEntry(id) {
-              const reason = prompt('Enter mandatory reversal reason:');
-              if (!reason) return;
-              const res = await fetch(`/api/accounting/journals/${id}/reverse`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ reason })
-              });
-              if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Reversal failed.'); return; }
-              await this.loadAccountingPage('accounting-journals');
-            },
+      const reason = prompt('Enter mandatory reversal reason:');
+      if (!reason) return;
+      const res = await fetch(`/api/accounting/journals/${id}/reverse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason })
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Reversal failed.'); return; }
+      await this.loadAccountingPage('accounting-journals');
+    },
 
     async closeAccountingPeriod(id) {
-              if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                alert(err.error || 'Failed to close period.');
-              }
-              await this.loadAccountingPage('accounting-periods');
-            },
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || 'Failed to close period.');
+      }
+      await this.loadAccountingPage('accounting-periods');
+    },
 
     async reopenAccountingPeriod(id) {
-              const reason = prompt('Enter reason to reopen closed period:');
-              if (!reason) return;
-              const res = await fetch(`/api/accounting/periods/${id}/reopen`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ reason })
-              });
-              if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Reopen failed.'); return; }
-              await this.loadAccountingPage('accounting-periods');
-            },
+      const reason = prompt('Enter reason to reopen closed period:');
+      if (!reason) return;
+      const res = await fetch(`/api/accounting/periods/${id}/reopen`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason })
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || 'Reopen failed.'); return; }
+      await this.loadAccountingPage('accounting-periods');
+    },
 
     async runHistoricalInit() {
-              const today = new Date().toISOString().slice(0, 10);
-              const res = await fetch('/api/accounting/historical-init', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ openingBalanceDate: today, includeUnpostedOperationalHistory: true })
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) {
-                alert(data.error || 'Historical initialization failed.');
-                return;
-              }
-              alert(`Historical GL initialized: ${data.newlyPostedJournalsCount} newly posted, ${data.alreadyPostedCount} already posted.`);
-              await this.loadAccountingPage('accounting-recon');
-            }
-          };
+      const today = new Date().toISOString().slice(0, 10);
+      const res = await fetch('/api/accounting/historical-init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ openingBalanceDate: today, includeUnpostedOperationalHistory: true })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error || 'Historical initialization failed.');
+        return;
+      }
+      alert(`Historical GL initialized: ${data.newlyPostedJournalsCount} newly posted, ${data.alreadyPostedCount} already posted.`);
+      await this.loadAccountingPage('accounting-recon');
+    }
+  };
 
-          // Phase 3: Financial Management UI Completion & Workflow Integration
-          Object.assign(window.FleetLedger, {
-            _tablePages: {},
+  // Phase 3: Financial Management UI Completion & Workflow Integration
+  Object.assign(window.FleetLedger, {
+    _tablePages: {},
 
-            _initDailyOpsPagination() {
-              const targetIds = [
-                'remittances-table-body',
-                'prep-table-body',
-                'prep-movements-body',
-                'recon-table-body',
-                'expenses-table-body',
-                'maintenance-table-body',
-                'pnl-breakdown-body'
-              ];
-              targetIds.forEach(id => {
-                const tbody = document.getElementById(id);
-                if (!tbody || tbody._hasPagerObserver) return;
-                tbody._hasPagerObserver = true;
-                const obs = new MutationObserver(() => {
-                  this.paginateTable(id, 1);
-                });
-                obs.observe(tbody, { childList: true });
-                this.paginateTable(id, 1);
-              });
-            },
+    _initDailyOpsPagination() {
+      const targetIds = [
+        'remittances-table-body',
+        'prep-table-body',
+        'prep-movements-body',
+        'recon-table-body',
+        'expenses-table-body',
+        'maintenance-table-body',
+        'pnl-breakdown-body'
+      ];
+      targetIds.forEach(id => {
+        const tbody = document.getElementById(id);
+        if (!tbody || tbody._hasPagerObserver) return;
+        tbody._hasPagerObserver = true;
+        const obs = new MutationObserver(() => {
+          this.paginateTable(id, 1);
+        });
+        obs.observe(tbody, { childList: true });
+        this.paginateTable(id, 1);
+      });
+    },
 
-            paginateTable(tbodyId, page, pageSize) {
-              const tbody = document.getElementById(tbodyId);
-              if (!tbody) return;
-              const state = this._tablePages[tbodyId] || { page: 1, pageSize: 15 };
-              if (typeof pageSize === 'number' && pageSize > 0) state.pageSize = pageSize;
-              if (typeof page === 'number' && page > 0) state.page = page;
-              this._tablePages[tbodyId] = state;
+    paginateTable(tbodyId, page, pageSize) {
+      const tbody = document.getElementById(tbodyId);
+      if (!tbody) return;
+      const state = this._tablePages[tbodyId] || { page: 1, pageSize: 15 };
+      if (typeof pageSize === 'number' && pageSize > 0) state.pageSize = pageSize;
+      if (typeof page === 'number' && page > 0) state.page = page;
+      this._tablePages[tbodyId] = state;
 
-              const rows = Array.from(tbody.querySelectorAll('tr'));
-              const isPlaceholder = rows.length === 1 && !!rows[0].querySelector('td[colspan]');
-              const pagerId = `${tbodyId}-pager`;
-              let pager = document.getElementById(pagerId);
+      const rows = Array.from(tbody.querySelectorAll('tr'));
+      const isPlaceholder = rows.length === 1 && !!rows[0].querySelector('td[colspan]');
+      const pagerId = `${tbodyId}-pager`;
+      let pager = document.getElementById(pagerId);
 
-              if (isPlaceholder || rows.length === 0) {
-                if (pager) pager.style.display = 'none';
-                return;
-              }
+      if (isPlaceholder || rows.length === 0) {
+        if (pager) pager.style.display = 'none';
+        return;
+      }
 
-              const total = rows.length;
-              const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
-              if (state.page > totalPages) state.page = totalPages;
-              const start = (state.page - 1) * state.pageSize;
-              const end = start + state.pageSize;
+      const total = rows.length;
+      const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+      if (state.page > totalPages) state.page = totalPages;
+      const start = (state.page - 1) * state.pageSize;
+      const end = start + state.pageSize;
 
-              rows.forEach((tr, idx) => {
-                tr.style.display = (idx >= start && idx < end) ? '' : 'none';
-              });
+      rows.forEach((tr, idx) => {
+        tr.style.display = (idx >= start && idx < end) ? '' : 'none';
+      });
 
-              const host = tbody.closest('.table-responsive') || tbody.closest('table');
-              if (!host) return;
-              if (!pager) {
-                pager = document.createElement('div');
-                pager.id = pagerId;
-                pager.style.cssText = 'display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px; padding-top:10px; border-top:1px solid var(--border-color); font-size:0.85rem;';
-                host.insertAdjacentElement('afterend', pager);
-              }
-              pager.style.display = 'flex';
-              const showingFrom = start + 1;
-              const showingTo = Math.min(end, total);
-              pager.innerHTML = `
+      const host = tbody.closest('.table-responsive') || tbody.closest('table');
+      if (!host) return;
+      if (!pager) {
+        pager = document.createElement('div');
+        pager.id = pagerId;
+        pager.style.cssText = 'display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px; padding-top:10px; border-top:1px solid var(--border-color); font-size:0.85rem;';
+        host.insertAdjacentElement('afterend', pager);
+      }
+      pager.style.display = 'flex';
+      const showingFrom = start + 1;
+      const showingTo = Math.min(end, total);
+      pager.innerHTML = `
         <span style="color:var(--text-secondary);">Showing <strong>${showingFrom}–${showingTo}</strong> of <strong>${total}</strong></span>
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <label style="color:var(--text-secondary); margin:0;">Rows:</label>
@@ -11390,194 +11369,194 @@
           <button type="button" class="btn btn-secondary" style="padding:4px 10px;" ${state.page >= totalPages ? 'disabled' : ''} onclick="FleetLedger.paginateTable('${tbodyId}', ${state.page + 1})">Next</button>
         </div>
       `;
-            },
+    },
 
-            showToast(message, type = 'success') {
-              let box = document.getElementById('fl-toast-box');
-              if (!box) {
-                box = document.createElement('div');
-                box.id = 'fl-toast-box';
-                box.style.cssText = 'position:fixed; top:18px; right:18px; z-index:99999; display:flex; flex-direction:column; gap:8px; max-width:380px;';
-                document.body.appendChild(box);
-              }
-              const el = document.createElement('div');
-              const bg = type === 'error' ? '#991B1B' : '#065F46';
-              const border = type === 'error' ? '#EF4444' : '#10B981';
-              el.style.cssText = `background:${bg}; color:#F8FAFC; border-left:4px solid ${border}; padding:10px 14px; border-radius:8px; font-size:0.88rem; box-shadow:0 8px 20px rgba(0,0,0,0.35);`;
-              el.textContent = message;
-              box.appendChild(el);
-              setTimeout(() => el.remove(), 4200);
-            },
+    showToast(message, type = 'success') {
+      let box = document.getElementById('fl-toast-box');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'fl-toast-box';
+        box.style.cssText = 'position:fixed; top:18px; right:18px; z-index:99999; display:flex; flex-direction:column; gap:8px; max-width:380px;';
+        document.body.appendChild(box);
+      }
+      const el = document.createElement('div');
+      const bg = type === 'error' ? '#991B1B' : '#065F46';
+      const border = type === 'error' ? '#EF4444' : '#10B981';
+      el.style.cssText = `background:${bg}; color:#F8FAFC; border-left:4px solid ${border}; padding:10px 14px; border-radius:8px; font-size:0.88rem; box-shadow:0 8px 20px rgba(0,0,0,0.35);`;
+      el.textContent = message;
+      box.appendChild(el);
+      setTimeout(() => el.remove(), 4200);
+    },
 
-            openSettleExpenseModal(id, amount, description) {
-              document.getElementById('expset-id').value = id;
-              document.getElementById('expset-summary').textContent = `Expense #${id}: ${description} — KES ${this.fmtKes(amount)}`;
-              document.getElementById('expset-date').value = new Date().toISOString().slice(0, 10);
-              document.getElementById('expset-ref').value = '';
-              this.openModal('modal-expense-settle');
-            },
+    openSettleExpenseModal(id, amount, description) {
+      document.getElementById('expset-id').value = id;
+      document.getElementById('expset-summary').textContent = `Expense #${id}: ${description} — KES ${this.fmtKes(amount)}`;
+      document.getElementById('expset-date').value = new Date().toISOString().slice(0, 10);
+      document.getElementById('expset-ref').value = '';
+      this.openModal('modal-expense-settle');
+    },
 
-            async submitSettleExpense(e) {
-              e.preventDefault();
-              const id = document.getElementById('expset-id').value;
-              const payload = {
-                paymentMethod: document.getElementById('expset-method').value,
-                paymentDate: document.getElementById('expset-date').value,
-                reference: document.getElementById('expset-ref').value.trim() || null
-              };
-              const res = await fetch(`/api/expenses/${id}/settle`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) {
-                this.showToast(data.message || data.error || 'Failed to settle bill.', 'error');
-                return;
-              }
-              this.showToast(`Expense #${id} settled and cleared from Accounts Payable (2140).`, 'success');
-              this.closeModals();
-              await this.loadExpenses();
-            },
-            _mjLines: [
-              { accountCode: '1010', debit: '', credit: '', description: '' },
-              { accountCode: '4010', debit: '', credit: '', description: '' }
-            ],
-            _acctOptionsHtml: '',
-            _journalPage: 1,
+    async submitSettleExpense(e) {
+      e.preventDefault();
+      const id = document.getElementById('expset-id').value;
+      const payload = {
+        paymentMethod: document.getElementById('expset-method').value,
+        paymentDate: document.getElementById('expset-date').value,
+        reference: document.getElementById('expset-ref').value.trim() || null
+      };
+      const res = await fetch(`/api/expenses/${id}/settle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        this.showToast(data.message || data.error || 'Failed to settle bill.', 'error');
+        return;
+      }
+      this.showToast(`Expense #${id} settled and cleared from Accounts Payable (2140).`, 'success');
+      this.closeModals();
+      await this.loadExpenses();
+    },
+    _mjLines: [
+      { accountCode: '1010', debit: '', credit: '', description: '' },
+      { accountCode: '4010', debit: '', credit: '', description: '' }
+    ],
+    _acctOptionsHtml: '',
+    _journalPage: 1,
 
-            isAccountingEditor() {
-              const r = this.currentUser?.role || '';
-              return r === 'Owner' || r === 'Admin';
-            },
+    isAccountingEditor() {
+      const r = this.currentUser?.role || '';
+      return r === 'Owner' || r === 'Admin';
+    },
 
-            applyAccountingPermissions() {
-              const canEdit = this.isAccountingEditor();
-              document.querySelectorAll('.acct-editor-only').forEach(el => {
-                el.style.display = canEdit ? '' : 'none';
-              });
-            },
+    applyAccountingPermissions() {
+      const canEdit = this.isAccountingEditor();
+      document.querySelectorAll('.acct-editor-only').forEach(el => {
+        el.style.display = canEdit ? '' : 'none';
+      });
+    },
 
-            fmtKes(v) {
-              return Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            },
+    fmtKes(v) {
+      return Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    },
 
-            async _ensureAccountingDropdowns() {
-              if (!this._acctOptionsHtml) {
-                const res = await fetch('/api/accounting/accounts');
-                if (res.ok) {
-                  const accts = await res.json();
-                  this._acctOptionsHtml = accts.map(a => `<option value="${a.code}">${a.code} — ${this.escapeHtml(a.name)}</option>`).join('');
-                  const glSel = document.getElementById('acct-gl-select');
-                  if (glSel && !glSel.options.length) glSel.innerHTML = this._acctOptionsHtml;
-                  const jrnAcct = document.getElementById('acct-jrn-account');
-                  if (jrnAcct && jrnAcct.options.length <= 1) jrnAcct.innerHTML = '<option value="">All Accounts</option>' + this._acctOptionsHtml;
-                }
-              }
-              if (!this._mjInitialized) {
-                this._mjInitialized = true;
-                this.renderManualJournalLines();
-              }
-            },
+    async _ensureAccountingDropdowns() {
+      if (!this._acctOptionsHtml) {
+        const res = await fetch('/api/accounting/accounts');
+        if (res.ok) {
+          const accts = await res.json();
+          this._acctOptionsHtml = accts.map(a => `<option value="${a.code}">${a.code} — ${this.escapeHtml(a.name)}</option>`).join('');
+          const glSel = document.getElementById('acct-gl-select');
+          if (glSel && !glSel.options.length) glSel.innerHTML = this._acctOptionsHtml;
+          const jrnAcct = document.getElementById('acct-jrn-account');
+          if (jrnAcct && jrnAcct.options.length <= 1) jrnAcct.innerHTML = '<option value="">All Accounts</option>' + this._acctOptionsHtml;
+        }
+      }
+      if (!this._mjInitialized) {
+        this._mjInitialized = true;
+        this.renderManualJournalLines();
+      }
+    },
 
-            async _populateDriversAndVehicles() {
-              const [drvRes, vehRes] = await Promise.all([fetch('/api/drivers'), fetch('/api/vehicles')]);
-              if (drvRes.ok) {
-                const drivers = await drvRes.json();
-                const opts = drivers.map(d => `<option value="${d.id}">${this.escapeHtml(d.fullName || d.name || ('Driver #' + d.id))}</option>`).join('');
-                ['sav-driver', 'dloan-driver'].forEach(id => {
-                  const el = document.getElementById(id);
-                  if (el) el.innerHTML = opts;
-                });
-                ['sav-filter-driver', 'dloan-filter-driver'].forEach(id => {
-                  const el = document.getElementById(id);
-                  if (el) {
-                    const cur = el.value;
-                    el.innerHTML = '<option value="">All Drivers</option>' + opts;
-                    el.value = cur;
-                  }
-                });
-              }
-              if (vehRes.ok) {
-                const vehicles = await vehRes.json();
-                const opts = vehicles.map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber || ('Vehicle #' + v.id))}</option>`).join('');
-                const bv = document.getElementById('bloan-vehicle');
-                if (bv) bv.innerHTML = '<option value="">General Fleet (No Vehicle)</option>' + opts;
-                const av = document.getElementById('asset-vehicle');
-                if (av) av.innerHTML = '<option value="">No Linked Vehicle</option>' + opts;
-              }
-              const today = new Date().toISOString().slice(0, 10);
-              ['sav-date', 'dloan-date', 'dloan-repay-date', 'bloan-date', 'bloan-repay-date', 'asset-date', 'asset-depr-date'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el && !el.value) el.value = today;
-              });
-            },
+    async _populateDriversAndVehicles() {
+      const [drvRes, vehRes] = await Promise.all([fetch('/api/drivers'), fetch('/api/vehicles')]);
+      if (drvRes.ok) {
+        const drivers = await drvRes.json();
+        const opts = drivers.map(d => `<option value="${d.id}">${this.escapeHtml(d.fullName || d.name || ('Driver #' + d.id))}</option>`).join('');
+        ['sav-driver', 'dloan-driver'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.innerHTML = opts;
+        });
+        ['sav-filter-driver', 'dloan-filter-driver'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) {
+            const cur = el.value;
+            el.innerHTML = '<option value="">All Drivers</option>' + opts;
+            el.value = cur;
+          }
+        });
+      }
+      if (vehRes.ok) {
+        const vehicles = await vehRes.json();
+        const opts = vehicles.map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber || ('Vehicle #' + v.id))}</option>`).join('');
+        const bv = document.getElementById('bloan-vehicle');
+        if (bv) bv.innerHTML = '<option value="">General Fleet (No Vehicle)</option>' + opts;
+        const av = document.getElementById('asset-vehicle');
+        if (av) av.innerHTML = '<option value="">No Linked Vehicle</option>' + opts;
+      }
+      const today = new Date().toISOString().slice(0, 10);
+      ['sav-date', 'dloan-date', 'dloan-repay-date', 'bloan-date', 'bloan-repay-date', 'asset-date', 'asset-depr-date'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && !el.value) el.value = today;
+      });
+    },
 
-            drillDownToGl(accountCode) {
-              if (!accountCode) return;
-              this.navigateTo('accounting-gl');
-              setTimeout(async () => {
-                await this._ensureAccountingDropdowns();
-                const sel = document.getElementById('acct-gl-select');
-                if (sel) {
-                  sel.value = accountCode;
-                  await this.loadGeneralLedgerDrilldown();
-                }
-              }, 60);
-            },
+    drillDownToGl(accountCode) {
+      if (!accountCode) return;
+      this.navigateTo('accounting-gl');
+      setTimeout(async () => {
+        await this._ensureAccountingDropdowns();
+        const sel = document.getElementById('acct-gl-select');
+        if (sel) {
+          sel.value = accountCode;
+          await this.loadGeneralLedgerDrilldown();
+        }
+      }, 60);
+    },
 
-            // Workstream B: Guided 4-Scenario Expense Reversal Modal
-            openExpenseReversalModeModal(expenseId, amount, category, entityLabel) {
-              document.getElementById('exp-rev-id').value = expenseId;
-              document.getElementById('exp-rev-summary').textContent = `Expense #${expenseId} (${category}) — ${entityLabel} — KES ${this.fmtKes(amount)}`;
-              document.getElementById('exp-rev-mode').value = 'CancelUnpaidAccrual';
-              document.getElementById('exp-rev-amount').value = Number(amount || 0).toFixed(2);
-              document.getElementById('exp-rev-reason').value = '';
-              this.onExpenseReversalModeChange();
-              document.getElementById('modal-expense-reverse').style.display = 'flex';
-            },
+    // Workstream B: Guided 4-Scenario Expense Reversal Modal
+    openExpenseReversalModeModal(expenseId, amount, category, entityLabel) {
+      document.getElementById('exp-rev-id').value = expenseId;
+      document.getElementById('exp-rev-summary').textContent = `Expense #${expenseId} (${category}) — ${entityLabel} — KES ${this.fmtKes(amount)}`;
+      document.getElementById('exp-rev-mode').value = 'CancelUnpaidAccrual';
+      document.getElementById('exp-rev-amount').value = Number(amount || 0).toFixed(2);
+      document.getElementById('exp-rev-reason').value = '';
+      this.onExpenseReversalModeChange();
+      document.getElementById('modal-expense-reverse').style.display = 'flex';
+    },
 
-            onExpenseReversalModeChange() {
-              const mode = document.getElementById('exp-rev-mode').value;
-              const refundGroup = document.getElementById('exp-rev-refund-method-group');
-              const amtInput = document.getElementById('exp-rev-amount');
-              const showMethod = mode === 'ReversePaidWithCashRefund' || mode === 'ActualSupplierCashRefund';
-              if (refundGroup) refundGroup.style.display = showMethod ? '' : 'none';
-              if (amtInput) amtInput.disabled = mode === 'CancelUnpaidAccrual';
-            },
+    onExpenseReversalModeChange() {
+      const mode = document.getElementById('exp-rev-mode').value;
+      const refundGroup = document.getElementById('exp-rev-refund-method-group');
+      const amtInput = document.getElementById('exp-rev-amount');
+      const showMethod = mode === 'ReversePaidWithCashRefund' || mode === 'ActualSupplierCashRefund';
+      if (refundGroup) refundGroup.style.display = showMethod ? '' : 'none';
+      if (amtInput) amtInput.disabled = mode === 'CancelUnpaidAccrual';
+    },
 
-            async submitExpenseReversalMode(e) {
-              e.preventDefault();
-              const id = document.getElementById('exp-rev-id').value;
-              const mode = document.getElementById('exp-rev-mode').value;
-              const reason = document.getElementById('exp-rev-reason').value.trim();
-              const amountVal = parseFloat(document.getElementById('exp-rev-amount').value);
-              const refundMethod = document.getElementById('exp-rev-refund-method').value;
-              const payload = {
-                mode,
-                reason,
-                amount: mode === 'CancelUnpaidAccrual' ? null : (isNaN(amountVal) ? null : amountVal),
-                refundPaymentMethod: (mode === 'ReversePaidWithCashRefund' || mode === 'ActualSupplierCashRefund') ? refundMethod : null
-              };
-              const res = await fetch(`/api/expenses/${id}/reverse-mode`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) {
-                alert(data.error || 'Expense reversal failed.');
-                return;
-              }
-              document.getElementById('modal-expense-reverse').style.display = 'none';
-              await this.loadExpenses();
-            },
+    async submitExpenseReversalMode(e) {
+      e.preventDefault();
+      const id = document.getElementById('exp-rev-id').value;
+      const mode = document.getElementById('exp-rev-mode').value;
+      const reason = document.getElementById('exp-rev-reason').value.trim();
+      const amountVal = parseFloat(document.getElementById('exp-rev-amount').value);
+      const refundMethod = document.getElementById('exp-rev-refund-method').value;
+      const payload = {
+        mode,
+        reason,
+        amount: mode === 'CancelUnpaidAccrual' ? null : (isNaN(amountVal) ? null : amountVal),
+        refundPaymentMethod: (mode === 'ReversePaidWithCashRefund' || mode === 'ActualSupplierCashRefund') ? refundMethod : null
+      };
+      const res = await fetch(`/api/expenses/${id}/reverse-mode`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error || 'Expense reversal failed.');
+        return;
+      }
+      document.getElementById('modal-expense-reverse').style.display = 'none';
+      await this.loadExpenses();
+    },
 
-            // Workstream C: Multi-line Journal Builder & Paged Journal Filters
-            renderManualJournalLines() {
-              const tbody = document.getElementById('mj-lines-body');
-              if (!tbody) return;
-              tbody.innerHTML = this._mjLines.map((ln, idx) => `
+    // Workstream C: Multi-line Journal Builder & Paged Journal Filters
+    renderManualJournalLines() {
+      const tbody = document.getElementById('mj-lines-body');
+      if (!tbody) return;
+      tbody.innerHTML = this._mjLines.map((ln, idx) => `
         <tr>
           <td><select class="form-control" style="min-width:170px;" onchange="FleetLedger._mjLines[${idx}].accountCode=this.value">${this._acctOptionsHtml}</select></td>
           <td><input type="number" class="form-control" step="0.01" min="0" value="${ln.debit}" placeholder="0.00" oninput="FleetLedger._mjLines[${idx}].debit=this.value; FleetLedger.updateManualJournalTotals()" style="width:105px;"></td>
@@ -11586,114 +11565,114 @@
           <td>${this._mjLines.length > 2 ? `<button type="button" class="btn btn-secondary" style="padding:2px 8px;" onclick="FleetLedger.removeManualJournalLine(${idx})">✕</button>` : ''}</td>
         </tr>
       `).join('');
-              const selects = tbody.querySelectorAll('select');
-              this._mjLines.forEach((ln, idx) => { if (selects[idx] && ln.accountCode) selects[idx].value = ln.accountCode; });
-              this.updateManualJournalTotals();
-            },
+      const selects = tbody.querySelectorAll('select');
+      this._mjLines.forEach((ln, idx) => { if (selects[idx] && ln.accountCode) selects[idx].value = ln.accountCode; });
+      this.updateManualJournalTotals();
+    },
 
-            addManualJournalLine() {
-              this._mjLines.push({ accountCode: '1010', debit: '', credit: '', description: '' });
-              this.renderManualJournalLines();
-            },
+    addManualJournalLine() {
+      this._mjLines.push({ accountCode: '1010', debit: '', credit: '', description: '' });
+      this.renderManualJournalLines();
+    },
 
-            removeManualJournalLine(idx) {
-              if (this._mjLines.length <= 2) return;
-              this._mjLines.splice(idx, 1);
-              this.renderManualJournalLines();
-            },
+    removeManualJournalLine(idx) {
+      if (this._mjLines.length <= 2) return;
+      this._mjLines.splice(idx, 1);
+      this.renderManualJournalLines();
+    },
 
-            updateManualJournalTotals() {
-              let dr = 0, cr = 0;
-              this._mjLines.forEach(l => {
-                dr += Math.round((parseFloat(l.debit) || 0) * 100);
-                cr += Math.round((parseFloat(l.credit) || 0) * 100);
-              });
-              const diff = (dr - cr) / 100;
-              const summary = document.getElementById('mj-balance-summary');
-              const btn = document.getElementById('mj-submit-btn');
-              if (summary) {
-                summary.innerHTML = `Dr: ${this.fmtKes(dr / 100)} | Cr: ${this.fmtKes(cr / 100)} | Diff: <span style="color:${diff === 0 && dr > 0 ? '#10B981' : '#EF4444'}">${this.fmtKes(diff)}</span>`;
-              }
-              if (btn) btn.disabled = !(dr > 0 && dr === cr);
-            },
+    updateManualJournalTotals() {
+      let dr = 0, cr = 0;
+      this._mjLines.forEach(l => {
+        dr += Math.round((parseFloat(l.debit) || 0) * 100);
+        cr += Math.round((parseFloat(l.credit) || 0) * 100);
+      });
+      const diff = (dr - cr) / 100;
+      const summary = document.getElementById('mj-balance-summary');
+      const btn = document.getElementById('mj-submit-btn');
+      if (summary) {
+        summary.innerHTML = `Dr: ${this.fmtKes(dr / 100)} | Cr: ${this.fmtKes(cr / 100)} | Diff: <span style="color:${diff === 0 && dr > 0 ? '#10B981' : '#EF4444'}">${this.fmtKes(diff)}</span>`;
+      }
+      if (btn) btn.disabled = !(dr > 0 && dr === cr);
+    },
 
-            async submitManualJournal(e) {
-              e.preventDefault();
-              const desc = document.getElementById('mj-desc').value.trim();
-              const lines = this._mjLines
-                .filter(l => (parseFloat(l.debit) || 0) > 0 || (parseFloat(l.credit) || 0) > 0)
-                .map(l => ({
-                  accountCode: l.accountCode,
-                  debit: parseFloat(l.debit) || 0,
-                  credit: parseFloat(l.credit) || 0,
-                  description: l.description || desc
-                }));
-              const res = await fetch('/api/accounting/journals', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  entryDate: new Date().toISOString().slice(0, 10),
-                  sourceType: 'Manual',
-                  description: desc,
-                  lines
-                })
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { this.showToast(data.error || 'Failed to post manual journal.', 'error'); return; }
-              document.getElementById('mj-desc').value = '';
-              this._mjLines = [
-                { accountCode: '1010', debit: '', credit: '', description: '' },
-                { accountCode: '4010', debit: '', credit: '', description: '' }
-              ];
-              this.renderManualJournalLines();
-              this.closeModals();
-              this.showToast('Manual journal entry posted.', 'success');
-              await this.loadAccountingPage('accounting-journals', 1);
-            },
+    async submitManualJournal(e) {
+      e.preventDefault();
+      const desc = document.getElementById('mj-desc').value.trim();
+      const lines = this._mjLines
+        .filter(l => (parseFloat(l.debit) || 0) > 0 || (parseFloat(l.credit) || 0) > 0)
+        .map(l => ({
+          accountCode: l.accountCode,
+          debit: parseFloat(l.debit) || 0,
+          credit: parseFloat(l.credit) || 0,
+          description: l.description || desc
+        }));
+      const res = await fetch('/api/accounting/journals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          entryDate: new Date().toISOString().slice(0, 10),
+          sourceType: 'Manual',
+          description: desc,
+          lines
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { this.showToast(data.error || 'Failed to post manual journal.', 'error'); return; }
+      document.getElementById('mj-desc').value = '';
+      this._mjLines = [
+        { accountCode: '1010', debit: '', credit: '', description: '' },
+        { accountCode: '4010', debit: '', credit: '', description: '' }
+      ];
+      this.renderManualJournalLines();
+      this.closeModals();
+      this.showToast('Manual journal entry posted.', 'success');
+      await this.loadAccountingPage('accounting-journals', 1);
+    },
 
-            resetJournalFilters() {
-              ['acct-jrn-from', 'acct-jrn-to', 'acct-jrn-source', 'acct-jrn-status', 'acct-jrn-account', 'acct-jrn-ref'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el) el.value = '';
-              });
-              this.loadAccountingPage('accounting-journals', 1);
-            },
+    resetJournalFilters() {
+      ['acct-jrn-from', 'acct-jrn-to', 'acct-jrn-source', 'acct-jrn-status', 'acct-jrn-account', 'acct-jrn-ref'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      this.loadAccountingPage('accounting-journals', 1);
+    },
 
-            // Workstream D: Historical Preview
-            async previewHistoricalInit() {
-              const panel = document.getElementById('acct-hist-preview-panel');
-              if (!panel) return;
-              panel.style.display = '';
-              panel.innerHTML = 'Loading historical unposted preview...';
-              const res = await fetch('/api/accounting/historical-init/preview');
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { panel.innerHTML = `<span style="color:#EF4444;">${this.escapeHtml(data.error || 'Failed to load preview.')}</span>`; return; }
-              const cats = (data.categories || []).map(c =>
-                `<tr><td>${this.escapeHtml(c.category)}</td><td class="num">${c.pendingCount}</td><td class="num">${c.alreadyPostedCount}</td><td class="num">KES ${this.fmtKes(c.pendingAmount)}</td></tr>`
-              ).join('');
-              panel.innerHTML = `
+    // Workstream D: Historical Preview
+    async previewHistoricalInit() {
+      const panel = document.getElementById('acct-hist-preview-panel');
+      if (!panel) return;
+      panel.style.display = '';
+      panel.innerHTML = 'Loading historical unposted preview...';
+      const res = await fetch('/api/accounting/historical-init/preview');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { panel.innerHTML = `<span style="color:#EF4444;">${this.escapeHtml(data.error || 'Failed to load preview.')}</span>`; return; }
+      const cats = (data.categories || []).map(c =>
+        `<tr><td>${this.escapeHtml(c.category)}</td><td class="num">${c.pendingCount}</td><td class="num">${c.alreadyPostedCount}</td><td class="num">KES ${this.fmtKes(c.pendingAmount)}</td></tr>`
+      ).join('');
+      panel.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
           <strong>Historical GL Initialization Preview (Read-Only)</strong>
           <span>Pending: <strong>${data.pendingOperationalItemsCount}</strong> items (KES ${this.fmtKes(data.totalEligibleAmount)}) | Already Posted: <strong>${data.alreadyPostedItemsCount}</strong></span>
         </div>
         <div class="table-responsive"><table class="data-table"><thead><tr><th>Category</th><th class="num">Pending</th><th class="num">Already Posted</th><th class="num">Pending Amount</th></tr></thead><tbody>${cats || '<tr><td colspan="4">All historical categories reconciled.</td></tr>'}</tbody></table></div>
       `;
-            },
+    },
 
-            // Workstream E: Guided Month-End Workflow & Create Period
-            async loadMonthEndWorkflow() {
-              const box = document.getElementById('acct-monthend-steps');
-              if (!box) return;
-              const [res, prevRes] = await Promise.all([
-                fetch('/api/accounting/month-end-status'),
-                fetch('/api/accounting/historical-init/preview')
-              ]);
-              if (!res.ok) { box.innerHTML = 'Unable to load month-end status.'; return; }
-              const s = await res.json();
-              const prev = prevRes.ok ? await prevRes.json() : null;
-              const pendingHist = prev ? ((prev.unpostedPaymentsCount || 0) + (prev.unpostedAllocationsCount || 0) + (prev.unpostedPrepaymentsCount || 0) + (prev.unpostedExpensesCount || 0) + (prev.unpostedReversalsCount || 0)) : 0;
-              const canEdit = this.isAccountingEditor();
-              box.innerHTML = `
+    // Workstream E: Guided Month-End Workflow & Create Period
+    async loadMonthEndWorkflow() {
+      const box = document.getElementById('acct-monthend-steps');
+      if (!box) return;
+      const [res, prevRes] = await Promise.all([
+        fetch('/api/accounting/month-end-status'),
+        fetch('/api/accounting/historical-init/preview')
+      ]);
+      if (!res.ok) { box.innerHTML = 'Unable to load month-end status.'; return; }
+      const s = await res.json();
+      const prev = prevRes.ok ? await prevRes.json() : null;
+      const pendingHist = prev ? ((prev.unpostedPaymentsCount || 0) + (prev.unpostedAllocationsCount || 0) + (prev.unpostedPrepaymentsCount || 0) + (prev.unpostedExpensesCount || 0) + (prev.unpostedReversalsCount || 0)) : 0;
+      const canEdit = this.isAccountingEditor();
+      box.innerHTML = `
         <div class="card" style="padding:12px; border:1px solid var(--border-color);">
           <div style="font-weight:600;">0. Sync Unposted History</div>
           <div style="font-size:0.85rem; margin:6px 0;">Unposted items: <strong>${pendingHist}</strong></div>
@@ -11720,505 +11699,505 @@
           <span class="badge ${s.canClosePeriod ? 'badge-success' : 'badge-warning'}">${s.canClosePeriod ? 'Ready to Close' : 'Resolve Blockers First'}</span>
         </div>
       `;
-            },
+    },
 
-            async runHistoricalInitFromMonthEnd() {
-              const today = new Date().toISOString().slice(0, 10);
-              const res = await fetch('/api/accounting/historical-init', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ openingBalanceDate: today, includeUnpostedOperationalHistory: true })
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { alert(data.error || 'Historical sync failed.'); return; }
-              alert(`Synced ${data.newlyPostedJournalsCount} unposted item(s) to the General Ledger.`);
-              await this.loadMonthEndWorkflow();
-            },
+    async runHistoricalInitFromMonthEnd() {
+      const today = new Date().toISOString().slice(0, 10);
+      const res = await fetch('/api/accounting/historical-init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ openingBalanceDate: today, includeUnpostedOperationalHistory: true })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.error || 'Historical sync failed.'); return; }
+      alert(`Synced ${data.newlyPostedJournalsCount} unposted item(s) to the General Ledger.`);
+      await this.loadMonthEndWorkflow();
+    },
 
-            async maturePrepaymentsForMonthEnd() {
-              const res = await fetch('/api/prepayments/mature', { method: 'POST' });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { alert(data.error || 'Failed to mature prepayments.'); return; }
-              alert(`Matured ${data.maturedCount ?? 0} prepayment(s).`);
-              await this.loadMonthEndWorkflow();
-            },
+    async maturePrepaymentsForMonthEnd() {
+      const res = await fetch('/api/prepayments/mature', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.error || 'Failed to mature prepayments.'); return; }
+      alert(`Matured ${data.maturedCount ?? 0} prepayment(s).`);
+      await this.loadMonthEndWorkflow();
+    },
 
-            async createAccountingPeriod(e) {
-              e.preventDefault();
-              const name = document.getElementById('acct-per-name').value.trim();
-              const startDate = document.getElementById('acct-per-start').value;
-              const endDate = document.getElementById('acct-per-end').value;
-              const periodCode = startDate ? startDate.slice(0, 7) : name;
-              const res = await fetch('/api/accounting/periods', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ periodCode, name, startDate, endDate })
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { alert(data.error || 'Failed to create period.'); return; }
-              document.getElementById('acct-per-name').value = '';
-              await this.loadAccountingPage('accounting-periods');
-            },
+    async createAccountingPeriod(e) {
+      e.preventDefault();
+      const name = document.getElementById('acct-per-name').value.trim();
+      const startDate = document.getElementById('acct-per-start').value;
+      const endDate = document.getElementById('acct-per-end').value;
+      const periodCode = startDate ? startDate.slice(0, 7) : name;
+      const res = await fetch('/api/accounting/periods', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ periodCode, name, startDate, endDate })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.error || 'Failed to create period.'); return; }
+      document.getElementById('acct-per-name').value = '';
+      await this.loadAccountingPage('accounting-periods');
+    },
 
-            // Workstream A: Subledger Mutations
-            async submitDriverSavings(e) {
-              e.preventDefault();
-              const action = document.getElementById('sav-action').value;
-              const payload = {
-                driverId: parseInt(document.getElementById('sav-driver').value),
-                amount: parseFloat(document.getElementById('sav-amount').value),
-                transactionDate: document.getElementById('sav-date').value,
-                paymentMethod: document.getElementById('sav-method').value,
-                notes: document.getElementById('sav-notes').value.trim() || null
-              };
-              const res = await fetch(`/api/accounting/driver-savings/${action}`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { this.showToast(data.error || 'Savings transaction failed.', 'error'); return; }
-              document.getElementById('sav-amount').value = '';
-              document.getElementById('sav-notes').value = '';
-              this.closeModals();
-              this.showToast('Savings entry recorded.', 'success');
-              await this.loadAccountingPage('accounting-savings');
-            },
+    // Workstream A: Subledger Mutations
+    async submitDriverSavings(e) {
+      e.preventDefault();
+      const action = document.getElementById('sav-action').value;
+      const payload = {
+        driverId: parseInt(document.getElementById('sav-driver').value),
+        amount: parseFloat(document.getElementById('sav-amount').value),
+        transactionDate: document.getElementById('sav-date').value,
+        paymentMethod: document.getElementById('sav-method').value,
+        notes: document.getElementById('sav-notes').value.trim() || null
+      };
+      const res = await fetch(`/api/accounting/driver-savings/${action}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { this.showToast(data.error || 'Savings transaction failed.', 'error'); return; }
+      document.getElementById('sav-amount').value = '';
+      document.getElementById('sav-notes').value = '';
+      this.closeModals();
+      this.showToast('Savings entry recorded.', 'success');
+      await this.loadAccountingPage('accounting-savings');
+    },
 
-            async submitDriverLoanDisburse(e) {
-              e.preventDefault();
-              const payload = {
-                driverId: parseInt(document.getElementById('dloan-driver').value),
-                principalAmount: parseFloat(document.getElementById('dloan-principal').value),
-                interestRatePercent: parseFloat(document.getElementById('dloan-rate').value) || 0,
-                disbursementDate: document.getElementById('dloan-date').value,
-                paymentMethod: document.getElementById('dloan-method').value,
-                notes: document.getElementById('dloan-desc').value.trim() || null
-              };
-              const res = await fetch('/api/accounting/driver-loans/disburse', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { this.showToast(data.error || 'Loan disbursement failed.', 'error'); return; }
-              document.getElementById('dloan-principal').value = '';
-              this.closeModals();
-              this.showToast('Driver loan disbursed.', 'success');
-              await this.loadAccountingPage('accounting-dloans');
-            },
+    async submitDriverLoanDisburse(e) {
+      e.preventDefault();
+      const payload = {
+        driverId: parseInt(document.getElementById('dloan-driver').value),
+        principalAmount: parseFloat(document.getElementById('dloan-principal').value),
+        interestRatePercent: parseFloat(document.getElementById('dloan-rate').value) || 0,
+        disbursementDate: document.getElementById('dloan-date').value,
+        paymentMethod: document.getElementById('dloan-method').value,
+        notes: document.getElementById('dloan-desc').value.trim() || null
+      };
+      const res = await fetch('/api/accounting/driver-loans/disburse', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { this.showToast(data.error || 'Loan disbursement failed.', 'error'); return; }
+      document.getElementById('dloan-principal').value = '';
+      this.closeModals();
+      this.showToast('Driver loan disbursed.', 'success');
+      await this.loadAccountingPage('accounting-dloans');
+    },
 
-            async submitDriverLoanRepay(e) {
-              e.preventDefault();
-              const payload = {
-                driverLoanId: parseInt(document.getElementById('dloan-repay-id').value),
-                principalPaid: parseFloat(document.getElementById('dloan-repay-principal').value),
-                interestPaid: parseFloat(document.getElementById('dloan-repay-interest').value) || 0,
-                paymentDate: document.getElementById('dloan-repay-date').value,
-                paymentMethod: document.getElementById('dloan-repay-method').value,
-                reference: document.getElementById('dloan-repay-notes').value.trim() || null
-              };
-              const res = await fetch('/api/accounting/driver-loans/repay', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { this.showToast(data.error || 'Loan repayment failed.', 'error'); return; }
-              document.getElementById('dloan-repay-principal').value = '';
-              this.closeModals();
-              this.showToast('Driver loan repayment recorded.', 'success');
-              await this.loadAccountingPage('accounting-dloans');
-            },
+    async submitDriverLoanRepay(e) {
+      e.preventDefault();
+      const payload = {
+        driverLoanId: parseInt(document.getElementById('dloan-repay-id').value),
+        principalPaid: parseFloat(document.getElementById('dloan-repay-principal').value),
+        interestPaid: parseFloat(document.getElementById('dloan-repay-interest').value) || 0,
+        paymentDate: document.getElementById('dloan-repay-date').value,
+        paymentMethod: document.getElementById('dloan-repay-method').value,
+        reference: document.getElementById('dloan-repay-notes').value.trim() || null
+      };
+      const res = await fetch('/api/accounting/driver-loans/repay', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { this.showToast(data.error || 'Loan repayment failed.', 'error'); return; }
+      document.getElementById('dloan-repay-principal').value = '';
+      this.closeModals();
+      this.showToast('Driver loan repayment recorded.', 'success');
+      await this.loadAccountingPage('accounting-dloans');
+    },
 
-            async submitBusinessLoan(e) {
-              e.preventDefault();
-              const vehVal = document.getElementById('bloan-vehicle').value;
-              const payload = {
-                lenderName: document.getElementById('bloan-lender').value.trim(),
-                principalAmount: parseFloat(document.getElementById('bloan-principal').value),
-                interestRatePercent: parseFloat(document.getElementById('bloan-rate').value) || 0,
-                startDate: document.getElementById('bloan-date').value,
-                vehicleId: vehVal ? parseInt(vehVal) : null,
-                paymentMethod: document.getElementById('bloan-method').value,
-                notes: document.getElementById('bloan-notes').value.trim() || null
-              };
-              const res = await fetch('/api/accounting/business-loans', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { this.showToast(data.error || 'Business loan creation failed.', 'error'); return; }
-              document.getElementById('bloan-lender').value = '';
-              document.getElementById('bloan-principal').value = '';
-              this.closeModals();
-              this.showToast('Business loan created.', 'success');
-              await this.loadAccountingPage('accounting-bloans');
-            },
+    async submitBusinessLoan(e) {
+      e.preventDefault();
+      const vehVal = document.getElementById('bloan-vehicle').value;
+      const payload = {
+        lenderName: document.getElementById('bloan-lender').value.trim(),
+        principalAmount: parseFloat(document.getElementById('bloan-principal').value),
+        interestRatePercent: parseFloat(document.getElementById('bloan-rate').value) || 0,
+        startDate: document.getElementById('bloan-date').value,
+        vehicleId: vehVal ? parseInt(vehVal) : null,
+        paymentMethod: document.getElementById('bloan-method').value,
+        notes: document.getElementById('bloan-notes').value.trim() || null
+      };
+      const res = await fetch('/api/accounting/business-loans', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { this.showToast(data.error || 'Business loan creation failed.', 'error'); return; }
+      document.getElementById('bloan-lender').value = '';
+      document.getElementById('bloan-principal').value = '';
+      this.closeModals();
+      this.showToast('Business loan created.', 'success');
+      await this.loadAccountingPage('accounting-bloans');
+    },
 
-            async submitBusinessLoanRepay(e) {
-              e.preventDefault();
-              const payload = {
-                businessLoanId: parseInt(document.getElementById('bloan-repay-id').value),
-                principalPaid: parseFloat(document.getElementById('bloan-repay-principal').value),
-                interestPaid: parseFloat(document.getElementById('bloan-repay-interest').value) || 0,
-                paymentDate: document.getElementById('bloan-repay-date').value,
-                paymentMethod: document.getElementById('bloan-repay-method').value,
-                reference: document.getElementById('bloan-repay-notes').value.trim() || null
-              };
-              const res = await fetch('/api/accounting/business-loans/repay', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { this.showToast(data.error || 'Business loan repayment failed.', 'error'); return; }
-              document.getElementById('bloan-repay-principal').value = '';
-              this.closeModals();
-              this.showToast('Business loan repayment recorded.', 'success');
-              await this.loadAccountingPage('accounting-bloans');
-            },
+    async submitBusinessLoanRepay(e) {
+      e.preventDefault();
+      const payload = {
+        businessLoanId: parseInt(document.getElementById('bloan-repay-id').value),
+        principalPaid: parseFloat(document.getElementById('bloan-repay-principal').value),
+        interestPaid: parseFloat(document.getElementById('bloan-repay-interest').value) || 0,
+        paymentDate: document.getElementById('bloan-repay-date').value,
+        paymentMethod: document.getElementById('bloan-repay-method').value,
+        reference: document.getElementById('bloan-repay-notes').value.trim() || null
+      };
+      const res = await fetch('/api/accounting/business-loans/repay', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { this.showToast(data.error || 'Business loan repayment failed.', 'error'); return; }
+      document.getElementById('bloan-repay-principal').value = '';
+      this.closeModals();
+      this.showToast('Business loan repayment recorded.', 'success');
+      await this.loadAccountingPage('accounting-bloans');
+    },
 
-            async submitFixedAsset(e) {
-              e.preventDefault();
-              const vehVal = document.getElementById('asset-vehicle').value;
-              const payload = {
-                name: document.getElementById('asset-name').value.trim(),
-                acquisitionCost: parseFloat(document.getElementById('asset-cost').value),
-                salvageValue: parseFloat(document.getElementById('asset-salvage').value) || 0,
-                usefulLifeMonths: parseInt(document.getElementById('asset-life').value) || 60,
-                acquisitionDate: document.getElementById('asset-date').value,
-                vehicleId: vehVal ? parseInt(vehVal) : null,
-                paymentMethod: document.getElementById('asset-method').value
-              };
-              const res = await fetch('/api/accounting/fixed-assets', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { this.showToast(data.error || 'Fixed asset acquisition failed.', 'error'); return; }
-              document.getElementById('asset-name').value = '';
-              document.getElementById('asset-cost').value = '';
-              this.closeModals();
-              this.showToast('Fixed asset saved.', 'success');
-              await this.loadAccountingPage('accounting-assets');
-            },
+    async submitFixedAsset(e) {
+      e.preventDefault();
+      const vehVal = document.getElementById('asset-vehicle').value;
+      const payload = {
+        name: document.getElementById('asset-name').value.trim(),
+        acquisitionCost: parseFloat(document.getElementById('asset-cost').value),
+        salvageValue: parseFloat(document.getElementById('asset-salvage').value) || 0,
+        usefulLifeMonths: parseInt(document.getElementById('asset-life').value) || 60,
+        acquisitionDate: document.getElementById('asset-date').value,
+        vehicleId: vehVal ? parseInt(vehVal) : null,
+        paymentMethod: document.getElementById('asset-method').value
+      };
+      const res = await fetch('/api/accounting/fixed-assets', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { this.showToast(data.error || 'Fixed asset acquisition failed.', 'error'); return; }
+      document.getElementById('asset-name').value = '';
+      document.getElementById('asset-cost').value = '';
+      this.closeModals();
+      this.showToast('Fixed asset saved.', 'success');
+      await this.loadAccountingPage('accounting-assets');
+    },
 
-            async submitAssetDepreciation(e) {
-              e.preventDefault();
-              const payload = {
-                fixedAssetId: parseInt(document.getElementById('asset-depr-id').value),
-                amount: parseFloat(document.getElementById('asset-depr-amount').value),
-                depreciationDate: document.getElementById('asset-depr-date').value
-              };
-              const res = await fetch('/api/accounting/fixed-assets/depreciate', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { this.showToast(data.error || 'Depreciation failed.', 'error'); return; }
-              document.getElementById('asset-depr-amount').value = '';
-              this.closeModals();
-              this.showToast('Depreciation posted.', 'success');
-              await this.loadAccountingPage('accounting-assets');
-            },
+    async submitAssetDepreciation(e) {
+      e.preventDefault();
+      const payload = {
+        fixedAssetId: parseInt(document.getElementById('asset-depr-id').value),
+        amount: parseFloat(document.getElementById('asset-depr-amount').value),
+        depreciationDate: document.getElementById('asset-depr-date').value
+      };
+      const res = await fetch('/api/accounting/fixed-assets/depreciate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { this.showToast(data.error || 'Depreciation failed.', 'error'); return; }
+      document.getElementById('asset-depr-amount').value = '';
+      this.closeModals();
+      this.showToast('Depreciation posted.', 'success');
+      await this.loadAccountingPage('accounting-assets');
+    },
 
-            async disposeFixedAssetPrompt(assetId, name) {
-              const proceedsStr = prompt(`Enter disposal proceeds (KES) for ${name}:`, '0');
-              if (proceedsStr === null) return;
-              const proceeds = parseFloat(proceedsStr) || 0;
-              const res = await fetch('/api/accounting/fixed-assets/dispose', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  fixedAssetId: assetId,
-                  disposalDate: new Date().toISOString().slice(0, 10),
-                  disposalProceeds: proceeds,
-                  paymentMethod: 'Bank'
-                })
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) { alert(data.error || 'Asset disposal failed.'); return; }
-              await this.loadAccountingPage('accounting-assets');
-            },
+    async disposeFixedAssetPrompt(assetId, name) {
+      const proceedsStr = prompt(`Enter disposal proceeds (KES) for ${name}:`, '0');
+      if (proceedsStr === null) return;
+      const proceeds = parseFloat(proceedsStr) || 0;
+      const res = await fetch('/api/accounting/fixed-assets/dispose', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fixedAssetId: assetId,
+          disposalDate: new Date().toISOString().slice(0, 10),
+          disposalProceeds: proceeds,
+          paymentMethod: 'Bank'
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.error || 'Asset disposal failed.'); return; }
+      await this.loadAccountingPage('accounting-assets');
+    },
 
-            toggleSubledgerPanel(panelId, forceState) {
-              const el = document.getElementById(panelId);
-              if (!el) return;
-              const show = typeof forceState === 'boolean' ? forceState : el.style.display === 'none';
-              el.style.display = show ? '' : 'none';
-            },
+    toggleSubledgerPanel(panelId, forceState) {
+      const el = document.getElementById(panelId);
+      if (!el) return;
+      const show = typeof forceState === 'boolean' ? forceState : el.style.display === 'none';
+      el.style.display = show ? '' : 'none';
+    },
 
-            switchSavingsTab(tab) {
-              const bal = document.getElementById('sav-tab-balances');
-              const tx = document.getElementById('sav-tab-tx');
-              const btnBal = document.getElementById('sav-tab-btn-balances');
-              const btnTx = document.getElementById('sav-tab-btn-tx');
-              const showBal = tab !== 'tx';
-              if (bal) bal.style.display = showBal ? '' : 'none';
-              if (tx) tx.style.display = showBal ? 'none' : '';
-              if (btnBal) btnBal.className = showBal ? 'btn btn-primary' : 'btn btn-secondary';
-              if (btnTx) btnTx.className = showBal ? 'btn btn-secondary' : 'btn btn-primary';
-            },
+    switchSavingsTab(tab) {
+      const bal = document.getElementById('sav-tab-balances');
+      const tx = document.getElementById('sav-tab-tx');
+      const btnBal = document.getElementById('sav-tab-btn-balances');
+      const btnTx = document.getElementById('sav-tab-btn-tx');
+      const showBal = tab !== 'tx';
+      if (bal) bal.style.display = showBal ? '' : 'none';
+      if (tx) tx.style.display = showBal ? 'none' : '';
+      if (btnBal) btnBal.className = showBal ? 'btn btn-primary' : 'btn btn-secondary';
+      if (btnTx) btnTx.className = showBal ? 'btn btn-secondary' : 'btn btn-primary';
+    },
 
-            resetPrepaymentFilters() {
-              ['prep-filter-vehicle', 'prep-filter-from', 'prep-filter-to', 'prep-filter-status'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el) el.value = '';
-              });
-              this.loadPrepaymentsLedger();
-            },
+    resetPrepaymentFilters() {
+      ['prep-filter-vehicle', 'prep-filter-from', 'prep-filter-to', 'prep-filter-status'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      this.loadPrepaymentsLedger();
+    },
 
-            switchPrepaymentTab(tab) {
-              const bal = document.getElementById('prep-tab-balances');
-              const mov = document.getElementById('prep-tab-movements');
-              const btnBal = document.getElementById('prep-tab-btn-balances');
-              const btnMov = document.getElementById('prep-tab-btn-movements');
-              const showBal = tab !== 'movements';
-              if (bal) bal.style.display = showBal ? '' : 'none';
-              if (mov) mov.style.display = showBal ? 'none' : '';
-              if (btnBal) btnBal.className = showBal ? 'btn btn-primary' : 'btn btn-secondary';
-              if (btnMov) btnMov.className = showBal ? 'btn btn-secondary' : 'btn btn-primary';
-            },
+    switchPrepaymentTab(tab) {
+      const bal = document.getElementById('prep-tab-balances');
+      const mov = document.getElementById('prep-tab-movements');
+      const btnBal = document.getElementById('prep-tab-btn-balances');
+      const btnMov = document.getElementById('prep-tab-btn-movements');
+      const showBal = tab !== 'movements';
+      if (bal) bal.style.display = showBal ? '' : 'none';
+      if (mov) mov.style.display = showBal ? 'none' : '';
+      if (btnBal) btnBal.className = showBal ? 'btn btn-primary' : 'btn btn-secondary';
+      if (btnMov) btnMov.className = showBal ? 'btn btn-secondary' : 'btn btn-primary';
+    },
 
-            // Workstream F: Report Exports
-            exportAccountingReport(reportType, format) {
-              const params = new URLSearchParams({ format: format || 'xlsx' });
-              if (reportType === 'trial-balance') {
-                const d = document.getElementById('acct-tb-date')?.value;
-                if (d) params.set('asOfDate', d);
-              } else if (reportType === 'balance-sheet') {
-                const d = document.getElementById('acct-bs-date')?.value;
-                if (d) params.set('asOfDate', d);
-              } else if (reportType === 'income-statement') {
-                const f = document.getElementById('acct-pl-from')?.value, t = document.getElementById('acct-pl-to')?.value;
-                if (f) params.set('fromDate', f);
-                if (t) params.set('toDate', t);
-              } else if (reportType === 'cash-flow') {
-                const f = document.getElementById('acct-cf-from')?.value, t = document.getElementById('acct-cf-to')?.value;
-                if (f) params.set('fromDate', f);
-                if (t) params.set('toDate', t);
-              } else if (reportType === 'general-ledger') {
-                const a = document.getElementById('acct-gl-select')?.value;
-                const f = document.getElementById('acct-gl-from')?.value, t = document.getElementById('acct-gl-to')?.value;
-                if (a) params.set('accountCode', a);
-                if (f) params.set('fromDate', f);
-                if (t) params.set('toDate', t);
-              }
-              window.location.href = `/api/accounting/export/${reportType}?${params.toString()}`;
-            },
+    // Workstream F: Report Exports
+    exportAccountingReport(reportType, format) {
+      const params = new URLSearchParams({ format: format || 'xlsx' });
+      if (reportType === 'trial-balance') {
+        const d = document.getElementById('acct-tb-date')?.value;
+        if (d) params.set('asOfDate', d);
+      } else if (reportType === 'balance-sheet') {
+        const d = document.getElementById('acct-bs-date')?.value;
+        if (d) params.set('asOfDate', d);
+      } else if (reportType === 'income-statement') {
+        const f = document.getElementById('acct-pl-from')?.value, t = document.getElementById('acct-pl-to')?.value;
+        if (f) params.set('fromDate', f);
+        if (t) params.set('toDate', t);
+      } else if (reportType === 'cash-flow') {
+        const f = document.getElementById('acct-cf-from')?.value, t = document.getElementById('acct-cf-to')?.value;
+        if (f) params.set('fromDate', f);
+        if (t) params.set('toDate', t);
+      } else if (reportType === 'general-ledger') {
+        const a = document.getElementById('acct-gl-select')?.value;
+        const f = document.getElementById('acct-gl-from')?.value, t = document.getElementById('acct-gl-to')?.value;
+        if (a) params.set('accountCode', a);
+        if (f) params.set('fromDate', f);
+        if (t) params.set('toDate', t);
+      }
+      window.location.href = `/api/accounting/export/${reportType}?${params.toString()}`;
+    },
 
-            // Unified Phase 3 Accounting Page Loader
-            async loadAccountingPage(section, page = 1) {
-              this._initDateRange();
-              this.applyAccountingPermissions();
-              await this._ensureAccountingDropdowns();
-              const canEdit = this.isAccountingEditor();
+    // Unified Phase 3 Accounting Page Loader
+    async loadAccountingPage(section, page = 1) {
+      this._initDateRange();
+      this.applyAccountingPermissions();
+      await this._ensureAccountingDropdowns();
+      const canEdit = this.isAccountingEditor();
 
-              if (section === 'accounting-savings') {
-                await this._populateDriversAndVehicles();
-                const drvId = document.getElementById('sav-filter-driver')?.value || '';
-                const res = await fetch(`/api/accounting/driver-savings${drvId ? '?driverId=' + drvId : ''}`);
-                const rows = res.ok ? await res.json() : [];
-                const byDriver = new Map();
-                let totalContrib = 0, totalWithdraw = 0;
-                rows.forEach(r => {
-                  const isContrib = r.movementType === 'Contribution' || r.movementType === 1;
-                  const amt = Number(r.amount || 0);
-                  if (isContrib) totalContrib += amt; else totalWithdraw += amt;
-                  const cur = byDriver.get(r.driverId) || { name: r.driverName, contrib: 0, withdraw: 0 };
-                  if (isContrib) cur.contrib += amt; else cur.withdraw += amt;
-                  byDriver.set(r.driverId, cur);
-                });
-                document.getElementById('sav-kpis').innerHTML = `
+      if (section === 'accounting-savings') {
+        await this._populateDriversAndVehicles();
+        const drvId = document.getElementById('sav-filter-driver')?.value || '';
+        const res = await fetch(`/api/accounting/driver-savings${drvId ? '?driverId=' + drvId : ''}`);
+        const rows = res.ok ? await res.json() : [];
+        const byDriver = new Map();
+        let totalContrib = 0, totalWithdraw = 0;
+        rows.forEach(r => {
+          const isContrib = r.movementType === 'Contribution' || r.movementType === 1;
+          const amt = Number(r.amount || 0);
+          if (isContrib) totalContrib += amt; else totalWithdraw += amt;
+          const cur = byDriver.get(r.driverId) || { name: r.driverName, contrib: 0, withdraw: 0 };
+          if (isContrib) cur.contrib += amt; else cur.withdraw += amt;
+          byDriver.set(r.driverId, cur);
+        });
+        document.getElementById('sav-kpis').innerHTML = `
           <div class="kpi-card" style="border-top:3px solid #10B981;"><span class="kpi-title">Total Contributed</span><div class="kpi-value" style="color:#10B981;">KES ${this.fmtKes(totalContrib)}</div><small style="color:var(--text-muted);">All driver deposits</small></div>
           <div class="kpi-card" style="border-top:3px solid #EF4444;"><span class="kpi-title">Total Withdrawn</span><div class="kpi-value" style="color:#EF4444;">KES ${this.fmtKes(totalWithdraw)}</div><small style="color:var(--text-muted);">Paid out to drivers</small></div>
           <div class="kpi-card" style="border-top:3px solid #3B82F6;"><span class="kpi-title">Net Savings Held (2130)</span><div class="kpi-value" style="color:#3B82F6;">KES ${this.fmtKes(totalContrib - totalWithdraw)}</div><small style="color:var(--text-muted);">Current driver savings balance</small></div>
         `;
-                const balBody = document.getElementById('acct-sav-balances-body');
-                balBody.innerHTML = byDriver.size ? Array.from(byDriver.values()).map(d =>
-                  `<tr><td>${this.escapeHtml(d.name)}</td><td class="num">${this.fmtKes(d.contrib)}</td><td class="num">${this.fmtKes(d.withdraw)}</td><td class="num"><strong>${this.fmtKes(d.contrib - d.withdraw)}</strong></td></tr>`
-                ).join('') : '<tr><td colspan="4" style="text-align:center;">No driver savings records.</td></tr>';
-                const txBody = document.getElementById('acct-sav-tx-body');
-                txBody.innerHTML = rows.length ? rows.map(r =>
-                  `<tr><td>${(r.transactionDate || '').slice(0, 10)}</td><td>${this.escapeHtml(r.driverName)}</td><td>${r.movementType === 1 || r.movementType === 'Contribution' ? 'Contribution' : 'Withdrawal'}</td><td>${this.escapeHtml(r.paymentMethod)}</td><td class="num">${this.fmtKes(r.amount)}</td><td>${this.escapeHtml(r.reference || '')}</td><td>${r.journalEntryId ? 'JE #' + r.journalEntryId : '-'}</td></tr>`
-                ).join('') : '<tr><td colspan="7" style="text-align:center;">No savings transactions.</td></tr>';
-              } else if (section === 'accounting-dloans') {
-                await this._populateDriversAndVehicles();
-                const drvId = document.getElementById('dloan-filter-driver')?.value || '';
-                const res = await fetch(`/api/accounting/driver-loans${drvId ? '?driverId=' + drvId : ''}`);
-                const loans = res.ok ? await res.json() : [];
-                let totP = 0, totR = 0, totBal = 0;
-                loans.forEach(l => { const p = Number(l.principalAmount || 0); const out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0); totP += p; totR += (p - out); totBal += out; });
-                document.getElementById('dloan-kpis').innerHTML = `
+        const balBody = document.getElementById('acct-sav-balances-body');
+        balBody.innerHTML = byDriver.size ? Array.from(byDriver.values()).map(d =>
+          `<tr><td>${this.escapeHtml(d.name)}</td><td class="num">${this.fmtKes(d.contrib)}</td><td class="num">${this.fmtKes(d.withdraw)}</td><td class="num"><strong>${this.fmtKes(d.contrib - d.withdraw)}</strong></td></tr>`
+        ).join('') : '<tr><td colspan="4" style="text-align:center;">No driver savings records.</td></tr>';
+        const txBody = document.getElementById('acct-sav-tx-body');
+        txBody.innerHTML = rows.length ? rows.map(r =>
+          `<tr><td>${(r.transactionDate || '').slice(0, 10)}</td><td>${this.escapeHtml(r.driverName)}</td><td>${r.movementType === 1 || r.movementType === 'Contribution' ? 'Contribution' : 'Withdrawal'}</td><td>${this.escapeHtml(r.paymentMethod)}</td><td class="num">${this.fmtKes(r.amount)}</td><td>${this.escapeHtml(r.reference || '')}</td><td>${r.journalEntryId ? 'JE #' + r.journalEntryId : '-'}</td></tr>`
+        ).join('') : '<tr><td colspan="7" style="text-align:center;">No savings transactions.</td></tr>';
+      } else if (section === 'accounting-dloans') {
+        await this._populateDriversAndVehicles();
+        const drvId = document.getElementById('dloan-filter-driver')?.value || '';
+        const res = await fetch(`/api/accounting/driver-loans${drvId ? '?driverId=' + drvId : ''}`);
+        const loans = res.ok ? await res.json() : [];
+        let totP = 0, totR = 0, totBal = 0;
+        loans.forEach(l => { const p = Number(l.principalAmount || 0); const out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0); totP += p; totR += (p - out); totBal += out; });
+        document.getElementById('dloan-kpis').innerHTML = `
           <div class="kpi-card" style="border-top:3px solid #3B82F6;"><span class="kpi-title">Total Disbursed</span><div class="kpi-value" style="color:#3B82F6;">KES ${this.fmtKes(totP)}</div><small style="color:var(--text-muted);">All driver loans issued</small></div>
           <div class="kpi-card" style="border-top:3px solid #10B981;"><span class="kpi-title">Principal Repaid</span><div class="kpi-value" style="color:#10B981;">KES ${this.fmtKes(totR)}</div><small style="color:var(--text-muted);">Collected back from drivers</small></div>
           <div class="kpi-card" style="border-top:3px solid #F59E0B;"><span class="kpi-title">Still Owed (1130)</span><div class="kpi-value" style="color:#F59E0B;">KES ${this.fmtKes(totBal)}</div><small style="color:var(--text-muted);">Outstanding driver loans</small></div>
         `;
-                const repaySel = document.getElementById('dloan-repay-id');
-                if (repaySel) repaySel.innerHTML = loans.filter(l => Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0).map(l => `<option value="${l.id}">#${l.id} — ${this.escapeHtml(l.driverName)} (Bal: ${this.fmtKes(l.outstandingPrincipal ?? l.outstandingBalance ?? 0)})</option>`).join('') || '<option value="">No active loans</option>';
-                document.getElementById('acct-dloans-body').innerHTML = loans.length ? loans.map(l => {
-                  const p = Number(l.principalAmount || 0), out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0);
-                  return `<tr><td>#${l.id}</td><td>${this.escapeHtml(l.driverName)}</td><td>${(l.disbursementDate || '').slice(0, 10)}</td><td class="num">${this.fmtKes(p)}</td><td class="num">${this.fmtKes(p - out)}</td><td class="num"><strong>${this.fmtKes(out)}</strong></td><td>${this.escapeHtml(String(l.status))}</td><td>${canEdit && out > 0 ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.openModal('modal-subledger-dloan-repay');document.getElementById('dloan-repay-id').value='${l.id}';">Repay</button>` : '-'}</td></tr>`;
-                }).join('') : '<tr><td colspan="8" style="text-align:center; padding:24px;">No driver loans recorded.</td></tr>';
-              } else if (section === 'accounting-bloans') {
-                await this._populateDriversAndVehicles();
-                const res = await fetch('/api/accounting/business-loans');
-                const loans = res.ok ? await res.json() : [];
-                let totP = 0, totR = 0, totBal = 0;
-                loans.forEach(l => { const p = Number(l.principalAmount || 0); const out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0); totP += p; totR += (p - out); totBal += out; });
-                document.getElementById('bloan-kpis').innerHTML = `
+        const repaySel = document.getElementById('dloan-repay-id');
+        if (repaySel) repaySel.innerHTML = loans.filter(l => Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0).map(l => `<option value="${l.id}">#${l.id} — ${this.escapeHtml(l.driverName)} (Bal: ${this.fmtKes(l.outstandingPrincipal ?? l.outstandingBalance ?? 0)})</option>`).join('') || '<option value="">No active loans</option>';
+        document.getElementById('acct-dloans-body').innerHTML = loans.length ? loans.map(l => {
+          const p = Number(l.principalAmount || 0), out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0);
+          return `<tr><td>#${l.id}</td><td>${this.escapeHtml(l.driverName)}</td><td>${(l.disbursementDate || '').slice(0, 10)}</td><td class="num">${this.fmtKes(p)}</td><td class="num">${this.fmtKes(p - out)}</td><td class="num"><strong>${this.fmtKes(out)}</strong></td><td>${this.escapeHtml(String(l.status))}</td><td>${canEdit && out > 0 ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.openModal('modal-subledger-dloan-repay');document.getElementById('dloan-repay-id').value='${l.id}';">Repay</button>` : '-'}</td></tr>`;
+        }).join('') : '<tr><td colspan="8" style="text-align:center; padding:24px;">No driver loans recorded.</td></tr>';
+      } else if (section === 'accounting-bloans') {
+        await this._populateDriversAndVehicles();
+        const res = await fetch('/api/accounting/business-loans');
+        const loans = res.ok ? await res.json() : [];
+        let totP = 0, totR = 0, totBal = 0;
+        loans.forEach(l => { const p = Number(l.principalAmount || 0); const out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0); totP += p; totR += (p - out); totBal += out; });
+        document.getElementById('bloan-kpis').innerHTML = `
           <div class="kpi-card" style="border-top:3px solid #3B82F6;"><span class="kpi-title">Total Borrowed</span><div class="kpi-value" style="color:#3B82F6;">KES ${this.fmtKes(totP)}</div><small style="color:var(--text-muted);">Total loan principal</small></div>
           <div class="kpi-card" style="border-top:3px solid #10B981;"><span class="kpi-title">Principal Repaid</span><div class="kpi-value" style="color:#10B981;">KES ${this.fmtKes(totR)}</div><small style="color:var(--text-muted);">Paid back to lenders</small></div>
           <div class="kpi-card" style="border-top:3px solid #EF4444;"><span class="kpi-title">Outstanding Debt (2210)</span><div class="kpi-value" style="color:#EF4444;">KES ${this.fmtKes(totBal)}</div><small style="color:var(--text-muted);">Remaining business loans</small></div>
         `;
-                const repaySel = document.getElementById('bloan-repay-id');
-                if (repaySel) repaySel.innerHTML = loans.filter(l => Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0).map(l => `<option value="${l.id}">#${l.id} — ${this.escapeHtml(l.lenderName)} (Bal: ${this.fmtKes(l.outstandingPrincipal ?? l.outstandingBalance ?? 0)})</option>`).join('') || '<option value="">No active loans</option>';
-                document.getElementById('acct-bloans-body').innerHTML = loans.length ? loans.map(l => {
-                  const p = Number(l.principalAmount || 0), out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0);
-                  return `<tr><td>#${l.id}</td><td>${this.escapeHtml(l.lenderName)}</td><td>${l.vehicleId ? ('Vehicle #' + l.vehicleId) : 'General Fleet'}</td><td>${(l.startDate || '').slice(0, 10)}</td><td class="num">${this.fmtKes(p)}</td><td class="num">${this.fmtKes(p - out)}</td><td class="num"><strong>${this.fmtKes(out)}</strong></td><td>${this.escapeHtml(String(l.status))}</td><td>${canEdit && out > 0 ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.openModal('modal-subledger-bloan-repay');document.getElementById('bloan-repay-id').value='${l.id}';">Repay</button>` : '-'}</td></tr>`;
-                }).join('') : '<tr><td colspan="9" style="text-align:center; padding:24px;">No business loans recorded.</td></tr>';
-              } else if (section === 'accounting-assets') {
-                await this._populateDriversAndVehicles();
-                const res = await fetch('/api/accounting/fixed-assets');
-                const assets = res.ok ? await res.json() : [];
-                let cost = 0, depr = 0, nbv = 0;
-                assets.forEach(a => { cost += Number(a.acquisitionCost || 0); depr += Number(a.accumulatedDepreciation || 0); nbv += Number(a.netBookValue || 0); });
-                document.getElementById('asset-kpis').innerHTML = `
+        const repaySel = document.getElementById('bloan-repay-id');
+        if (repaySel) repaySel.innerHTML = loans.filter(l => Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0) > 0).map(l => `<option value="${l.id}">#${l.id} — ${this.escapeHtml(l.lenderName)} (Bal: ${this.fmtKes(l.outstandingPrincipal ?? l.outstandingBalance ?? 0)})</option>`).join('') || '<option value="">No active loans</option>';
+        document.getElementById('acct-bloans-body').innerHTML = loans.length ? loans.map(l => {
+          const p = Number(l.principalAmount || 0), out = Number(l.outstandingPrincipal ?? l.outstandingBalance ?? 0);
+          return `<tr><td>#${l.id}</td><td>${this.escapeHtml(l.lenderName)}</td><td>${l.vehicleId ? ('Vehicle #' + l.vehicleId) : 'General Fleet'}</td><td>${(l.startDate || '').slice(0, 10)}</td><td class="num">${this.fmtKes(p)}</td><td class="num">${this.fmtKes(p - out)}</td><td class="num"><strong>${this.fmtKes(out)}</strong></td><td>${this.escapeHtml(String(l.status))}</td><td>${canEdit && out > 0 ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.openModal('modal-subledger-bloan-repay');document.getElementById('bloan-repay-id').value='${l.id}';">Repay</button>` : '-'}</td></tr>`;
+        }).join('') : '<tr><td colspan="9" style="text-align:center; padding:24px;">No business loans recorded.</td></tr>';
+      } else if (section === 'accounting-assets') {
+        await this._populateDriversAndVehicles();
+        const res = await fetch('/api/accounting/fixed-assets');
+        const assets = res.ok ? await res.json() : [];
+        let cost = 0, depr = 0, nbv = 0;
+        assets.forEach(a => { cost += Number(a.acquisitionCost || 0); depr += Number(a.accumulatedDepreciation || 0); nbv += Number(a.netBookValue || 0); });
+        document.getElementById('asset-kpis').innerHTML = `
           <div class="kpi-card" style="border-top:3px solid #3B82F6;"><span class="kpi-title">Purchase Cost</span><div class="kpi-value" style="color:#3B82F6;">KES ${this.fmtKes(cost)}</div><small style="color:var(--text-muted);">Gross asset value</small></div>
           <div class="kpi-card" style="border-top:3px solid #F59E0B;"><span class="kpi-title">Depreciation (1590)</span><div class="kpi-value" style="color:#F59E0B;">KES ${this.fmtKes(depr)}</div><small style="color:var(--text-muted);">Wear &amp; tear recorded</small></div>
           <div class="kpi-card" style="border-top:3px solid #10B981;"><span class="kpi-title">Current Book Value</span><div class="kpi-value" style="color:#10B981;">KES ${this.fmtKes(nbv)}</div><small style="color:var(--text-muted);">Net asset value</small></div>
         `;
-                const deprSel = document.getElementById('asset-depr-id');
-                if (deprSel) deprSel.innerHTML = assets.filter(a => String(a.status) === 'Active' || a.status === 1).map(a => `<option value="${a.id}">${this.escapeHtml(a.assetCode)} — ${this.escapeHtml(a.name)}</option>`).join('') || '<option value="">No active assets</option>';
-                document.getElementById('acct-assets-body').innerHTML = assets.length ? assets.map(a => {
-                  const isActive = String(a.status) === 'Active' || a.status === 1;
-                  return `<tr><td>${this.escapeHtml(a.name)}</td><td>${this.escapeHtml(a.assetCode || '')}</td><td>${this.escapeHtml(a.vehicleRegistration || '-')}</td><td>${(a.acquisitionDate || '').slice(0, 10)}</td><td class="num">${this.fmtKes(a.acquisitionCost)}</td><td class="num">${this.fmtKes(a.accumulatedDepreciation)}</td><td class="num"><strong>${this.fmtKes(a.netBookValue)}</strong></td><td>${this.escapeHtml(String(a.status))}</td><td>${canEdit && isActive ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.disposeFixedAssetPrompt(${a.id}, '${this.escapeHtml(a.name)}')">Dispose</button>` : '-'}</td></tr>`;
-                }).join('') : '<tr><td colspan="9" style="text-align:center;">No fixed assets recorded.</td></tr>';
-                const depPerEl = document.getElementById('acct-depr-period');
-                if (depPerEl && !depPerEl.value) depPerEl.value = new Date().toISOString().slice(0, 7);
-                await this.loadVehicleRoiScorecard();
-              } else if (section === 'accounting-coa') {
-                const res = await fetch('/api/accounting/accounts');
-                const rows = res.ok ? await res.json() : [];
-                document.getElementById('acct-coa-body').innerHTML = rows.map(a =>
-                  `<tr><td><a href="#" onclick="event.preventDefault();FleetLedger.drillDownToGl('${a.code}')"><strong>${a.code}</strong></a></td><td><a href="#" onclick="event.preventDefault();FleetLedger.drillDownToGl('${a.code}')">${this.escapeHtml(a.name)}</a></td><td>${this.escapeHtml(a.category)}</td><td>${this.escapeHtml(a.normalBalance)}</td><td class="num">${this.fmtKes(a.currentBalance ?? a.balance ?? 0)}</td></tr>`
-                ).join('');
-              } else if (section === 'accounting-journals') {
-                this._journalPage = page || 1;
-                const params = new URLSearchParams({ page: this._journalPage, pageSize: 25 });
-                const f = document.getElementById('acct-jrn-from')?.value, t = document.getElementById('acct-jrn-to')?.value;
-                const src = document.getElementById('acct-jrn-source')?.value.trim(), st = document.getElementById('acct-jrn-status')?.value;
-                const acct = document.getElementById('acct-jrn-account')?.value, rf = document.getElementById('acct-jrn-ref')?.value.trim();
-                if (f) params.set('fromDate', f);
-                if (t) params.set('toDate', t);
-                if (src) params.set('sourceType', src);
-                if (st) params.set('status', st);
-                if (acct) params.set('accountCode', acct);
-                if (rf) params.set('reference', rf);
-                const res = await fetch(`/api/accounting/journals/paged?${params.toString()}`);
-                const data = res.ok ? await res.json() : { items: [], totalCount: 0, page: 1, totalPages: 1 };
-                const items = data.items || [];
-                document.getElementById('acct-journals-body').innerHTML = items.length ? items.map(j =>
-                  `<tr><td>${this.escapeHtml(j.journalReference || '')}</td><td>${(j.accountingDate || '').slice(0, 10)}</td><td>${this.escapeHtml(j.sourceType)}</td><td>${this.escapeHtml(j.description)}</td><td class="num">${this.fmtKes(j.totalDebits)}</td><td class="num">${this.fmtKes(j.totalCredits)}</td><td>${this.escapeHtml(j.status)}</td><td>${canEdit && j.status === 'Posted' ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.reverseJournalEntry(${j.id})">Reverse</button>` : '-'}</td></tr>`
-                ).join('') : '<tr><td colspan="8" style="text-align:center;">No matching journal entries.</td></tr>';
-                const pag = document.getElementById('acct-jrn-pagination');
-                if (pag) {
-                  const totalPages = Math.max(1, Math.ceil((data.totalCount || 0) / (data.pageSize || 25)));
-                  pag.innerHTML = `
+        const deprSel = document.getElementById('asset-depr-id');
+        if (deprSel) deprSel.innerHTML = assets.filter(a => String(a.status) === 'Active' || a.status === 1).map(a => `<option value="${a.id}">${this.escapeHtml(a.assetCode)} — ${this.escapeHtml(a.name)}</option>`).join('') || '<option value="">No active assets</option>';
+        document.getElementById('acct-assets-body').innerHTML = assets.length ? assets.map(a => {
+          const isActive = String(a.status) === 'Active' || a.status === 1;
+          return `<tr><td>${this.escapeHtml(a.name)}</td><td>${this.escapeHtml(a.assetCode || '')}</td><td>${this.escapeHtml(a.vehicleRegistration || '-')}</td><td>${(a.acquisitionDate || '').slice(0, 10)}</td><td class="num">${this.fmtKes(a.acquisitionCost)}</td><td class="num">${this.fmtKes(a.accumulatedDepreciation)}</td><td class="num"><strong>${this.fmtKes(a.netBookValue)}</strong></td><td>${this.escapeHtml(String(a.status))}</td><td>${canEdit && isActive ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.disposeFixedAssetPrompt(${a.id}, '${this.escapeHtml(a.name)}')">Dispose</button>` : '-'}</td></tr>`;
+        }).join('') : '<tr><td colspan="9" style="text-align:center;">No fixed assets recorded.</td></tr>';
+        const depPerEl = document.getElementById('acct-depr-period');
+        if (depPerEl && !depPerEl.value) depPerEl.value = new Date().toISOString().slice(0, 7);
+        await this.loadVehicleRoiScorecard();
+      } else if (section === 'accounting-coa') {
+        const res = await fetch('/api/accounting/accounts');
+        const rows = res.ok ? await res.json() : [];
+        document.getElementById('acct-coa-body').innerHTML = rows.map(a =>
+          `<tr><td><a href="#" onclick="event.preventDefault();FleetLedger.drillDownToGl('${a.code}')"><strong>${a.code}</strong></a></td><td><a href="#" onclick="event.preventDefault();FleetLedger.drillDownToGl('${a.code}')">${this.escapeHtml(a.name)}</a></td><td>${this.escapeHtml(a.category)}</td><td>${this.escapeHtml(a.normalBalance)}</td><td class="num">${this.fmtKes(a.currentBalance ?? a.balance ?? 0)}</td></tr>`
+        ).join('');
+      } else if (section === 'accounting-journals') {
+        this._journalPage = page || 1;
+        const params = new URLSearchParams({ page: this._journalPage, pageSize: 25 });
+        const f = document.getElementById('acct-jrn-from')?.value, t = document.getElementById('acct-jrn-to')?.value;
+        const src = document.getElementById('acct-jrn-source')?.value.trim(), st = document.getElementById('acct-jrn-status')?.value;
+        const acct = document.getElementById('acct-jrn-account')?.value, rf = document.getElementById('acct-jrn-ref')?.value.trim();
+        if (f) params.set('fromDate', f);
+        if (t) params.set('toDate', t);
+        if (src) params.set('sourceType', src);
+        if (st) params.set('status', st);
+        if (acct) params.set('accountCode', acct);
+        if (rf) params.set('reference', rf);
+        const res = await fetch(`/api/accounting/journals/paged?${params.toString()}`);
+        const data = res.ok ? await res.json() : { items: [], totalCount: 0, page: 1, totalPages: 1 };
+        const items = data.items || [];
+        document.getElementById('acct-journals-body').innerHTML = items.length ? items.map(j =>
+          `<tr><td>${this.escapeHtml(j.journalReference || '')}</td><td>${(j.accountingDate || '').slice(0, 10)}</td><td>${this.escapeHtml(j.sourceType)}</td><td>${this.escapeHtml(j.description)}</td><td class="num">${this.fmtKes(j.totalDebits)}</td><td class="num">${this.fmtKes(j.totalCredits)}</td><td>${this.escapeHtml(j.status)}</td><td>${canEdit && j.status === 'Posted' ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.reverseJournalEntry(${j.id})">Reverse</button>` : '-'}</td></tr>`
+        ).join('') : '<tr><td colspan="8" style="text-align:center;">No matching journal entries.</td></tr>';
+        const pag = document.getElementById('acct-jrn-pagination');
+        if (pag) {
+          const totalPages = Math.max(1, Math.ceil((data.totalCount || 0) / (data.pageSize || 25)));
+          pag.innerHTML = `
             <span style="font-size:0.85rem;color:var(--text-muted);">Showing page ${data.page} of ${totalPages} (${data.totalCount} total)</span>
             <div style="display:flex;gap:8px;">
               <button class="btn btn-secondary" ${data.page <= 1 ? 'disabled' : ''} onclick="FleetLedger.loadAccountingPage('accounting-journals', ${data.page - 1})">Previous</button>
               <button class="btn btn-secondary" ${data.page >= totalPages ? 'disabled' : ''} onclick="FleetLedger.loadAccountingPage('accounting-journals', ${data.page + 1})">Next</button>
             </div>
           `;
-                }
-              } else if (section === 'accounting-gl') {
-                this._initDateRange('acct-gl-from', 'acct-gl-to');
-                await this.loadGeneralLedgerDrilldown();
-              } else if (section === 'accounting-tb') {
-                const { toDate } = this._initDateRange(null, 'acct-tb-date');
-                const res = await fetch(`/api/accounting/trial-balance?asOfDate=${toDate}`);
-                const tb = res.ok ? await res.json() : { rows: [] };
-                document.getElementById('acct-tb-badge').innerHTML = tb.isBalanced ? '<span class="badge badge-success">Balanced</span>' : '<span class="badge badge-danger">Unbalanced</span>';
-                const tbMeta = document.getElementById('acct-tb-meta');
-                if (tbMeta) tbMeta.textContent = `As of ${toDate}  |  Reporting Currency: KES`;
-                const rows = (tb.rows || []).map(r =>
-                  `<tr class="stmt-indent" style="cursor:pointer;" onclick="FleetLedger.drillDownToGl('${r.accountCode}')"><td><strong>${r.accountCode}</strong></td><td>${this.escapeHtml(r.accountName)}</td><td>${this.escapeHtml(r.category)}</td><td class="num">${this.fmtKes(r.debitBalance)}</td><td class="num">${this.fmtKes(r.creditBalance)}</td></tr>`
-                ).join('');
-                const totalRow = `<tr class="stmt-grand-total"><td colspan="3">TOTALS</td><td class="num">${this.fmtKes(tb.totalDebits)}</td><td class="num">${this.fmtKes(tb.totalCredits)}</td></tr>`;
-                document.getElementById('acct-tb-body').innerHTML = rows + totalRow;
-              } else if (section === 'accounting-pl') {
-                const { fromDate, toDate } = this._initDateRange('acct-pl-from', 'acct-pl-to');
-                const res = await fetch(`/api/accounting/income-statement?fromDate=${fromDate}&toDate=${toDate}`);
-                const pl = res.ok ? await res.json() : {};
-                const plMeta = document.getElementById('acct-pl-meta');
-                if (plMeta) plMeta.textContent = `For the Period ${fromDate} to ${toDate}  |  Reporting Currency: KES`;
-                document.getElementById('acct-pl-body').innerHTML = [
-                  '<tr class="stmt-section-hdr"><td colspan="2">Revenue</td></tr>',
-                  `<tr class="stmt-indent"><td>Operating Remittance Revenue (4010)</td><td class="num">${this.fmtKes(pl.operatingRevenue)}</td></tr>`,
-                  `<tr class="stmt-indent"><td>Other Operating Income</td><td class="num">${this.fmtKes(pl.otherRevenue)}</td></tr>`,
-                  `<tr class="stmt-subtotal"><td>Total Revenue</td><td class="num">${this.fmtKes(pl.totalRevenue)}</td></tr>`,
-                  '<tr class="stmt-section-hdr"><td colspan="2">Expenses</td></tr>',
-                  `<tr class="stmt-indent"><td>Direct Operating Expenses</td><td class="num">${this.fmtKes(pl.directOperatingExpenses)}</td></tr>`,
-                  `<tr class="stmt-indent"><td>Administrative Expenses</td><td class="num">${this.fmtKes(pl.administrativeExpenses)}</td></tr>`,
-                  `<tr class="stmt-indent"><td>Depreciation Expenses</td><td class="num">${this.fmtKes(pl.depreciationExpenses)}</td></tr>`,
-                  `<tr class="stmt-indent"><td>Loan Interest Expenses</td><td class="num">${this.fmtKes(pl.interestExpenses)}</td></tr>`,
-                  `<tr class="stmt-subtotal"><td>Total Expenses</td><td class="num">${this.fmtKes((pl.directOperatingExpenses || 0) + (pl.administrativeExpenses || 0) + (pl.depreciationExpenses || 0) + (pl.interestExpenses || 0))}</td></tr>`,
-                  `<tr class="stmt-grand-total"><td>Net Profit / (Loss) for the Period</td><td class="num">${this.fmtKes(pl.netProfitLoss)}</td></tr>`
-                ].join('');
-              } else if (section === 'accounting-bs') {
-                const { toDate } = this._initDateRange(null, 'acct-bs-date');
-                const bsVeh = document.getElementById('acct-bs-vehicle')?.value || '';
-                const res = await fetch(`/api/accounting/balance-sheet?asOfDate=${toDate}${bsVeh ? '&vehicleId=' + bsVeh : ''}`);
-                const bs = res.ok ? await res.json() : {};
-                document.getElementById('acct-bs-eq-badge').innerHTML = bs.isBalanced ? '<span class="badge badge-success">Assets = L + E</span>' : '<span class="badge badge-danger">Out of Balance</span>';
-                const bsMeta = document.getElementById('acct-bs-meta');
-                if (bsMeta) bsMeta.textContent = `As at ${toDate}  |  Reporting Currency: KES`;
-                const rowFn = l => `<tr class="stmt-indent" style="cursor:pointer;" onclick="FleetLedger.drillDownToGl('${l.accountCode}')"><td>${l.accountCode} — ${this.escapeHtml(l.accountName)}</td><td class="num">${this.fmtKes(l.amount)}</td></tr>`;
-                document.getElementById('acct-bs-body').innerHTML = [
-                  '<tr class="stmt-section-hdr"><td colspan="2">Assets</td></tr>',
-                  ...(bs.assetLines || []).map(rowFn),
-                  `<tr class="stmt-grand-total"><td>Total Assets</td><td class="num">${this.fmtKes(bs.totalAssets)}</td></tr>`,
-                  '<tr class="stmt-section-hdr"><td colspan="2">Liabilities</td></tr>',
-                  ...(bs.liabilityLines || []).map(rowFn),
-                  `<tr class="stmt-subtotal"><td>Total Liabilities</td><td class="num">${this.fmtKes(bs.totalLiabilities)}</td></tr>`,
-                  '<tr class="stmt-section-hdr"><td colspan="2">Owner Equity</td></tr>',
-                  ...(bs.equityLines || []).map(rowFn),
-                  `<tr class="stmt-subtotal"><td>Total Equity (incl. Earnings)</td><td class="num">${this.fmtKes(bs.totalEquity)}</td></tr>`,
-                  `<tr class="stmt-grand-total"><td>Total Liabilities &amp; Equity</td><td class="num">${this.fmtKes((bs.totalLiabilities || 0) + (bs.totalEquity || 0))}</td></tr>`
-                ].join('');
-              } else if (section === 'accounting-cf') {
-                const { fromDate, toDate } = this._initDateRange('acct-cf-from', 'acct-cf-to');
-                const cfVeh = document.getElementById('acct-cf-vehicle')?.value || '';
-                const res = await fetch(`/api/accounting/cash-flow?fromDate=${fromDate}&toDate=${toDate}${cfVeh ? '&vehicleId=' + cfVeh : ''}`);
-                const cf = res.ok ? await res.json() : {};
-                const cfMeta = document.getElementById('acct-cf-meta');
-                if (cfMeta) cfMeta.textContent = `For the Period ${fromDate} to ${toDate}  |  Reporting Currency: KES`;
-                document.getElementById('acct-cf-body').innerHTML = [
-                  '<tr class="stmt-section-hdr"><td colspan="2">Cash Flows by Activity</td></tr>',
-                  `<tr class="stmt-indent"><td>Net Cash from Operating Activities</td><td class="num">${this.fmtKes(cf.netOperatingCashFlow)}</td></tr>`,
-                  `<tr class="stmt-indent"><td>Net Cash from Investing Activities</td><td class="num">${this.fmtKes(cf.netInvestingCashFlow)}</td></tr>`,
-                  `<tr class="stmt-indent"><td>Net Cash from Financing Activities</td><td class="num">${this.fmtKes(cf.netFinancingCashFlow)}</td></tr>`,
-                  `<tr class="stmt-subtotal"><td>Net Increase / (Decrease) in Cash</td><td class="num">${this.fmtKes(cf.netCashChange)}</td></tr>`,
-                  '<tr class="stmt-section-hdr"><td colspan="2">Cash &amp; Bank Reconciliation</td></tr>',
-                  `<tr class="stmt-indent"><td>Opening Cash &amp; Bank Balance</td><td class="num">${this.fmtKes(cf.openingCashBalance)}</td></tr>`,
-                  `<tr class="stmt-grand-total"><td>Closing Cash &amp; Bank Balance</td><td class="num">${this.fmtKes(cf.closingCashBalance)}</td></tr>`,
-                  `<tr class="stmt-indent"><td>GL Cash &amp; Bank Change (${cf.isReconciled ? 'Reconciled' : 'Mismatch'})</td><td class="num">${this.fmtKes(cf.glCashAndBankChange)}</td></tr>`
-                ].join('');
-              } else if (section === 'accounting-recon') {
-                const { toDate } = this._initDateRange(null, 'acct-recon-date');
-                const res = await fetch(`/api/accounting/reconciliation?asOfDate=${toDate}`);
-                const recon = res.ok ? await res.json() : { items: [] };
-                document.getElementById('acct-recon-body').innerHTML = (recon.items || []).map(r =>
-                  `<tr><td>${this.escapeHtml(r.subledgerName)}</td><td><a href="#" onclick="event.preventDefault();FleetLedger.drillDownToGl('${r.accountCode}')">${this.escapeHtml(r.accountCode)}</a></td><td class="num">${this.fmtKes(r.expectedSubledgerBalance)}</td><td class="num">${this.fmtKes(r.generalLedgerBalance)}</td><td class="num">${this.fmtKes(r.difference)}</td><td><span class="badge ${r.isReconciled ? 'badge-success' : 'badge-danger'}">${r.isReconciled ? 'Matched' : 'Mismatch'}</span></td></tr>`
-                ).join('');
-              } else if (section === 'accounting-periods') {
-                await this.loadMonthEndWorkflow();
-                const res = await fetch('/api/accounting/periods');
-                const rows = res.ok ? await res.json() : [];
-                document.getElementById('acct-periods-body').innerHTML = rows.map(p => {
-                  const isClosed = p.status === 'Closed' || p.status === 2;
-                  const act = !canEdit ? '-' : (isClosed
-                    ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.reopenAccountingPeriod(${p.id})">Reopen</button>`
-                    : `<button class="btn btn-primary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.closeAccountingPeriod(${p.id})">Close Period</button>`);
-                  return `<tr><td><strong>${this.escapeHtml(p.name)}</strong> (${this.escapeHtml(p.periodCode)})</td><td>${(p.startDate || '').slice(0, 10)} to ${(p.endDate || '').slice(0, 10)}</td><td><span class="badge ${isClosed ? 'badge-secondary' : 'badge-success'}">${isClosed ? 'Closed' : 'Open'}</span></td><td>${act}</td></tr>`;
-                }).join('');
-              }
-            }
-          });
+        }
+      } else if (section === 'accounting-gl') {
+        this._initDateRange('acct-gl-from', 'acct-gl-to');
+        await this.loadGeneralLedgerDrilldown();
+      } else if (section === 'accounting-tb') {
+        const { toDate } = this._initDateRange(null, 'acct-tb-date');
+        const res = await fetch(`/api/accounting/trial-balance?asOfDate=${toDate}`);
+        const tb = res.ok ? await res.json() : { rows: [] };
+        document.getElementById('acct-tb-badge').innerHTML = tb.isBalanced ? '<span class="badge badge-success">Balanced</span>' : '<span class="badge badge-danger">Unbalanced</span>';
+        const tbMeta = document.getElementById('acct-tb-meta');
+        if (tbMeta) tbMeta.textContent = `As of ${toDate}  |  Reporting Currency: KES`;
+        const rows = (tb.rows || []).map(r =>
+          `<tr class="stmt-indent" style="cursor:pointer;" onclick="FleetLedger.drillDownToGl('${r.accountCode}')"><td><strong>${r.accountCode}</strong></td><td>${this.escapeHtml(r.accountName)}</td><td>${this.escapeHtml(r.category)}</td><td class="num">${this.fmtKes(r.debitBalance)}</td><td class="num">${this.fmtKes(r.creditBalance)}</td></tr>`
+        ).join('');
+        const totalRow = `<tr class="stmt-grand-total"><td colspan="3">TOTALS</td><td class="num">${this.fmtKes(tb.totalDebits)}</td><td class="num">${this.fmtKes(tb.totalCredits)}</td></tr>`;
+        document.getElementById('acct-tb-body').innerHTML = rows + totalRow;
+      } else if (section === 'accounting-pl') {
+        const { fromDate, toDate } = this._initDateRange('acct-pl-from', 'acct-pl-to');
+        const res = await fetch(`/api/accounting/income-statement?fromDate=${fromDate}&toDate=${toDate}`);
+        const pl = res.ok ? await res.json() : {};
+        const plMeta = document.getElementById('acct-pl-meta');
+        if (plMeta) plMeta.textContent = `For the Period ${fromDate} to ${toDate}  |  Reporting Currency: KES`;
+        document.getElementById('acct-pl-body').innerHTML = [
+          '<tr class="stmt-section-hdr"><td colspan="2">Revenue</td></tr>',
+          `<tr class="stmt-indent"><td>Operating Remittance Revenue (4010)</td><td class="num">${this.fmtKes(pl.operatingRevenue)}</td></tr>`,
+          `<tr class="stmt-indent"><td>Other Operating Income</td><td class="num">${this.fmtKes(pl.otherRevenue)}</td></tr>`,
+          `<tr class="stmt-subtotal"><td>Total Revenue</td><td class="num">${this.fmtKes(pl.totalRevenue)}</td></tr>`,
+          '<tr class="stmt-section-hdr"><td colspan="2">Expenses</td></tr>',
+          `<tr class="stmt-indent"><td>Direct Operating Expenses</td><td class="num">${this.fmtKes(pl.directOperatingExpenses)}</td></tr>`,
+          `<tr class="stmt-indent"><td>Administrative Expenses</td><td class="num">${this.fmtKes(pl.administrativeExpenses)}</td></tr>`,
+          `<tr class="stmt-indent"><td>Depreciation Expenses</td><td class="num">${this.fmtKes(pl.depreciationExpenses)}</td></tr>`,
+          `<tr class="stmt-indent"><td>Loan Interest Expenses</td><td class="num">${this.fmtKes(pl.interestExpenses)}</td></tr>`,
+          `<tr class="stmt-subtotal"><td>Total Expenses</td><td class="num">${this.fmtKes((pl.directOperatingExpenses || 0) + (pl.administrativeExpenses || 0) + (pl.depreciationExpenses || 0) + (pl.interestExpenses || 0))}</td></tr>`,
+          `<tr class="stmt-grand-total"><td>Net Profit / (Loss) for the Period</td><td class="num">${this.fmtKes(pl.netProfitLoss)}</td></tr>`
+        ].join('');
+      } else if (section === 'accounting-bs') {
+        const { toDate } = this._initDateRange(null, 'acct-bs-date');
+        const bsVeh = document.getElementById('acct-bs-vehicle')?.value || '';
+        const res = await fetch(`/api/accounting/balance-sheet?asOfDate=${toDate}${bsVeh ? '&vehicleId=' + bsVeh : ''}`);
+        const bs = res.ok ? await res.json() : {};
+        document.getElementById('acct-bs-eq-badge').innerHTML = bs.isBalanced ? '<span class="badge badge-success">Assets = L + E</span>' : '<span class="badge badge-danger">Out of Balance</span>';
+        const bsMeta = document.getElementById('acct-bs-meta');
+        if (bsMeta) bsMeta.textContent = `As at ${toDate}  |  Reporting Currency: KES`;
+        const rowFn = l => `<tr class="stmt-indent" style="cursor:pointer;" onclick="FleetLedger.drillDownToGl('${l.accountCode}')"><td>${l.accountCode} — ${this.escapeHtml(l.accountName)}</td><td class="num">${this.fmtKes(l.amount)}</td></tr>`;
+        document.getElementById('acct-bs-body').innerHTML = [
+          '<tr class="stmt-section-hdr"><td colspan="2">Assets</td></tr>',
+          ...(bs.assetLines || []).map(rowFn),
+          `<tr class="stmt-grand-total"><td>Total Assets</td><td class="num">${this.fmtKes(bs.totalAssets)}</td></tr>`,
+          '<tr class="stmt-section-hdr"><td colspan="2">Liabilities</td></tr>',
+          ...(bs.liabilityLines || []).map(rowFn),
+          `<tr class="stmt-subtotal"><td>Total Liabilities</td><td class="num">${this.fmtKes(bs.totalLiabilities)}</td></tr>`,
+          '<tr class="stmt-section-hdr"><td colspan="2">Owner Equity</td></tr>',
+          ...(bs.equityLines || []).map(rowFn),
+          `<tr class="stmt-subtotal"><td>Total Equity (incl. Earnings)</td><td class="num">${this.fmtKes(bs.totalEquity)}</td></tr>`,
+          `<tr class="stmt-grand-total"><td>Total Liabilities &amp; Equity</td><td class="num">${this.fmtKes((bs.totalLiabilities || 0) + (bs.totalEquity || 0))}</td></tr>`
+        ].join('');
+      } else if (section === 'accounting-cf') {
+        const { fromDate, toDate } = this._initDateRange('acct-cf-from', 'acct-cf-to');
+        const cfVeh = document.getElementById('acct-cf-vehicle')?.value || '';
+        const res = await fetch(`/api/accounting/cash-flow?fromDate=${fromDate}&toDate=${toDate}${cfVeh ? '&vehicleId=' + cfVeh : ''}`);
+        const cf = res.ok ? await res.json() : {};
+        const cfMeta = document.getElementById('acct-cf-meta');
+        if (cfMeta) cfMeta.textContent = `For the Period ${fromDate} to ${toDate}  |  Reporting Currency: KES`;
+        document.getElementById('acct-cf-body').innerHTML = [
+          '<tr class="stmt-section-hdr"><td colspan="2">Cash Flows by Activity</td></tr>',
+          `<tr class="stmt-indent"><td>Net Cash from Operating Activities</td><td class="num">${this.fmtKes(cf.netOperatingCashFlow)}</td></tr>`,
+          `<tr class="stmt-indent"><td>Net Cash from Investing Activities</td><td class="num">${this.fmtKes(cf.netInvestingCashFlow)}</td></tr>`,
+          `<tr class="stmt-indent"><td>Net Cash from Financing Activities</td><td class="num">${this.fmtKes(cf.netFinancingCashFlow)}</td></tr>`,
+          `<tr class="stmt-subtotal"><td>Net Increase / (Decrease) in Cash</td><td class="num">${this.fmtKes(cf.netCashChange)}</td></tr>`,
+          '<tr class="stmt-section-hdr"><td colspan="2">Cash &amp; Bank Reconciliation</td></tr>',
+          `<tr class="stmt-indent"><td>Opening Cash &amp; Bank Balance</td><td class="num">${this.fmtKes(cf.openingCashBalance)}</td></tr>`,
+          `<tr class="stmt-grand-total"><td>Closing Cash &amp; Bank Balance</td><td class="num">${this.fmtKes(cf.closingCashBalance)}</td></tr>`,
+          `<tr class="stmt-indent"><td>GL Cash &amp; Bank Change (${cf.isReconciled ? 'Reconciled' : 'Mismatch'})</td><td class="num">${this.fmtKes(cf.glCashAndBankChange)}</td></tr>`
+        ].join('');
+      } else if (section === 'accounting-recon') {
+        const { toDate } = this._initDateRange(null, 'acct-recon-date');
+        const res = await fetch(`/api/accounting/reconciliation?asOfDate=${toDate}`);
+        const recon = res.ok ? await res.json() : { items: [] };
+        document.getElementById('acct-recon-body').innerHTML = (recon.items || []).map(r =>
+          `<tr><td>${this.escapeHtml(r.subledgerName)}</td><td><a href="#" onclick="event.preventDefault();FleetLedger.drillDownToGl('${r.accountCode}')">${this.escapeHtml(r.accountCode)}</a></td><td class="num">${this.fmtKes(r.expectedSubledgerBalance)}</td><td class="num">${this.fmtKes(r.generalLedgerBalance)}</td><td class="num">${this.fmtKes(r.difference)}</td><td><span class="badge ${r.isReconciled ? 'badge-success' : 'badge-danger'}">${r.isReconciled ? 'Matched' : 'Mismatch'}</span></td></tr>`
+        ).join('');
+      } else if (section === 'accounting-periods') {
+        await this.loadMonthEndWorkflow();
+        const res = await fetch('/api/accounting/periods');
+        const rows = res.ok ? await res.json() : [];
+        document.getElementById('acct-periods-body').innerHTML = rows.map(p => {
+          const isClosed = p.status === 'Closed' || p.status === 2;
+          const act = !canEdit ? '-' : (isClosed
+            ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.reopenAccountingPeriod(${p.id})">Reopen</button>`
+            : `<button class="btn btn-primary" style="padding:2px 8px;font-size:0.75rem;" onclick="FleetLedger.closeAccountingPeriod(${p.id})">Close Period</button>`);
+          return `<tr><td><strong>${this.escapeHtml(p.name)}</strong> (${this.escapeHtml(p.periodCode)})</td><td>${(p.startDate || '').slice(0, 10)} to ${(p.endDate || '').slice(0, 10)}</td><td><span class="badge ${isClosed ? 'badge-secondary' : 'badge-success'}">${isClosed ? 'Closed' : 'Open'}</span></td><td>${act}</td></tr>`;
+        }).join('');
+      }
+    }
+  });
 
-          // Launch on DOM ready
-          document.addEventListener('DOMContentLoaded', () => {
-            window.FleetLedger.init();
-          });
-        })();
+  // Launch on DOM ready
+  document.addEventListener('DOMContentLoaded', () => {
+    window.FleetLedger.init();
+  });
+})();

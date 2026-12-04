@@ -460,4 +460,95 @@ public class DailyRemittanceServiceTests
         Assert.Equal(2500m, refreshed!.CachedAllocatedAmount);
         Assert.Equal(DailyRemittanceStatus.Underpaid, refreshed.Status);
     }
+
+    [Fact]
+    public async Task NewlyCreatedVehicle_DoesNotGenerateBackdatedUnpaidRemittances_WhenRespectingInceptionDate()
+    {
+        using var db = CreateInMemoryDbContext("remittance_new_vehicle_no_backfill");
+        var (remittanceService, _, _) = CreateServices(db);
+
+        var todayEat = FleetLedger.Application.Common.BusinessTime.GetCurrentBusinessDateEat();
+        var oldVehicle = new Vehicle
+        {
+            RegistrationNumber = "KDA 001A",
+            ExpectedDailyRemittance = 10000m,
+            Status = VehicleStatus.Active,
+            CreatedAt = DateTime.UtcNow.AddDays(-10)
+        };
+        var newVehicle = new Vehicle
+        {
+            RegistrationNumber = "KCB 456B",
+            ExpectedDailyRemittance = 18000m,
+            Status = VehicleStatus.Active,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.Vehicles.AddRange(oldVehicle, newVehicle);
+        await db.SaveChangesAsync();
+
+        // Backfill the past 6 days and today with inception-date guard enabled
+        for (int offset = -6; offset <= 0; offset++)
+        {
+            await remittanceService.GetOrCreateDailyRemittancesForDateAsync(todayEat.AddDays(offset), respectVehicleInceptionDate: true);
+        }
+
+        var newVehicleRems = await db.DailyRemittances
+            .Where(r => r.VehicleId == newVehicle.Id)
+            .OrderBy(r => r.RemittanceDate)
+            .ToListAsync();
+
+        Assert.Single(newVehicleRems);
+        Assert.Equal(todayEat, newVehicleRems[0].RemittanceDate.Date);
+        Assert.Equal(DailyRemittanceStatus.Pending, newVehicleRems[0].Status);
+
+        var oldVehicleRemsCount = await db.DailyRemittances.CountAsync(r => r.VehicleId == oldVehicle.Id);
+        Assert.Equal(7, oldVehicleRemsCount);
+    }
+
+    [Fact]
+    public async Task VehicleWithExplicitHistoricalAssignment_StillGeneratesRemittancesForAssignedPastDates()
+    {
+        using var db = CreateInMemoryDbContext("remittance_historical_assignment_allowed");
+        var (remittanceService, _, _) = CreateServices(db);
+
+        var todayEat = FleetLedger.Application.Common.BusinessTime.GetCurrentBusinessDateEat();
+        var vehicle = new Vehicle
+        {
+            RegistrationNumber = "KCC 789C",
+            ExpectedDailyRemittance = 12000m,
+            Status = VehicleStatus.Active,
+            CreatedAt = DateTime.UtcNow
+        };
+        var driver = new Driver
+        {
+            FullName = "Backdated Driver",
+            NationalId = "77665544",
+            PhoneNumber = "0777665544",
+            Status = DriverStatus.Active
+        };
+        db.Vehicles.Add(vehicle);
+        db.Drivers.Add(driver);
+        await db.SaveChangesAsync();
+
+        db.DriverVehicleAssignments.Add(new DriverVehicleAssignment
+        {
+            DriverId = driver.Id,
+            VehicleId = vehicle.Id,
+            StartDate = todayEat.AddDays(-2),
+            Status = AssignmentStatus.Active
+        });
+        await db.SaveChangesAsync();
+
+        for (int offset = -5; offset <= 0; offset++)
+        {
+            await remittanceService.GetOrCreateDailyRemittancesForDateAsync(todayEat.AddDays(offset), respectVehicleInceptionDate: true);
+        }
+
+        var remDates = await db.DailyRemittances
+            .Where(r => r.VehicleId == vehicle.Id)
+            .OrderBy(r => r.RemittanceDate)
+            .Select(r => r.RemittanceDate.Date)
+            .ToListAsync();
+
+        Assert.Equal(new[] { todayEat.AddDays(-2), todayEat.AddDays(-1), todayEat }, remDates);
+    }
 }

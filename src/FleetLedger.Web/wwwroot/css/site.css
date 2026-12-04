@@ -1309,14 +1309,7 @@ body {
   color: #B91C1C;
   border-color: rgba(239, 68, 68, 0.4);
 }
-[data-theme="light"] .badge-primary {
-  background: rgba(var(--primary-rgb), 0.16);
-  color: var(--color-primary);
-  border: 1px solid rgba(var(--primary-rgb), 0.38);
-  box-shadow: 0 0 8px rgba(var(--primary-rgb), 0.18);
-}
-
-.badge-info {
+[data-theme="light"] .badge-info {
   background: rgba(14, 165, 233, 0.12);
   color: #0369A1;
   border-color: rgba(14, 165, 233, 0.4);
@@ -2601,4 +2594,14 @@ td {
 .holiday-cell {
   background: rgba(245, 158, 11, 0.10) !important;
   border-color: rgba(245, 158, 11, 0.45) !important;
+}
+
+#view-config-public-holidays .data-table {
+  min-width: 0;
+}
+
+@media (max-width: 960px) {
+  .ph-config-grid {
+    grid-template-columns: 1fr !important;
+  }
 }

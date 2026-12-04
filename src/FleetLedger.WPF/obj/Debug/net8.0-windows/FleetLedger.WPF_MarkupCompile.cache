@@ -1,5 +1,5 @@
 ﻿FleetLedger.WPF
-1.0.0.0
+
 
 winexe
 C#
@@ -12,9 +12,9 @@ TRACE;DEBUG;NET;NET8_0;NETCOREAPP;WINDOWS;WINDOWS7_0;NET5_0_OR_GREATER;NET6_0_OR
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.WPF\App.xaml
 23-1394932861
 
-47-1385792870
+45-126196121
 229-229708474
 MainWindow.xaml;Resources\Colors.xaml;Resources\DarkTheme.xaml;Resources\Icons.xaml;Resources\LightTheme.xaml;Resources\Styles.xaml;Views\AssignmentsView.xaml;Views\AuditView.xaml;Views\BankReconciliationView.xaml;Views\DashboardView.xaml;Views\DocumentsView.xaml;Views\DriversView.xaml;Views\ExpensesView.xaml;Views\FirstRunSetupView.xaml;Views\LoginView.xaml;Views\MaintenanceView.xaml;Views\ModulePlaceholderView.xaml;Views\NotificationsView.xaml;Views\RemittancesView.xaml;Views\ReportsView.xaml;Views\RoutesView.xaml;Views\SettingsView.xaml;Views\VehiclesView.xaml;
 
-True
+False
 

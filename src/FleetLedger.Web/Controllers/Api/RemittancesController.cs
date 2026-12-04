@@ -136,7 +136,7 @@ public class RemittancesController(
                     {
                         if (!existingSet.Contains(d))
                         {
-                            await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(d);
+                            await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(d, respectVehicleInceptionDate: true);
                         }
                     }
                 }
@@ -248,7 +248,7 @@ public class RemittancesController(
 
         // Single date query
         DateTime targetDate = DateTime.TryParse(date, out var parsedDate) ? parsedDate.Date : DateTime.UtcNow.Date;
-        var dayList = await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate);
+        var dayList = await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate, respectVehicleInceptionDate: true);
         var result = dayList.AsEnumerable();
 
         if (vehicleId.HasValue && vehicleId.Value > 0)

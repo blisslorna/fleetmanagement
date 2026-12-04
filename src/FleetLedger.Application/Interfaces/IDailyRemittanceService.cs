@@ -9,7 +9,9 @@ namespace FleetLedger.Application.Interfaces;
 public interface IDailyRemittanceService
 {
     Task<IReadOnlyList<RemittanceItemDto>> GetOrCreateDailyRemittancesForDateAsync(DateTime date);
+    Task<IReadOnlyList<RemittanceItemDto>> GetOrCreateDailyRemittancesForDateAsync(DateTime date, bool respectVehicleInceptionDate);
     Task<FleetDailySummaryDto> GetFleetDailySummaryAsync(DateTime date);
+    Task<FleetDailySummaryDto> GetFleetDailySummaryAsync(DateTime date, bool respectVehicleInceptionDate);
     Task<Result<RemittanceDetailDto>> GetRemittanceDetailAsync(int remittanceId);
     Task<IReadOnlyList<RemittanceItemDto>> GetVehicleRemittanceHistoryAsync(int vehicleId, DateTime startDate, DateTime endDate);
     Task<Result<RemittanceItemDto>> AdjustDailyTargetAsync(UpdateRemittanceTargetDto dto);

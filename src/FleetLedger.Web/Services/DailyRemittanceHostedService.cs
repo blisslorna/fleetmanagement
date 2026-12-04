@@ -67,7 +67,7 @@ public class DailyRemittanceHostedService(IServiceProvider serviceProvider, IApp
                 for (var d = startDate; d <= todayEat; d = d.AddDays(1))
                 {
                     if (stoppingToken.IsCancellationRequested) break;
-                    await remittanceSvc.GetOrCreateDailyRemittancesForDateAsync(d);
+                    await remittanceSvc.GetOrCreateDailyRemittancesForDateAsync(d, respectVehicleInceptionDate: true);
                 }
             }
 

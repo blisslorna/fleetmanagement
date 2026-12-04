@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Common;
@@ -29,7 +30,10 @@ public class DailyRemittanceService(
     /// 3. Route.StandardDailyTarget and DriverAssignment.DailyTarget do not participate in target calculation.
     /// 4. A zero Vehicle.ExpectedDailyRemittance is a valid 0m target on an active revenue vehicle (not Exempted).
     /// </summary>
-    public async Task<IReadOnlyList<RemittanceItemDto>> GetOrCreateDailyRemittancesForDateAsync(DateTime date)
+    public Task<IReadOnlyList<RemittanceItemDto>> GetOrCreateDailyRemittancesForDateAsync(DateTime date)
+        => GetOrCreateDailyRemittancesForDateAsync(date, respectVehicleInceptionDate: false);
+
+    public async Task<IReadOnlyList<RemittanceItemDto>> GetOrCreateDailyRemittancesForDateAsync(DateTime date, bool respectVehicleInceptionDate)
     {
         var targetDate = date.Date;
         var targetDateOnly = DateOnly.FromDateTime(targetDate);
@@ -103,6 +107,18 @@ public class DailyRemittanceService(
 
             if (!existingMap.TryGetValue(vehicle.Id, out var remittance))
             {
+                if (respectVehicleInceptionDate && vehicle.CreatedAt > DateTime.MinValue.AddDays(1))
+                {
+                    var utcCreated = vehicle.CreatedAt.Kind == DateTimeKind.Local
+                        ? vehicle.CreatedAt.ToUniversalTime()
+                        : DateTime.SpecifyKind(vehicle.CreatedAt, DateTimeKind.Utc);
+                    var vehicleInceptionDate = BusinessTime.ToBusinessDateEat(utcCreated);
+                    if (targetDate < vehicleInceptionDate && activeAssignments.Count == 0)
+                    {
+                        continue;
+                    }
+                }
+
                 var newRemittance = new DailyRemittance
                 {
                     VehicleId = vehicle.Id,
@@ -329,9 +345,12 @@ public class DailyRemittanceService(
     /// Collection rate safely excludes exempt vehicles in the denominator:
     /// Collection Rate = (Total Allocated / Total Effective Target of Non-Exempt) * 100.
     /// </summary>
-    public async Task<FleetDailySummaryDto> GetFleetDailySummaryAsync(DateTime date)
+    public Task<FleetDailySummaryDto> GetFleetDailySummaryAsync(DateTime date)
+        => GetFleetDailySummaryAsync(date, respectVehicleInceptionDate: false);
+
+    public async Task<FleetDailySummaryDto> GetFleetDailySummaryAsync(DateTime date, bool respectVehicleInceptionDate)
     {
-        var items = await GetOrCreateDailyRemittancesForDateAsync(date);
+        var items = await GetOrCreateDailyRemittancesForDateAsync(date, respectVehicleInceptionDate);
 
         var operatingItems = items.Where(i => i.Status != DailyRemittanceStatus.Exempted).ToList();
         decimal totalEffectiveTarget = operatingItems.Sum(i => i.EffectiveTarget);

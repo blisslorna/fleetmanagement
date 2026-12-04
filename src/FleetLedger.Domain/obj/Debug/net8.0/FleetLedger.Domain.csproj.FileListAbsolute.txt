@@ -20,3 +20,4 @@ C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Domain\obj\Debug\ne
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Domain\obj\Debug\net8.0\refint\FleetLedger.Domain.dll
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Domain\obj\Debug\net8.0\FleetLedger.Domain.pdb
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Domain\obj\Debug\net8.0\ref\FleetLedger.Domain.dll
+C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Domain\obj\Debug\net8.0\FleetLedger.Domain.sourcelink.json

@@ -28,3 +28,4 @@ C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Application\obj\Deb
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Application\obj\Debug\net8.0\refint\FleetLedger.Application.dll
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Application\obj\Debug\net8.0\FleetLedger.Application.pdb
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Application\obj\Debug\net8.0\ref\FleetLedger.Application.dll
+C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Application\obj\Debug\net8.0\FleetLedger.Application.sourcelink.json

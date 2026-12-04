@@ -241,9 +241,9 @@ public class RemittancesViewModel : ViewModelBase
         StatusMessage = "Loading daily remittances...";
         try
         {
-            var list = await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(SelectedDate);
+            var list = await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(SelectedDate, respectVehicleInceptionDate: true);
             _allRemittancesCache = [.. list];
-            DailySummary = await _remittanceService.GetFleetDailySummaryAsync(SelectedDate);
+            DailySummary = await _remittanceService.GetFleetDailySummaryAsync(SelectedDate, respectVehicleInceptionDate: true);
 
             ApplyFilter();
             StatusMessage = $"Loaded {list.Count} remittances for {SelectedDate:yyyy-MM-dd}.";
@@ -318,7 +318,7 @@ public class RemittancesViewModel : ViewModelBase
         {
             var unallocated = await _allocationService.GetUnallocatedPaymentsForVehicleAsync(item.VehicleId);
             UnallocatedPayments = [.. unallocated];
-            SelectedPayment = unallocated.FirstOrDefault();
+            SelectedPayment = unallocated.Count > 0 ? unallocated[0] : null;
             AllocationNotes = $"Manual allocation to {item.VehicleRegistration} on {item.RemittanceDate:yyyy-MM-dd}";
             IsAllocationModalOpen = true;
         }

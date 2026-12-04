@@ -126,3 +126,4 @@ C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Web\obj\Debug\net8.
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Web\obj\Debug\net8.0\rjsmcshtml.dswa.cache.json
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Web\obj\Debug\net8.0\staticwebassets.build.json.cache
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Web\obj\Debug\net8.0\swae.build.ex.cache
+C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Web\obj\Debug\net8.0\FleetLedger.Web.sourcelink.json

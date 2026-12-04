@@ -330,3 +330,4 @@ C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.WPF\obj\Debug\net8.
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.WPF\obj\Debug\net8.0-windows\FleetLedger.WPF.pdb
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.WPF\obj\Debug\net8.0-windows\FleetLedger.WPF.genruntimeconfig.cache
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.WPF\obj\Debug\net8.0-windows\ref\FleetLedger.WPF.dll
+C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.WPF\obj\Debug\net8.0-windows\FleetLedger.WPF.sourcelink.json

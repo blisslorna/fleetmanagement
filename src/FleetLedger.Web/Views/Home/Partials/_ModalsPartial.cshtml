@@ -2785,26 +2785,6 @@
     </div>
   </div>
 
-  <!-- Daily Owner Evening Digest Modal -->
-  <div id="modal-daily-digest" class="modal-backdrop">
-    <div class="modal-card" style="max-width:740px; width:95%; max-height:90vh; display:flex; flex-direction:column;">
-      <div class="modal-header">
-        <h2 class="card-title">🌙 Daily Owner Evening Digest</h2>
-        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModals()">✕</button>
-      </div>
-      <div class="modal-body" style="overflow-y:auto; display:flex; flex-direction:column; gap:14px;">
-        <div style="display:flex; gap:8px; align-items:center;">
-          <input type="date" id="digest-date-input" class="form-control" style="width:150px;">
-          <button type="button" class="btn btn-primary" onclick="FleetLedger.loadDailyDigest()">Load Digest</button>
-        </div>
-        <div id="digest-summary-body" style="display:flex; flex-direction:column; gap:12px;">Loading...</div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModals()">Close</button>
-      </div>
-    </div>
-  </div>
-
   <!-- Log Driver Incident Modal -->
   <div id="modal-driver-incident" class="modal-backdrop">
     <div class="modal-card" style="max-width:560px; width:95%;">

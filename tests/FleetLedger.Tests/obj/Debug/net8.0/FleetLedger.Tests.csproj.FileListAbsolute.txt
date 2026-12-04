@@ -272,3 +272,4 @@ C:\Users\Bliss\Desktop\Projects\FleetManager\tests\FleetLedger.Tests\bin\Debug\n
 C:\Users\Bliss\Desktop\Projects\FleetManager\tests\FleetLedger.Tests\bin\Debug\net8.0\FleetLedger.Web.exe
 C:\Users\Bliss\Desktop\Projects\FleetManager\tests\FleetLedger.Tests\bin\Debug\net8.0\FleetLedger.Web.dll
 C:\Users\Bliss\Desktop\Projects\FleetManager\tests\FleetLedger.Tests\bin\Debug\net8.0\FleetLedger.Web.pdb
+C:\Users\Bliss\Desktop\Projects\FleetManager\tests\FleetLedger.Tests\obj\Debug\net8.0\FleetLedger.Tests.sourcelink.json

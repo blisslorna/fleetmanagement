@@ -36,3 +36,4 @@ C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Infrastructure\obj\
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Infrastructure\obj\Debug\net8.0\FleetLedger.Infrastructure.pdb
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Infrastructure\obj\Debug\net8.0\FleetLedger.Infrastructure.genruntimeconfig.cache
 C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Infrastructure\obj\Debug\net8.0\ref\FleetLedger.Infrastructure.dll
+C:\Users\Bliss\Desktop\Projects\FleetManager\src\FleetLedger.Infrastructure\obj\Debug\net8.0\FleetLedger.Infrastructure.sourcelink.json

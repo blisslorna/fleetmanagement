@@ -49,15 +49,57 @@ public partial class DriverService(
         }
 
         var drivers = await query.OrderBy(d => d.FullName).ToListAsync();
-        var today = DateTime.UtcNow.Date;
+        var today = DateTime.UtcNow.AddHours(3).Date;
+        var windowStart = today.AddDays(-29);
+        var windowStartOnly = DateOnly.FromDateTime(windowStart);
+
+        var driverIds = drivers.Select(d => d.Id).ToList();
+        var recentShifts = await _dbContext.DailyRemittanceDriverShifts
+            .AsNoTracking()
+            .Include(s => s.DailyRemittance)
+            .Where(s => driverIds.Contains(s.DriverId)
+                     && s.DailyRemittance.RemittanceDate >= windowStart
+                     && s.DailyRemittance.RemittanceDate <= today)
+            .ToListAsync();
+
+        var recentMileageDrivers = await _dbContext.VehicleMileageLogs
+            .AsNoTracking()
+            .Where(m => m.PrimaryDriverId.HasValue && driverIds.Contains(m.PrimaryDriverId.Value) && m.WeekEndDate >= windowStartOnly)
+            .Select(m => m.PrimaryDriverId!.Value)
+            .Distinct()
+            .ToListAsync();
 
         return [.. drivers.Select(d =>
         {
             var activeAssignment = d.Assignments
                 .FirstOrDefault(a => a.Status == AssignmentStatus.Active && (!a.EndDate.HasValue || a.EndDate.Value.Date >= today));
 
-            int deductionPts = d.Incidents.Where(i => i.IncidentDate >= DateOnly.FromDateTime(today.AddDays(-30))).Sum(i => i.DeductionPoints);
-            decimal conduct = Math.Max(0m, 100m - deductionPts);
+            var shifts = recentShifts.Where(s => s.DriverId == d.Id).ToList();
+            var workingShifts = shifts.Where(s => (s.ScheduleStatus == ScheduleStatus.Scheduled || s.ScheduleStatus == ScheduleStatus.Completed) && s.DailyRemittance.Status != DailyRemittanceStatus.Exempted).ToList();
+            int scheduledCount = workingShifts.Count;
+            int workedCount = workingShifts.Count(s => s.DailyRemittance.RemittanceDate <= today);
+            decimal expectedTarget = workingShifts.Sum(s => s.IndicativeTarget);
+            decimal actualRemitted = d.Payments.Where(p => p.Status == PaymentStatus.Confirmed && p.PaymentDate >= windowStart && p.PaymentDate <= today).Sum(p => p.Amount);
+            var recentIncidents = d.Incidents.Where(i => i.IncidentDate >= windowStartOnly).ToList();
+            bool hasMileage = recentMileageDrivers.Contains(d.Id);
+
+            decimal? perfScore = null;
+            string perfTier = "Not Rated";
+            if (scheduledCount > 0 || actualRemitted > 0m || recentIncidents.Count > 0 || hasMileage)
+            {
+                int deductionPts = recentIncidents.Sum(i => i.DeductionPoints);
+                int neglectCount = recentIncidents.Count(i => i.Category == DriverIncidentCategory.VehicleNeglect);
+                decimal targetScore = expectedTarget > 0m ? Math.Min(100m, Math.Round((actualRemitted / expectedTarget) * 100m, 1)) : 100m;
+                decimal attendanceScore = scheduledCount > 0 ? Math.Min(100m, Math.Round((workedCount / (decimal)scheduledCount) * 100m, 1)) : 100m;
+                decimal conductScore = Math.Max(0m, 100m - deductionPts);
+                decimal careScore = Math.Min(100m, Math.Max(0m, 100m - (neglectCount * 25m) + (hasMileage ? 5m : 0m)));
+                decimal wTarget = expectedTarget > 0m ? 40m : 0m;
+                decimal wAttendance = expectedTarget > 0m ? 25m : 50m;
+                decimal wConduct = expectedTarget > 0m ? 20m : 35m;
+                decimal overall = Math.Round((targetScore * wTarget + attendanceScore * wAttendance + conductScore * wConduct + careScore * 15m) / 100m, 1);
+                perfScore = overall;
+                perfTier = overall >= 85m ? "Top Performer" : (overall >= 70m ? "Good" : (overall >= 55m ? "Average" : "Needs Review"));
+            }
 
             return new DriverListDto(
                 d.Id,
@@ -80,8 +122,8 @@ public partial class DriverService(
                 d.LicenseClasses,
                 d.PrimaryRouteId,
                 d.PrimaryRoute?.RouteName,
-                conduct,
-                conduct >= 85m ? "Top Performer" : (conduct >= 70m ? "Good" : (conduct >= 55m ? "Average" : "Needs Review"))
+                perfScore,
+                perfTier
             );
         })];
     }
@@ -1083,6 +1125,18 @@ public partial class DriverService(
             int neglectCount = incidents.Count(i => i.Category == DriverIncidentCategory.VehicleNeglect);
             bool hasMileageLogs = allMileage.Any(m => m.PrimaryDriverId == drv.Id);
 
+            bool hasActivity = scheduledCount > 0 || actualRemitted > 0m || incidents.Count > 0 || hasMileageLogs;
+            if (!hasActivity)
+            {
+                return new DriverPerformanceDto(
+                    drv.Id, drv.FullName, drv.DriverType, start, end,
+                    0m, 0m, "Not Rated", 0, total,
+                    0m, 0m, 0m, 0m,
+                    expectedTarget > 0m ? 40m : 0m, expectedTarget > 0m ? 25m : 50m, expectedTarget > 0m ? 20m : 35m, 15m,
+                    expectedTarget, actualRemitted, scheduledCount, workedCount,
+                    incidents.Count, totalPoints);
+            }
+
             decimal targetScore = expectedTarget > 0m ? Math.Min(100m, Math.Round((actualRemitted / expectedTarget) * 100m, 1)) : 100m;
             decimal attendanceScore = scheduledCount > 0 ? Math.Min(100m, Math.Round((workedCount / (decimal)scheduledCount) * 100m, 1)) : 100m;
             decimal conductScore = Math.Max(0m, 100m - totalPoints);
@@ -1109,11 +1163,12 @@ public partial class DriverService(
 
         var ranked = activeDrivers
             .Select(d => ComputeFor(d, 0, activeDrivers.Count))
+            .Where(x => x.RatingTier != "Not Rated")
             .OrderByDescending(x => x.OverallScore)
             .ToList();
         int idx = ranked.FindIndex(x => x.DriverId == driverId);
-        int myRank = idx >= 0 ? idx + 1 : ranked.Count + 1;
-        return ComputeFor(driver, myRank, Math.Max(1, ranked.Count));
+        int myRank = idx >= 0 ? idx + 1 : 0;
+        return ComputeFor(driver, myRank, ranked.Count);
     }
 
     [GeneratedRegex(@"[^A-Z0-9\s]")]
