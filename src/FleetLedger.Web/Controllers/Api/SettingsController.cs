@@ -28,7 +28,6 @@ public class SettingsController(ISettingsService settingsService) : ControllerBa
         return Ok(settings);
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("admin.settings")]
     [HttpPost]
     public async Task<IActionResult> SaveSettings([FromBody] SystemSettingsGroupDto dto)

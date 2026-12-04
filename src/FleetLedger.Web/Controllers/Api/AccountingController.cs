@@ -28,7 +28,6 @@ public class AccountingController(
     public async Task<IActionResult> GetAccounts()
         => Ok(await _journalService.GetChartOfAccountsAsync());
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("accounts")]
     public async Task<IActionResult> CreateAccount([FromBody] CreateChartOfAccountRequestDto request)
@@ -63,7 +62,7 @@ public class AccountingController(
     public async Task<IActionResult> GetMonthEndStatus([FromQuery] DateTime? asOfDate = null)
         => Ok(await _journalService.GetMonthEndStatusAsync(asOfDate));
 
-    [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("accounting.view", "accounting.manage")]
     [HttpGet("month-end-checklist")]
     public async Task<IActionResult> GetMonthEndChecklist([FromQuery] int? periodId = null)
     {
@@ -88,7 +87,6 @@ public class AccountingController(
         return File(res.Value!.Content, res.Value.ContentType, res.Value.FileName);
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("journals")]
     public async Task<IActionResult> PostJournal([FromBody] PostJournalRequestDto request)
@@ -97,7 +95,6 @@ public class AccountingController(
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("journals/{id:int}/reverse")]
     public async Task<IActionResult> ReverseJournal(int id, [FromBody] ReverseJournalBody body)
@@ -145,7 +142,6 @@ public class AccountingController(
     public async Task<IActionResult> GetPeriods()
         => Ok(await _journalService.GetAccountingPeriodsAsync());
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("periods")]
     public async Task<IActionResult> CreatePeriod([FromBody] CreateAccountingPeriodRequestDto request)
@@ -154,7 +150,6 @@ public class AccountingController(
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("periods/{id:int}/close")]
     public async Task<IActionResult> ClosePeriod(
@@ -174,7 +169,6 @@ public class AccountingController(
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("periods/{id:int}/reopen")]
     public async Task<IActionResult> ReopenPeriod(int id, [FromBody] ReopenPeriodBody body)
@@ -188,7 +182,6 @@ public class AccountingController(
     public async Task<IActionResult> GetDriverSavings([FromQuery] int? driverId = null)
         => Ok(await _subledgerService.GetDriverSavingsAsync(driverId));
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("driver-savings/contribution")]
     public async Task<IActionResult> RecordSavingsContribution([FromBody] DriverSavingsRequestDto request)
@@ -197,7 +190,6 @@ public class AccountingController(
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("driver-savings/withdrawal")]
     public async Task<IActionResult> RecordSavingsWithdrawal([FromBody] DriverSavingsRequestDto request)
@@ -214,7 +206,6 @@ public class AccountingController(
     public async Task<IActionResult> GetDriverLoans([FromQuery] int? driverId = null)
         => Ok(await _subledgerService.GetDriverLoansAsync(driverId));
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("driver-loans/disburse")]
     public async Task<IActionResult> DisburseDriverLoan(
@@ -236,7 +227,6 @@ public class AccountingController(
             });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("driver-loans/repay")]
     public async Task<IActionResult> RepayDriverLoan([FromBody] DriverLoanRepaymentRequestDto request)
@@ -249,7 +239,6 @@ public class AccountingController(
     public async Task<IActionResult> GetBusinessLoans()
         => Ok(await _subledgerService.GetBusinessLoansAsync());
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("business-loans")]
     public async Task<IActionResult> CreateBusinessLoan(
@@ -261,7 +250,6 @@ public class AccountingController(
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("business-loans/repay")]
     public async Task<IActionResult> RepayBusinessLoan(
@@ -287,7 +275,6 @@ public class AccountingController(
     public async Task<IActionResult> GetFixedAssets()
         => Ok(await _subledgerService.GetFixedAssetsAsync());
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("fixed-assets")]
     public async Task<IActionResult> AcquireFixedAsset([FromBody] AcquireFixedAssetRequestDto request)
@@ -296,7 +283,6 @@ public class AccountingController(
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("fixed-assets/depreciate")]
     public async Task<IActionResult> DepreciateFixedAsset([FromBody] RecordDepreciationRequestDto request)
@@ -305,7 +291,6 @@ public class AccountingController(
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("run-depreciation")]
     public async Task<IActionResult> RunMonthlyDepreciation(
@@ -320,7 +305,6 @@ public class AccountingController(
     public async Task<IActionResult> GetVehicleRoi()
         => Ok(await _subledgerService.GetVehicleRoiScorecardAsync());
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("admin.audit")]
     [HttpGet("audit-logs")]
     public async Task<IActionResult> GetAccountingAuditLogs(
@@ -340,7 +324,6 @@ public class AccountingController(
         return Ok(rows);
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage", "admin.backups")]
     [HttpGet("export-backup")]
     public async Task<IActionResult> ExportFullLedgerBackupZip()
@@ -401,7 +384,6 @@ public class AccountingController(
         return File(ms.ToArray(), "application/zip", $"fleetledger-backup-{DateTime.UtcNow:yyyyMMdd-HHmmss}.zip");
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("fixed-assets/dispose")]
     public async Task<IActionResult> DisposeFixedAsset([FromBody] DisposeFixedAssetRequestDto request)
@@ -410,7 +392,6 @@ public class AccountingController(
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { error = res.ErrorMessage });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("equity")]
     public async Task<IActionResult> RecordEquityMovement([FromBody] OwnerEquityMovementRequestDto request)
@@ -423,7 +404,6 @@ public class AccountingController(
     public async Task<IActionResult> GetHistoricalInitPreview()
         => Ok(await _journalService.GetHistoricalInitializationPreviewAsync());
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("accounting.manage")]
     [HttpPost("historical-init")]
     public async Task<IActionResult> InitializeHistoricalAccounting([FromBody] HistoricalInitializationRequestDto request)

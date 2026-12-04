@@ -538,11 +538,9 @@
       return list.some(k => this.hasPermission(k));
     },
 
-    applyRoleNavigation: function (role) {
-      const accountingRoles = ['Owner', 'Admin', 'Accountant', 'FinanceOfficer'];
-      const isAccounting = accountingRoles.includes(role || '');
-      const isOwner = (role || '') === 'Owner';
-
+    applyElementPermissions: function (roleOverride) {
+      const role = roleOverride || this.currentUser?.role || '';
+      const isOwner = role === 'Owner';
       document.querySelectorAll('[data-owner-only="true"]').forEach(el => {
         el.style.display = isOwner ? '' : 'none';
       });
@@ -554,6 +552,11 @@
       document.querySelectorAll('[data-admin-only="true"]').forEach(el => {
         el.style.display = (role === 'Owner' || role === 'Admin') ? '' : 'none';
       });
+    },
+
+    applyRoleNavigation: function (role) {
+      const isAccounting = this.hasAnyPermission(['accounting.view', 'accounting.manage']);
+      this.applyElementPermissions(role);
 
       this.applyAccountingPermissions(role);
       const toggleWrap = document.getElementById('sidebar-full-accounting-toggle-wrap');
@@ -561,13 +564,19 @@
       if (toggleWrap) toggleWrap.style.display = isAccounting ? 'block' : 'none';
       const showDeep = isAccounting && (!toggleEl || toggleEl.checked);
       this.toggleFullAccountingMenu(showDeep, isAccounting);
+
+      // Hide parent nav-groups if all sub-items inside them are hidden
+      document.querySelectorAll('.sidebar-nav .nav-group').forEach(group => {
+        const subItems = Array.from(group.querySelectorAll('.nav-sub-item'));
+        const anyVisible = subItems.some(btn => btn.style.display !== 'none');
+        group.style.display = anyVisible ? '' : 'none';
+      });
     },
 
     toggleFullAccountingMenu: function (showDeep, isAccountingOverride) {
-      const accountingRoles = ['Owner', 'Admin', 'Accountant', 'FinanceOfficer'];
       const isAccounting = isAccountingOverride !== undefined
         ? isAccountingOverride
-        : accountingRoles.includes(this.currentUser?.role || '');
+        : this.hasAnyPermission(['accounting.view', 'accounting.manage']);
       const allow = isAccounting && !!showDeep;
       document.querySelectorAll('[data-accounting-deep="true"]').forEach(el => {
         el.style.display = allow ? '' : 'none';
@@ -1281,10 +1290,10 @@
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.viewVehicleDetails(${v.id})" title="View Details">${UI_ICONS.view}</button>
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleOverviewModal(${v.id})" title="Vehicle 360Â° Overview">360Â°</button>
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleMileageModal(${v.id}, '${this.escapeHtml(v.registrationNumber)}', ${v.currentOdometerKm || v.currentMileage || 0})" title="Log Weekly Mileage">ðŸ›£ï¸ km</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.editVehicle(${v.id})" title="Edit Vehicle">${UI_ICONS.edit}</button>
+                ${this.hasPermission('fleet.manage') ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.editVehicle(${v.id})" title="Edit Vehicle">${UI_ICONS.edit}</button>
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleStatusModal(${v.id}, '${v.status}')" title="Change Status / Decommission">
                   ${v.status === 'Decommissioned' ? UI_ICONS.refresh : UI_ICONS.status}
-                </button>
+                </button>` : ''}
               </div>
             </td>
           </tr>
@@ -1387,9 +1396,9 @@
             <td data-label="Actions">
               <div class="table-actions" style="display:inline-flex; gap:6px; flex-wrap:nowrap; align-items:center; white-space:nowrap;">
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.viewDriverDetails(${d.id})" title="View Details">${UI_ICONS.view}</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.editDriver(${d.id})" title="Edit Driver">${UI_ICONS.edit}</button>
+                ${this.hasPermission('drivers.manage') ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.editDriver(${d.id})" title="Edit Driver">${UI_ICONS.edit}</button>
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openDriverStatusModal(${d.id}, '${d.status}')" title="Change Driver Status">${UI_ICONS.status}</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; color:var(--color-danger, #EF4444);" onclick="FleetLedger.deleteDriver(${d.id}, '${d.fullName.replace(/'/g, "\\'")}')" title="Delete Driver">${UI_ICONS.delete}</button>
+                <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; color:var(--color-danger, #EF4444);" onclick="FleetLedger.deleteDriver(${d.id}, '${d.fullName.replace(/'/g, "\\'")}')" title="Delete Driver">${UI_ICONS.delete}</button>` : ''}
               </div>
             </td>
           </tr>
@@ -1493,8 +1502,8 @@
             <td><span class="badge badge-success">${r.status}</span></td>
             <td>
               <div class="table-actions" style="display:inline-flex; gap:6px; flex-wrap:nowrap; align-items:center; white-space:nowrap;">
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openEditRouteModal(${r.id})" title="Edit Route">${UI_ICONS.edit}</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.deleteRoute(${r.id})" title="Delete Route">${UI_ICONS.delete}</button>
+                ${this.hasPermission('fleet.manage') ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openEditRouteModal(${r.id})" title="Edit Route">${UI_ICONS.edit}</button>
+                <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.deleteRoute(${r.id})" title="Delete Route">${UI_ICONS.delete}</button>` : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>'}
               </div>
             </td>
           </tr>
@@ -2295,8 +2304,8 @@
             ? `<span class="badge badge-success">âœ… Auto-Matched &amp; Credited</span>`
             : (isActionNeeded ? `<span class="badge badge-warning">âš ï¸ Action Required</span>` : `<span class="badge ${this.getReconBadgeClass(t.status)}">${this.formatReconStatus(t.status)}</span>`);
 
-          let actions = '-';
-          if (isActionNeeded) {
+          let actions = isActionNeeded ? '<span class="badge badge-warning">Needs Review</span>' : '-';
+          if (isActionNeeded && this.hasPermission('financial.reconcile')) {
             actions = `<button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.8rem; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; font-weight:600;" onclick="FleetLedger.openCandidateReview(${t.id})" title="Inspect deposit, identify driver, verify vehicle, and confirm allocation">ðŸ” Review &amp; Match</button>`;
           } else if (isMatched) {
             const targetId = t.paymentId || t.id;
@@ -2304,7 +2313,7 @@
             actions = `
               <div style="display:flex; align-items:center; gap:6px;">
                 <span style="color:#10B981; font-size:0.82rem; font-weight:600;">âœ“ In Ledger</span>
-                <button type="button" class="btn btn-secondary" style="padding:3px 8px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openReversalModal('${targetType}', ${targetId}, { ref: '${this.escapeHtml(t.externalTransactionReference || 'TX-' + t.id)}', entity: '${this.escapeHtml(depositor)} (${this.escapeHtml(vehicle || 'Unassigned')})', amount: ${t.amount || 0}, eligibleAmount: ${t.amount || 0} })" title="Reverse payment receipt &amp; cascade to allocations">
+                <button type="button" class="btn btn-secondary" data-perm-any="financial.reverse_allocation,financial.initiate_high_risk" style="padding:3px 8px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openReversalModal('${targetType}', ${targetId}, { ref: '${this.escapeHtml(t.externalTransactionReference || 'TX-' + t.id)}', entity: '${this.escapeHtml(depositor)} (${this.escapeHtml(vehicle || 'Unassigned')})', amount: ${t.amount || 0}, eligibleAmount: ${t.amount || 0} })" title="Reverse payment receipt &amp; cascade to allocations">
                   ðŸš« Reverse
                 </button>
               </div>
@@ -2326,6 +2335,7 @@
             </tr>
           `;
         }).join('');
+        this.applyElementPermissions();
       } catch (err) {
         console.error('Failed to load bank payments:', err);
       }
@@ -2523,7 +2533,9 @@
 
           let actions = '-';
           const isCreditUnpaid = (e.paymentMethod || '').toLowerCase().includes('credit') && !e.isCreditSettled;
-          if (isActive && this.isAccountingEditor()) {
+          const canPayExpense = this.hasPermission('financial.expense');
+          const canReverseExpense = this.hasPermission('financial.void_expense');
+          if (isActive && (canPayExpense || canReverseExpense)) {
             actions = `
               <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                 ${isCreditUnpaid ? `<button type="button" class="btn btn-primary" style="padding:3px 10px; font-size:0.75rem;" onclick="FleetLedger.openSettleExpenseModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.description || '')}')" title="Pay this unpaid Credit bill">ðŸ’³ Pay Bill</button>` : ''}
@@ -3198,6 +3210,260 @@
     },
 
     // Roles & Permissions Matrix (GET/PUT/POST /api/users/permissions-matrix)
+    _roleMeta: {
+      Owner: { label: 'Owner', icon: '👑', desc: 'Superuser. Full access across every module, sole delegator, final financial approver.' },
+      FinanceOfficer: { label: 'Finance Officer', icon: '💼', desc: 'Full financial management (Remittances, Bank, Allocations, Expenses, Refunds). Requires Owner approval for ≥ 50k reversals.' },
+      FleetManager: { label: 'Fleet Manager', icon: '🚗', desc: 'Full control of Drivers and Fleet (Vehicles, Assignments, Routes). Read-only for remittances.' },
+      OperationsOfficer: { label: 'Operations Officer', icon: '📋', desc: 'Day-to-day operations (Log shifts, driver handover, record daily receipts). Zero reversal authority.' },
+      Auditor: { label: 'Auditor', icon: '🔍', desc: 'Strictly read-only inspection and CSV export across all modules. Mutation endpoints return 403 Forbidden.' },
+      Admin: { label: 'Admin (Legacy)', icon: '🛡️', desc: 'Legacy administrative role. Has operational/settings rights, excluding Owner-locked backups & role delegation.' },
+      Viewer: { label: 'Viewer (Legacy)', icon: '👁️', desc: 'Legacy read-only observer role across operational dashboards and records.' }
+    },
+
+    _permViewDependencies: {
+      'drivers.manage': 'drivers.view',
+      'fleet.manage': 'fleet.view',
+      'fleet.shifts': 'fleet.view',
+      'financial.maintenance': 'financial.maintenance_view',
+      'financial.remittance': 'financial.view',
+      'financial.reconcile': 'financial.view',
+      'financial.expense': 'financial.expense_view',
+      'accounting.manage': 'accounting.view',
+      'admin.users': 'admin.users_view',
+      'admin.roles': 'admin.roles_view',
+      'admin.audit_export': 'admin.audit',
+      'admin.settings': 'admin.settings_view'
+    },
+
+    _isPermissionLockedForRole: function (permKey, role) {
+      if (String(role).toLowerCase() === 'owner') return true;
+      const k = String(permKey || '').toLowerCase();
+      return k === 'admin.backups' || k === 'admin.roles';
+    },
+
+    _getPermNoteBadgeHtml: function (note) {
+      if (!note) return '';
+      const n = String(note);
+      let cls = 'badge-secondary';
+      let icon = '';
+      if (n === 'View') { cls = 'badge-info'; }
+      else if (n === 'Edit') { cls = 'badge-warning'; }
+      else if (n === 'Queued' || n === 'Two-Person Control') { cls = 'badge-primary'; icon = '🛡️ '; }
+      else if (n === 'Owner Lock' || n === 'Owner Only') { cls = 'badge-danger'; icon = '🔒 '; }
+      return `<span class="badge ${cls}" style="font-size:0.68rem; white-space:nowrap;">${icon}${this.escapeHtml(n)}</span>`;
+    },
+
+    _updateRoleCountsAndDirtyState: function () {
+      const state = this._rolesMatrixState;
+      const draft = this._rolesMatrixDraft;
+      if (!state || !draft) return;
+      const rows = Array.isArray(state.matrix) ? state.matrix : [];
+      const totalCount = rows.length;
+      const roles = Array.isArray(state.roles) && state.roles.length > 0
+        ? state.roles
+        : ['Owner', 'FinanceOfficer', 'FleetManager', 'OperationsOfficer', 'Auditor', 'Admin', 'Viewer'];
+
+      roles.forEach(role => {
+        const isOwner = String(role).toLowerCase() === 'owner';
+        const granted = rows.filter(r => isOwner ? true : !!((draft[r.key] || {})[role])).length;
+        document.querySelectorAll(`[data-role-count="${role}"]`).forEach(el => {
+          el.textContent = `${granted} / ${totalCount}`;
+        });
+      });
+
+      const unsavedBadge = document.getElementById('roles-unsaved-badge');
+      if (unsavedBadge) {
+        const dirty = this._rolesOriginalSnapshot && JSON.stringify(draft) !== this._rolesOriginalSnapshot;
+        unsavedBadge.style.display = dirty ? 'inline-block' : 'none';
+      }
+    },
+
+    setRolesViewMode: function (mode) {
+      this._rolesViewMode = mode === 'matrix' ? 'matrix' : 'single';
+      const singlePanel = document.getElementById('roles-by-role-panel');
+      const matrixPanel = document.getElementById('roles-all-matrix-panel');
+      const btnSingle = document.getElementById('btn-role-mode-single');
+      const btnMatrix = document.getElementById('btn-role-mode-matrix');
+
+      if (singlePanel) singlePanel.style.display = this._rolesViewMode === 'single' ? '' : 'none';
+      if (matrixPanel) matrixPanel.style.display = this._rolesViewMode === 'matrix' ? '' : 'none';
+      if (btnSingle) btnSingle.className = `btn ${this._rolesViewMode === 'single' ? 'btn-primary' : 'btn-secondary'}`;
+      if (btnMatrix) btnMatrix.className = `btn ${this._rolesViewMode === 'matrix' ? 'btn-primary' : 'btn-secondary'}`;
+
+      if (this._rolesViewMode === 'single') {
+        this.renderSelectedRoleChecklist();
+      } else {
+        this.renderRolesComparisonMatrix();
+      }
+    },
+
+    selectRolePermissionCard: function (role) {
+      this._selectedPermissionRole = role || 'FinanceOfficer';
+      document.querySelectorAll('[data-role-card]').forEach(card => {
+        const isActive = card.dataset.roleCard === this._selectedPermissionRole;
+        if (card.tagName === 'BUTTON') {
+          card.className = `btn ${isActive ? 'btn-primary' : 'btn-secondary'} role-selector-card`;
+        } else {
+          card.style.outline = isActive ? '2px solid #3B82F6' : 'none';
+          card.style.boxShadow = isActive ? '0 0 0 3px rgba(59, 130, 246, 0.18)' : '';
+          card.style.background = isActive ? 'rgba(59, 130, 246, 0.06)' : '';
+        }
+      });
+      this.setRolesViewMode('single');
+    },
+
+    toggleRolePermission: function (permKey, role, checked) {
+      const state = this._rolesMatrixState;
+      const draft = this._rolesMatrixDraft;
+      if (!state || !state.canEdit || !draft || !draft[permKey]) return;
+      if (this._isPermissionLockedForRole(permKey, role)) return;
+
+      draft[permKey][role] = !!checked;
+
+      // Keep View/Edit permissions consistent: Edit implies View; removing View removes dependent Edit
+      if (checked) {
+        const reqView = this._permViewDependencies[permKey];
+        if (reqView && draft[reqView] && !this._isPermissionLockedForRole(reqView, role)) {
+          draft[reqView][role] = true;
+        }
+      } else {
+        Object.entries(this._permViewDependencies).forEach(([editKey, viewKey]) => {
+          if (viewKey === permKey && draft[editKey] && !this._isPermissionLockedForRole(editKey, role)) {
+            draft[editKey][role] = false;
+          }
+        });
+      }
+
+      this._updateRoleCountsAndDirtyState();
+      this.renderSelectedRoleChecklist();
+      this.renderRolesComparisonMatrix();
+    },
+
+    renderSelectedRoleChecklist: function () {
+      const container = document.getElementById('role-checklist-modules-container');
+      const titleEl = document.getElementById('selected-role-perm-title');
+      const summaryEl = document.getElementById('selected-role-perm-summary');
+      const subtitleEl = document.getElementById('selected-role-perm-subtitle');
+      if (!container || !this._rolesMatrixState || !this._rolesMatrixDraft) return;
+
+      const role = this._selectedPermissionRole || 'FinanceOfficer';
+      const meta = this._roleMeta[role] || { label: role, icon: '👤', desc: '' };
+      const rows = Array.isArray(this._rolesMatrixState.matrix) ? this._rolesMatrixState.matrix : [];
+      const canEdit = !!this._rolesMatrixState.canEdit;
+      const isOwnerRole = String(role).toLowerCase() === 'owner';
+
+      const totalGranted = rows.filter(r => isOwnerRole ? true : !!((this._rolesMatrixDraft[r.key] || {})[role])).length;
+      if (titleEl) titleEl.textContent = `${meta.icon} ${meta.label} Permissions`;
+      if (summaryEl) {
+        summaryEl.textContent = `${totalGranted} of ${rows.length} ticked`;
+        summaryEl.className = `badge ${totalGranted === rows.length ? 'badge-success' : totalGranted > 0 ? 'badge-info' : 'badge-secondary'}`;
+      }
+      if (subtitleEl) {
+        subtitleEl.textContent = isOwnerRole
+          ? `${meta.desc} All Owner permissions are permanently ticked and cannot be restricted.`
+          : `${meta.desc} ${canEdit ? 'Tick or untick checkboxes below, then click Save Permission Changes.' : 'Read-only preview (only the Owner can modify permissions).'}`;
+      }
+
+      const searchTerm = (document.getElementById('role-perm-search')?.value || '').trim().toLowerCase();
+      const filterMode = document.getElementById('role-perm-filter')?.value || 'all';
+
+      // Group rows by module preserving catalog order
+      const groups = [];
+      const groupMap = {};
+      rows.forEach(row => {
+        const granted = isOwnerRole ? true : !!((this._rolesMatrixDraft[row.key] || {})[role]);
+        if (filterMode === 'granted' && !granted) return;
+        if (filterMode === 'denied' && granted) return;
+        if (searchTerm) {
+          const hay = `${row.module} ${row.action} ${row.note || ''} ${row.key}`.toLowerCase();
+          if (!hay.includes(searchTerm)) return;
+        }
+        if (!groupMap[row.module]) {
+          groupMap[row.module] = { module: row.module, items: [] };
+          groups.push(groupMap[row.module]);
+        }
+        groupMap[row.module].items.push({ row, granted });
+      });
+
+      if (groups.length === 0) {
+        container.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:24px; color:var(--text-muted); border:1px dashed var(--border-color); border-radius:8px;">No permissions match the current search/filter for <strong>${this.escapeHtml(meta.label)}</strong>.</div>`;
+        return;
+      }
+
+      container.innerHTML = groups.map(grp => {
+        const modAllRows = rows.filter(r => r.module === grp.module);
+        const modGrantedCount = modAllRows.filter(r => isOwnerRole ? true : !!((this._rolesMatrixDraft[r.key] || {})[role])).length;
+
+        const itemsHtml = grp.items.map(({ row, granted }) => {
+          const sysLocked = this._isPermissionLockedForRole(row.key, role);
+          const disabled = sysLocked || !canEdit;
+          const lockTitle = isOwnerRole
+            ? 'Owner retains all permissions'
+            : (sysLocked ? 'Security invariant: Owner Only (cannot be delegated)' : (!canEdit ? 'Only Owner can edit role permissions' : ''));
+          const rowBg = granted ? 'rgba(16, 185, 129, 0.08)' : 'rgba(148, 163, 184, 0.04)';
+          const rowBorder = granted ? 'rgba(16, 185, 129, 0.35)' : 'var(--border-color)';
+
+          return `<label title="${this.escapeHtml(lockTitle)}" style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:9px 10px; border-radius:6px; background:${rowBg}; border:1px solid ${rowBorder}; cursor:${disabled ? 'not-allowed' : 'pointer'}; margin:0;">
+            <span style="display:flex; align-items:flex-start; gap:9px; flex:1;">
+              <input type="checkbox" ${granted ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="FleetLedger.toggleRolePermission('${this.escapeHtml(row.key)}', '${this.escapeHtml(role)}', this.checked)" style="width:17px; height:17px; margin-top:2px; flex-shrink:0; accent-color:#10B981; cursor:${disabled ? 'not-allowed' : 'pointer'};" />
+              <span style="font-size:0.83rem; font-weight:${granted ? '600' : '400'}; color:${granted ? 'var(--text-primary)' : 'var(--text-muted)'}; line-height:1.3;">${this.escapeHtml(row.action)}</span>
+            </span>
+            ${this._getPermNoteBadgeHtml(row.note)}
+          </label>`;
+        }).join('');
+
+        return `<div style="border:1px solid var(--border-color); border-radius:8px; padding:12px; background:var(--card-bg, rgba(255,255,255,0.02)); display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-color); padding-bottom:6px;">
+            <strong style="font-size:0.88rem; color:var(--text-primary);">${this.escapeHtml(grp.module)}</strong>
+            <span class="badge ${modGrantedCount === modAllRows.length ? 'badge-success' : modGrantedCount > 0 ? 'badge-info' : 'badge-secondary'}" style="font-size:0.68rem;">${modGrantedCount}/${modAllRows.length}</span>
+          </div>
+          ${itemsHtml}
+        </div>`;
+      }).join('');
+    },
+
+    renderRolesComparisonMatrix: function () {
+      const tbody = document.getElementById('roles-permissions-matrix-tbody');
+      if (!tbody || !this._rolesMatrixState || !this._rolesMatrixDraft) return;
+
+      const canEdit = !!this._rolesMatrixState.canEdit;
+      const showLegacy = !!document.getElementById('roles-show-legacy-toggle')?.checked;
+      document.querySelectorAll('#roles-all-matrix-panel .legacy-role-col').forEach(th => {
+        th.style.display = showLegacy ? '' : 'none';
+      });
+
+      const roles = Array.isArray(this._rolesMatrixState.roles) && this._rolesMatrixState.roles.length > 0
+        ? this._rolesMatrixState.roles
+        : ['Owner', 'FinanceOfficer', 'FleetManager', 'OperationsOfficer', 'Auditor', 'Admin', 'Viewer'];
+      const rows = Array.isArray(this._rolesMatrixState.matrix) ? this._rolesMatrixState.matrix : [];
+
+      let lastModule = null;
+      const colSpan = showLegacy ? 9 : 7;
+      const htmlParts = [];
+      rows.forEach(row => {
+        if (row.module !== lastModule) {
+          lastModule = row.module;
+          htmlParts.push(`<tr style="background:rgba(148,163,184,0.1);"><td colspan="${colSpan}" style="font-weight:700; font-size:0.78rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-secondary); padding:7px 12px;">${this.escapeHtml(row.module)}</td></tr>`);
+        }
+
+        const cells = roles.map(role => {
+          const isLegacy = role === 'Admin' || role === 'Viewer';
+          const isOwnerRole = String(role).toLowerCase() === 'owner';
+          const sysLocked = this._isPermissionLockedForRole(row.key, role);
+          const checked = isOwnerRole ? true : !!((this._rolesMatrixDraft[row.key] || {})[role]);
+          const disabled = sysLocked || !canEdit;
+          const hiddenStyle = isLegacy && !showLegacy ? 'display:none;' : '';
+          const title = isOwnerRole ? 'Owner always has full access' : (sysLocked ? 'Owner-only security lock' : '');
+
+          return `<td align="center" class="${isLegacy ? 'legacy-role-col' : ''}" style="${hiddenStyle}" title="${this.escapeHtml(title)}"><input type="checkbox" data-perm-key="${this.escapeHtml(row.key)}" data-role="${this.escapeHtml(role)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="FleetLedger.toggleRolePermission('${this.escapeHtml(row.key)}', '${this.escapeHtml(role)}', this.checked)" style="width:16px; height:16px; accent-color:#10B981; cursor:${disabled ? 'not-allowed' : 'pointer'};"></td>`;
+        }).join('');
+
+        htmlParts.push(`<tr><td style="color:var(--text-muted); font-size:0.8rem;">${this.escapeHtml(row.module)}</td><td><div style="display:flex; align-items:center; justify-content:space-between; gap:8px;"><span>${this.escapeHtml(row.action)}</span>${this._getPermNoteBadgeHtml(row.note)}</div></td>${cells}</tr>`);
+      });
+
+      tbody.innerHTML = htmlParts.join('');
+    },
+
     loadRolesMatrix: async function () {
       const tbody = document.getElementById('roles-permissions-matrix-tbody');
       const badge = document.getElementById('roles-matrix-status-badge');
@@ -3220,6 +3486,19 @@
           : ['Owner', 'FinanceOfficer', 'FleetManager', 'OperationsOfficer', 'Auditor', 'Admin', 'Viewer'];
         const rows = Array.isArray(data.matrix) ? data.matrix : [];
 
+        // Build mutable draft dictionary synchronized across By Role and Matrix views
+        const draft = {};
+        rows.forEach(row => {
+          draft[row.key] = {};
+          const grants = row.grants || {};
+          roles.forEach(role => {
+            const isOwner = String(role).toLowerCase() === 'owner';
+            draft[row.key][role] = isOwner ? true : !!grants[role];
+          });
+        });
+        this._rolesMatrixDraft = draft;
+        this._rolesOriginalSnapshot = JSON.stringify(draft);
+
         if (badge) {
           badge.textContent = data.isCustomized ? 'Custom Overrides Active' : 'Default Matrix';
           badge.className = `badge ${data.isCustomized ? 'badge-warning' : 'badge-info'}`;
@@ -3227,21 +3506,9 @@
         if (saveBtn) saveBtn.disabled = !canEdit;
         if (resetBtn) resetBtn.disabled = !canEdit;
 
-        tbody.innerHTML = rows.map(row => {
-          const grants = row.grants || {};
-          const cells = roles.map(role => {
-            const isOwnerRole = String(role).toLowerCase() === 'owner';
-            const checked = isOwnerRole ? true : !!grants[role];
-            const locked = isOwnerRole || !canEdit;
-            return `<td align="center"><input type="checkbox" data-perm-key="${this.escapeHtml(row.key)}" data-role="${this.escapeHtml(role)}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''} style="width:16px; height:16px; cursor:${locked ? 'not-allowed' : 'pointer'};"></td>`;
-          }).join('');
-
-          const noteBadge = row.note
-            ? ` <span class="badge badge-secondary" style="font-size:0.7rem; margin-left:4px;">${this.escapeHtml(row.note)}</span>`
-            : '';
-
-          return `<tr><td>${this.escapeHtml(row.module)}</td><td>${this.escapeHtml(row.action)}${noteBadge}</td>${cells}</tr>`;
-        }).join('');
+        this._updateRoleCountsAndDirtyState();
+        this.renderRolesComparisonMatrix();
+        this.selectRolePermissionCard(this._selectedPermissionRole || 'FinanceOfficer');
       } catch (err) {
         console.error('Failed to load roles matrix:', err);
         this.showToast('Failed to load roles & permissions matrix.', 'error');
@@ -3255,14 +3522,14 @@
         return;
       }
 
-      const tbody = document.getElementById('roles-permissions-matrix-tbody');
-      if (!tbody) return;
+      const draft = this._rolesMatrixDraft;
+      if (!draft) return;
       const grantsPayload = {};
-      tbody.querySelectorAll('input[type="checkbox"][data-perm-key][data-role]').forEach(cb => {
-        const key = cb.dataset.permKey;
-        const role = cb.dataset.role;
-        if (!grantsPayload[key]) grantsPayload[key] = {};
-        grantsPayload[key][role] = String(role).toLowerCase() === 'owner' ? true : !!cb.checked;
+      Object.entries(draft).forEach(([key, roleMap]) => {
+        grantsPayload[key] = {};
+        Object.entries(roleMap || {}).forEach(([role, val]) => {
+          grantsPayload[key][role] = String(role).toLowerCase() === 'owner' ? true : !!val;
+        });
       });
 
       const saveBtn = document.getElementById('btn-save-roles-matrix');
@@ -7426,9 +7693,9 @@
                 <p style="color:var(--text-muted); font-size:0.85rem; max-width:420px; margin:0 auto 16px;">
                   No driver schedule records match the current filter criteria for <strong>${date}</strong>.
                 </p>
-                <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openAddShiftModal('${date}')" style="display:inline-flex; align-items:center; gap:6px;">
+                ${this.hasPermission('fleet.shifts') ? `<button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openAddShiftModal('${date}')" style="display:inline-flex; align-items:center; gap:6px;">
                   <span>+</span> Schedule Shift
-                </button>
+                </button>` : ''}
               </td>
             </tr>
           `;
@@ -7558,7 +7825,7 @@
               <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverShiftHistoryView(${item.driverId}, '${this.escapeHtml(item.driverName)}')" title="View complete shift history for this driver" style="display:inline-flex; align-items:center; gap:4px; font-size:0.78rem; font-weight:600; padding:5px 11px;">
                 ðŸ‘ï¸ View
               </button>
-              <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openEditOrAssignShift(${item.shiftId || 'null'}, '${date}', ${item.vehicleId || 'null'}, ${item.driverId})" title="Edit or adjust shift" style="display:inline-flex; align-items:center; gap:4px; font-size:0.78rem; font-weight:600; padding:5px 11px;">
+              <button type="button" class="btn btn-primary btn-sm" data-perm-any="fleet.shifts" onclick="FleetLedger.openEditOrAssignShift(${item.shiftId || 'null'}, '${date}', ${item.vehicleId || 'null'}, ${item.driverId})" title="Edit or adjust shift" style="display:inline-flex; align-items:center; gap:4px; font-size:0.78rem; font-weight:600; padding:5px 11px;">
                 âœï¸ Edit
               </button>
             </div>
@@ -7574,6 +7841,7 @@
             </tr>
           `;
         }).join('');
+        this.applyElementPermissions();
 
       } catch (err) {
         console.error('Error loading daily shifts:', err);
@@ -7642,7 +7910,7 @@
               <td><code>${h.date}</code></td>
               <td><strong>${this.escapeHtml(h.name)}</strong>${h.notes ? `<div style="font-size:0.75rem; color:var(--text-muted);">${this.escapeHtml(h.notes)}</div>` : ''}</td>
               <td>${h.isRecurringAnnual ? '<span class="badge badge-info">Annual</span>' : '<span class="badge badge-secondary">One-Time</span>'}</td>
-              <td style="text-align:right;"><button type="button" class="btn btn-secondary btn-sm" style="color:#EF4444;" onclick="FleetLedger.deletePublicHoliday(${h.id})">Delete</button></td>
+              <td style="text-align:right;">${this.hasAnyPermission(['fleet.shifts', 'fleet.manage']) ? `<button type="button" class="btn btn-secondary btn-sm" style="color:#EF4444;" onclick="FleetLedger.deletePublicHoliday(${h.id})">Delete</button>` : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>'}</td>
             </tr>
           `).join('');
         targets.forEach(tbody => { tbody.innerHTML = html; });
@@ -9485,21 +9753,6 @@
             <div class="kpi-card" style="padding:10px 14px;"><span class="kpi-title">Odometer / Total Km</span><div class="kpi-value" style="font-size:1.05rem;">${Number(ov.currentOdometerKm).toLocaleString()} km</div><div class="kpi-subtext">Next Service: ${Number(ov.kmUntilNextService).toLocaleString()} km</div></div>
             <div class="kpi-card" style="padding:10px 14px;"><span class="kpi-title">Revenue (4010)</span><div class="kpi-value" style="font-size:1.05rem; color:#10B981;">${this.fmtMoney(f.revenue4010)}</div><div class="kpi-subtext">${Number(f.revenuePerKm || 0).toFixed(2)} KES/km</div></div>
             <div class="kpi-card" style="padding:10px 14px;"><span class="kpi-title">Ops Cost (5010/5020)</span><div class="kpi-value" style="font-size:1.05rem; color:#EF4444;">${this.fmtMoney(f.totalExpenses)}</div><div class="kpi-subtext">${Number(f.costPerKm || 0).toFixed(2)} KES/km</div></div>
-            <div class="kpi-card" style="padding:10px 14px;"><span class="kpi-title">Net Profit / Loan (2210)</span><div class="kpi-value" style="font-size:1.05rem;">${this.fmtMoney(f.netProfit)}</div><div class="kpi-subtext">Loan Bal: ${this.fmtMoney(f.businessLoan2210)}</div></div>
-          </div>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
-            <div><h4 style="margin:0 0 8px;">Assigned Crew &amp; Route (${this.escapeHtml(ov.routeName || 'Unassigned')})</h4><div style="display:flex; flex-direction:column; gap:6px;">${crewHtml}</div></div>
-            <div><h4 style="margin:0 0 8px;">Compliance Expiry</h4>
-              <div style="font-size:0.84rem; display:grid; grid-template-columns:1fr 1fr; gap:6px; background:var(--bg-input); padding:10px; border-radius:6px;">
-                <div><strong>Insurance:</strong> ${c.insuranceExpiry || 'Not set'}</div>
-                <div><strong>NTSA:</strong> ${c.ntsaInspectionExpiry || 'Not set'}</div>
-                <div><strong>PSV License:</strong> ${c.psvLicenseExpiry || 'Not set'}</div>
-                <div><strong>Speed Gov:</strong> ${c.speedGovernorExpiry || 'Not set'}</div>
-              </div>
-            </div>
-          </div>
-          <div>
-            <h4 style="margin:0 0 8px;">Utilization (${ov.activeDays} active days / ${ov.exemptedDays} exempted) &amp; Weekly Mileage Trend</h4>
             <div class="table-responsive"><table class="data-table"><thead><tr><th>Week</th><th class="num">Distance (km)</th><th class="num">Closing Odometer</th></tr></thead><tbody>
               ${(ov.weeklyTrend || []).length === 0 ? '<tr><td colspan="3" style="text-align:center; color:var(--text-muted);">No weekly mileage logs yet.</td></tr>' : ov.weeklyTrend.map(w => `<tr><td>${w.week}</td><td class="num">${Number(w.distanceKm).toFixed(1)} km</td><td class="num">${Number(w.closingOdometerKm).toFixed(1)} km</td></tr>`).join('')}
             </tbody></table></div>
@@ -11191,9 +11444,9 @@
               <td>${metaDisplay}</td>
               <td>${statusBadge}</td>
               <td class="actions-cell">
-                <button type="button" class="btn btn-sm btn-secondary" onclick="FleetLedger.openEditLookupModal('${this.escapeHtml(category)}', ${item.id}, '${this.escapeHtml(tbodyId)}')">Edit</button>
+                ${this.hasAnyPermission(['fleet.manage', 'admin.settings']) ? `<button type="button" class="btn btn-sm btn-secondary" onclick="FleetLedger.openEditLookupModal('${this.escapeHtml(category)}', ${item.id}, '${this.escapeHtml(tbodyId)}')">Edit</button>
                 <button type="button" class="btn btn-sm btn-secondary" onclick="FleetLedger.toggleLookupStatus('${this.escapeHtml(category)}', '${this.escapeHtml(tbodyId)}', ${item.id})">${item.isActive ? 'Disable' : 'Enable'}</button>
-                <button type="button" class="btn btn-sm btn-danger" onclick="FleetLedger.deleteLookupItem('${this.escapeHtml(category)}', '${this.escapeHtml(tbodyId)}', ${item.id})">Delete</button>
+                <button type="button" class="btn btn-sm btn-danger" onclick="FleetLedger.deleteLookupItem('${this.escapeHtml(category)}', '${this.escapeHtml(tbodyId)}', ${item.id})">Delete</button>` : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>'}
               </td>
             </tr>`;
         }).join('');
@@ -11863,17 +12116,15 @@
     _journalPage: 1,
 
     isAccountingEditor() {
-      const r = this.currentUser?.role || '';
-      return r === 'Owner' || r === 'Admin';
+      return this.hasPermission('accounting.manage');
     },
 
     isAccountingOwner() {
       return (this.currentUser?.role || '') === 'Owner';
     },
 
-    applyAccountingPermissions(roleOverride) {
-      const r = roleOverride || this.currentUser?.role || '';
-      const canEdit = r === 'Owner' || r === 'Admin';
+    applyAccountingPermissions() {
+      const canEdit = this.hasPermission('accounting.manage');
       document.querySelectorAll('.acct-editor-only').forEach(el => {
         el.style.display = canEdit ? '' : 'none';
       });
@@ -12135,7 +12386,7 @@
       const box = document.getElementById('acct-monthend-steps');
       if (!box) return;
       if (!this.isAccountingEditor()) {
-        box.innerHTML = '<div style="color:var(--text-muted,#64748b);">Month-End Close checklist is restricted to Owner and Admin users.</div>';
+        box.innerHTML = '<div style="color:var(--text-muted,#64748b);">Month-End Close checklist requires Accounting Manage permission.</div>';
         return;
       }
 

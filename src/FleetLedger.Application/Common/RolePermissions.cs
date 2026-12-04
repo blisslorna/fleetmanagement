@@ -119,7 +119,7 @@ public static class RolePermissions
         }),
         ("accounting.manage", "Accounting", "Post Journals, Loans, Assets & Close Periods", "Edit", new(StringComparer.OrdinalIgnoreCase)
         {
-            [Owner] = true, [FinanceOfficer] = false, [FleetManager] = false, [OperationsOfficer] = false, [Auditor] = false, [Admin] = true, [Viewer] = false
+            [Owner] = true, [FinanceOfficer] = true, [FleetManager] = false, [OperationsOfficer] = false, [Auditor] = false, [Admin] = true, [Viewer] = false
         }),
         ("admin.users_view", "Administration", "View System Users", "View", new(StringComparer.OrdinalIgnoreCase)
         {

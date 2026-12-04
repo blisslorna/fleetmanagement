@@ -1,44 +1,121 @@
 
+    let _cachedUsers = [];
+    let _usernameManuallyEdited = false;
+
+    const ROLE_BADGE_MAP = {
+      Owner: { label: '👑 Owner', cls: 'badge-success', desc: 'Superuser. Full access across all modules, sole role delegator, and final approver for ≥ KES 50,000 reversals and server backups.' },
+      FinanceOfficer: { label: '💼 Finance Officer', cls: 'badge-info', desc: 'Full financial management: remittances, bank reconciliation, expenses, accounting, and < KES 50,000 reversals. Reversals ≥ 50k queue for Owner approval.' },
+      FleetManager: { label: '🚗 Fleet Manager', cls: 'badge-primary', desc: 'Full control of Drivers, Vehicles, Shifts, Routes, Maintenance & Expenses. Read-only for remittances and zero access to Admin/Backups.' },
+      OperationsOfficer: { label: '📋 Operations Officer', cls: 'badge-warning', desc: 'Day-to-day fleet operations: log shifts, driver handovers, driver edits, and daily remittance receipts. Zero reversal or Admin access.' },
+      Auditor: { label: '🔍 Auditor', cls: 'badge-secondary', desc: 'Strictly read-only inspection across fleet, financial, accounting, users & audit trail with CSV export. All write/edit actions return 403.' },
+      Admin: { label: '🛡️ Admin (Legacy)', cls: 'badge-secondary', desc: 'Legacy operational admin across fleet, settings & non-Owner users. Cannot modify role permissions or restore backups (Owner only).' },
+      Viewer: { label: '👁️ Viewer (Legacy)', cls: 'badge-secondary', desc: 'Legacy read-only observer across dashboards, vehicles, drivers & financial summaries.' }
+    };
+
+    function formatLastLogin(dt) {
+      if (!dt) return '<span style="color:var(--text-muted); font-size:0.78rem;">Never signed in</span>';
+      try {
+        const d = new Date(dt);
+        if (Number.isNaN(d.getTime())) return '-';
+        return `<span style="font-size:0.8rem;">${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>`;
+      } catch (_) {
+        return '-';
+      }
+    }
+
+    function renderUsersTable() {
+      const tbody = document.getElementById('users-tbody');
+      if (!tbody) return;
+      const esc = window.FleetLedger?.escapeHtml ? (v => window.FleetLedger.escapeHtml(v)) : (v => String(v ?? ''));
+      const canManageUsers = !window.FleetLedger?.hasPermission || window.FleetLedger.hasPermission('admin.users');
+      const canDelegateRoles = !window.FleetLedger?.hasPermission || window.FleetLedger.hasPermission('admin.roles');
+      const currentRole = String(window.FleetLedger?.currentUser?.role || '').toLowerCase();
+      const isCallerOwner = currentRole === 'owner';
+
+      const search = (document.getElementById('users-search-input')?.value || '').trim().toLowerCase();
+      const roleFilter = document.getElementById('users-role-filter')?.value || '';
+
+      const filtered = _cachedUsers.filter(u => {
+        if (roleFilter && String(u.role) !== roleFilter) return false;
+        if (search) {
+          const hay = `${u.username || ''} ${u.fullName || ''} ${u.email || ''} ${u.phoneNumber || ''} ${u.role || ''}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      });
+
+      const countEl = document.getElementById('users-showing-count');
+      if (countEl) {
+        countEl.textContent = filtered.length === _cachedUsers.length
+          ? `${_cachedUsers.length} user(s)`
+          : `Showing ${filtered.length} of ${_cachedUsers.length}`;
+      }
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:22px; color:var(--text-muted);">No system users match the current filter.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = '';
+      filtered.forEach(u => {
+        const tr = document.createElement('tr');
+        const roleMeta = ROLE_BADGE_MAP[u.role] || { label: u.role, cls: 'badge-secondary' };
+        const roleCell = canDelegateRoles
+          ? `<select onchange="changeUserRole(${u.id}, this.value)" class="form-control" style="width: auto; min-width: 175px; display: inline-block; padding:5px 8px; font-size:0.82rem;">
+              <option value="Owner" ${u.role === 'Owner' ? 'selected' : ''} ${!isCallerOwner ? 'disabled' : ''}>👑 Owner</option>
+              <option value="FinanceOfficer" ${u.role === 'FinanceOfficer' ? 'selected' : ''}>💼 Finance Officer</option>
+              <option value="FleetManager" ${u.role === 'FleetManager' ? 'selected' : ''}>🚗 Fleet Manager</option>
+              <option value="OperationsOfficer" ${u.role === 'OperationsOfficer' ? 'selected' : ''}>📋 Operations Officer</option>
+              <option value="Auditor" ${u.role === 'Auditor' ? 'selected' : ''}>🔍 Auditor</option>
+              <option value="Admin" ${u.role === 'Admin' ? 'selected' : ''}>Admin (Legacy)</option>
+              <option value="Viewer" ${u.role === 'Viewer' ? 'selected' : ''}>Viewer (Legacy)</option>
+            </select>`
+          : `<span class="badge ${roleMeta.cls}">${esc(roleMeta.label)}</span>`;
+
+        const isSelf = String(window.FleetLedger?.currentUser?.username || '').toLowerCase() === String(u.username || '').toLowerCase();
+        const actionsCell = canManageUsers
+          ? `<div style="display:inline-flex; gap:6px; flex-wrap:nowrap; justify-content:flex-end;">
+               <button class="btn btn-secondary" style="font-size:0.78rem; padding:5px 9px;" data-username="${esc(u.username)}" onclick="resetUserPassword(${u.id}, this.dataset.username)">🔑 Reset Password</button>
+               <button class="btn btn-secondary" style="font-size:0.78rem; padding:5px 9px; color:var(--color-danger); border-color:var(--color-danger);" ${isSelf ? 'disabled title="Cannot delete active signed-in user"' : ''} onclick="deleteUser(${u.id})">Delete</button>
+             </div>`
+          : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>';
+
+        const contactLines = [];
+        if (u.email) contactLines.push(`<div>${esc(u.email)}</div>`);
+        if (u.phoneNumber) contactLines.push(`<div style="font-size:0.76rem; color:var(--text-muted);">📞 ${esc(u.phoneNumber)}</div>`);
+        if (contactLines.length === 0) contactLines.push('<span style="color:var(--text-muted);">-</span>');
+
+        tr.innerHTML = `
+          <td>
+            <div style="font-weight:600; color:var(--text-primary);">${esc(u.fullName)}</div>
+            <div style="font-size:0.76rem; color:var(--text-muted);">@${esc(u.username)}${isSelf ? ' <span class="badge badge-info" style="font-size:0.65rem;">You</span>' : ''}</div>
+          </td>
+          <td>${contactLines.join('')}</td>
+          <td>${roleCell}</td>
+          <td>${formatLastLogin(u.lastLoginAt)}</td>
+          <td>${actionsCell}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+    window.renderUsersTable = renderUsersTable;
+
     async function loadUsers() {
       try {
         const res = await fetch('/api/users');
         if (!res.ok) return;
         const users = await res.json().catch(() => []);
         if (!Array.isArray(users)) return;
-        const tbody = document.getElementById('users-tbody');
-        if (!tbody) return;
-        const canManageUsers = !window.FleetLedger?.hasPermission || window.FleetLedger.hasPermission('admin.users');
-        const canDelegateRoles = !window.FleetLedger?.hasPermission || window.FleetLedger.hasPermission('admin.roles');
-        const esc = window.FleetLedger?.escapeHtml ? (v => window.FleetLedger.escapeHtml(v)) : (v => String(v ?? ''));
-        tbody.innerHTML = '';
-        users.forEach(u => {
-          const tr = document.createElement('tr');
-          const roleCell = canDelegateRoles
-            ? `<select onchange="changeUserRole(${u.id}, this.value)" class="form-control" style="width: auto; display: inline-block;">
-                <option value="Owner" ${u.role === 'Owner' ? 'selected' : ''}>👑 Owner</option>
-                <option value="FinanceOfficer" ${u.role === 'FinanceOfficer' ? 'selected' : ''}>💼 Finance Officer</option>
-                <option value="FleetManager" ${u.role === 'FleetManager' ? 'selected' : ''}>🚗 Fleet Manager</option>
-                <option value="OperationsOfficer" ${u.role === 'OperationsOfficer' ? 'selected' : ''}>📋 Operations Officer</option>
-                <option value="Auditor" ${u.role === 'Auditor' ? 'selected' : ''}>🔍 Auditor</option>
-                <option value="Admin" ${u.role === 'Admin' ? 'selected' : ''}>Admin (Legacy)</option>
-                <option value="Viewer" ${u.role === 'Viewer' ? 'selected' : ''}>Viewer (Legacy)</option>
-              </select>`
-            : `<span class="badge badge-secondary">${esc(u.role)}</span>`;
+        _cachedUsers = users;
 
-          const actionsCell = canManageUsers
-            ? `<button class="btn btn-secondary" data-username="${esc(u.username)}" onclick="resetUserPassword(${u.id}, this.dataset.username)">Reset Password</button>
-               <button class="btn btn-secondary" style="color:var(--color-danger); border-color:var(--color-danger);" onclick="deleteUser(${u.id})">Delete</button>`
-            : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>';
+        const totalEl = document.getElementById('users-stat-total');
+        const privEl = document.getElementById('users-stat-privileged');
+        const opsEl = document.getElementById('users-stat-ops');
+        if (totalEl) totalEl.textContent = String(users.length);
+        if (privEl) privEl.textContent = String(users.filter(u => u.role === 'Owner' || u.role === 'FinanceOfficer' || u.role === 'Admin').length);
+        if (opsEl) opsEl.textContent = String(users.filter(u => u.role === 'FleetManager' || u.role === 'OperationsOfficer' || u.role === 'Auditor' || u.role === 'Viewer').length);
 
-          tr.innerHTML = `
-            <td>${esc(u.username)}</td>
-            <td>${esc(u.fullName)}</td>
-            <td>${esc(u.email || '-')}</td>
-            <td>${roleCell}</td>
-            <td>${actionsCell}</td>
-          `;
-          tbody.appendChild(tr);
-        });
+        renderUsersTable();
       } catch (ex) {
         console.error('Error loading users:', ex);
       }
@@ -52,6 +129,39 @@
       return { valid: true, message: 'Strong password policy satisfied.' };
     }
 
+    function updateAddUserPasswordUI(p, c) {
+      const checks = {
+        len: p.length >= 8,
+        upper: /[A-Z]/.test(p),
+        lower: /[a-z]/.test(p),
+        digit: /[0-9]/.test(p),
+        sym: /[^A-Za-z0-9\s]/.test(p),
+        match: p.length > 0 && c.length > 0 && p === c
+      };
+
+      const pillsContainer = document.getElementById('add-user-pwd-pills');
+      if (pillsContainer) {
+        Object.entries(checks).forEach(([key, ok]) => {
+          const pill = pillsContainer.querySelector(`[data-policy-pill="${key}"]`);
+          if (!pill) return;
+          pill.className = `badge ${ok ? 'badge-success' : 'badge-secondary'}`;
+        });
+      }
+
+      const bar = document.getElementById('add-user-pwd-strength-bar');
+      if (bar) {
+        const passed = [checks.len, checks.upper, checks.lower, checks.digit, checks.sym].filter(Boolean).length;
+        const pct = p.length === 0 ? 0 : Math.min(100, Math.round((passed / 5) * 100));
+        bar.style.width = `${pct}%`;
+        bar.style.background = passed <= 2 ? '#EF4444' : passed <= 4 ? '#F59E0B' : '#10B981';
+      }
+
+      const copyBtn = document.getElementById('add-user-copy-pwd-btn');
+      if (copyBtn) {
+        copyBtn.style.display = p.length >= 8 ? 'inline-block' : 'none';
+      }
+    }
+
     function validateUserPasswordInputs(prefix) {
       const pEl = document.getElementById(prefix === 'add-user' ? 'add-user-password' : 'reset-user-new-password');
       const cEl = document.getElementById(`${prefix}-confirm-password`);
@@ -59,6 +169,8 @@
       if (!pEl || !cEl || !fb) return true;
       const p = pEl.value;
       const c = cEl.value;
+      if (prefix === 'add-user') updateAddUserPasswordUI(p, c);
+
       if (!p && !c) {
         fb.textContent = 'Min 8 chars with uppercase, lowercase, digit & symbol.';
         fb.style.color = 'var(--text-muted)';
@@ -115,18 +227,119 @@
     }
     window.generateStrongUserPassword = generateStrongUserPassword;
 
+    async function copyAddUserPassword() {
+      const pwd = document.getElementById('add-user-password')?.value || '';
+      if (!pwd) return;
+      try {
+        await navigator.clipboard.writeText(pwd);
+        if (window.FleetLedger?.showToast) {
+          window.FleetLedger.showToast('Password copied to clipboard.', 'success');
+        }
+      } catch (_) {
+        if (window.FleetLedger?.showToast) {
+          window.FleetLedger.showToast('Unable to access clipboard automatically.', 'warning');
+        }
+      }
+    }
+    window.copyAddUserPassword = copyAddUserPassword;
+
+    function suggestUsernameFromFullName() {
+      if (_usernameManuallyEdited) return;
+      const full = document.getElementById('add-user-fullname')?.value || '';
+      const uEl = document.getElementById('add-user-username');
+      if (!uEl) return;
+      const slug = full
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\s._-]/g, '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .join('.');
+      uEl.value = slug;
+      checkAddUsernameAvailability();
+    }
+    window.suggestUsernameFromFullName = suggestUsernameFromFullName;
+
+    function markUsernameManuallyEdited() {
+      _usernameManuallyEdited = true;
+    }
+    window.markUsernameManuallyEdited = markUsernameManuallyEdited;
+
+    function checkAddUsernameAvailability() {
+      const u = (document.getElementById('add-user-username')?.value || '').trim().toLowerCase();
+      const hint = document.getElementById('add-user-username-hint');
+      if (!hint) return;
+      if (!u) {
+        hint.textContent = 'Auto-suggested from full name; used to sign in.';
+        hint.style.color = 'var(--text-muted)';
+        return;
+      }
+      const exists = _cachedUsers.some(x => String(x.username || '').toLowerCase() === u);
+      if (exists) {
+        hint.textContent = `⚠️ Username '@${u}' already exists.`;
+        hint.style.color = '#EF4444';
+      } else {
+        hint.textContent = `✓ '@${u}' is available.`;
+        hint.style.color = '#10B981';
+      }
+    }
+    window.checkAddUsernameAvailability = checkAddUsernameAvailability;
+
+    function updateAddUserRolePreview() {
+      const roleSelect = document.getElementById('add-user-role');
+      const preview = document.getElementById('add-user-role-preview');
+      if (!roleSelect || !preview) return;
+      const currentRole = String(window.FleetLedger?.currentUser?.role || '').toLowerCase();
+      const isCallerOwner = currentRole === 'owner';
+      const ownerOpt = roleSelect.querySelector('option[value="Owner"]');
+      if (ownerOpt) {
+        ownerOpt.disabled = !isCallerOwner;
+        if (!isCallerOwner && roleSelect.value === 'Owner') {
+          roleSelect.value = 'FinanceOfficer';
+        }
+      }
+      const role = roleSelect.value;
+      const meta = ROLE_BADGE_MAP[role] || { label: role, desc: '' };
+      preview.innerHTML = `<strong>${meta.label}:</strong> ${meta.desc}`;
+    }
+    window.updateAddUserRolePreview = updateAddUserRolePreview;
+
     function showAddUserModal() {
+      _usernameManuallyEdited = false;
       document.getElementById('add-user-error').style.display = 'none';
       document.getElementById('add-user-form').reset();
+      const pEl = document.getElementById('add-user-password');
+      const cEl = document.getElementById('add-user-confirm-password');
+      if (pEl) pEl.type = 'password';
+      if (cEl) cEl.type = 'password';
+      updateAddUserRolePreview();
+      checkAddUsernameAvailability();
       validateUserPasswordInputs('add-user');
       document.getElementById('add-user-modal').style.display = 'flex';
+      setTimeout(() => document.getElementById('add-user-fullname')?.focus(), 40);
     }
 
     async function handleUserAdd(e) {
       e.preventDefault();
       const errEl = document.getElementById('add-user-error');
+      const submitBtn = document.getElementById('add-user-submit-btn');
+      errEl.style.display = 'none';
+
+      const username = document.getElementById('add-user-username').value.trim();
+      const fullName = document.getElementById('add-user-fullname').value.trim();
+      const email = document.getElementById('add-user-email').value.trim();
+      const phoneNumber = (document.getElementById('add-user-phone')?.value || '').trim();
+      const role = document.getElementById('add-user-role').value;
       const password = document.getElementById('add-user-password').value;
       const confirmPassword = document.getElementById('add-user-confirm-password').value;
+
+      if (_cachedUsers.some(u => String(u.username || '').toLowerCase() === username.toLowerCase())) {
+        errEl.textContent = `Username '${username}' already exists. Please choose another username.`;
+        errEl.style.display = 'block';
+        return;
+      }
+
       const policy = checkPasswordComplexity(password);
       if (!policy.valid) {
         errEl.textContent = policy.message;
@@ -139,15 +352,8 @@
         return;
       }
 
-      const payload = {
-        username: document.getElementById('add-user-username').value.trim(),
-        fullName: document.getElementById('add-user-fullname').value.trim(),
-        email: document.getElementById('add-user-email').value.trim(),
-        role: document.getElementById('add-user-role').value,
-        phoneNumber: "",
-        password,
-        confirmPassword
-      };
+      const payload = { username, fullName, email, role, phoneNumber, password, confirmPassword };
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Creating User...'; }
 
       try {
         const res = await fetch('/api/users', {
@@ -158,9 +364,9 @@
         const d = await res.json().catch(() => ({}));
         if (res.ok && d.success) {
           document.getElementById('add-user-modal').style.display = 'none';
-          loadUsers();
+          await loadUsers();
           if (window.FleetLedger && typeof window.FleetLedger.showToast === 'function') {
-            window.FleetLedger.showToast('User Created', d.message || 'User created successfully.', 'success');
+            window.FleetLedger.showToast(d.message || `User '${username}' created successfully.`, 'success');
           } else {
             alert(d.message);
           }
@@ -174,6 +380,8 @@
           errEl.textContent = 'Connection error: Please ensure the server is running and try again.';
           errEl.style.display = 'block';
         }
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Create System User'; }
       }
     }
 
@@ -186,10 +394,15 @@
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok || !d.success) {
-          alert(d.message || 'Unable to update user role.');
+          if (window.FleetLedger?.showToast) {
+            window.FleetLedger.showToast(d.message || 'Unable to update user role.', 'error');
+          } else {
+            alert(d.message || 'Unable to update user role.');
+          }
           loadUsers(); // reload to revert select
         } else if (window.FleetLedger && typeof window.FleetLedger.showToast === 'function') {
-          window.FleetLedger.showToast('Role Updated', d.message || 'User role updated successfully.', 'success');
+          window.FleetLedger.showToast(d.message || 'User role updated successfully.', 'success');
+          await loadUsers();
         }
       } catch (ex) {
         console.error(ex);

@@ -97,7 +97,6 @@ public class BankReconController(
         }
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("financial.reconcile")]
     [HttpPost("route-deposit")]
     public async Task<IActionResult> RouteDeposit([FromBody] RouteBankDepositDto dto)

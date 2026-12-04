@@ -69,6 +69,9 @@ public class Phase3FinancialUiCompletionTests
     [Fact]
     public void WorkstreamA_Controllers_EnforceOwnerAdminAuthorizationOnMutations()
     {
+        Assert.NotNull(typeof(AccountingController).GetCustomAttribute<AuthorizeAttribute>());
+        Assert.NotNull(typeof(ExpensesController).GetCustomAttribute<AuthorizeAttribute>());
+
         var acctMutations = new[]
         {
             nameof(AccountingController.PostJournal),
@@ -93,15 +96,27 @@ public class Phase3FinancialUiCompletionTests
         {
             var method = typeof(AccountingController).GetMethod(methodName);
             Assert.NotNull(method);
-            var attr = method!.GetCustomAttribute<AuthorizeAttribute>();
-            Assert.NotNull(attr);
-            Assert.Equal("Owner,Admin", attr!.Roles);
+            var perm = method!.GetCustomAttribute<FleetLedger.Web.Security.RequirePermissionAttribute>();
+            Assert.NotNull(perm);
+            Assert.Contains("accounting.manage", perm!.PermissionKeys);
         }
 
-        var expRecord = typeof(ExpensesController).GetMethod(nameof(ExpensesController.RecordExpense))!.GetCustomAttribute<AuthorizeAttribute>();
-        var expRev = typeof(ExpensesController).GetMethod(nameof(ExpensesController.ReverseWithMode))!.GetCustomAttribute<AuthorizeAttribute>();
-        Assert.Equal("Owner,Admin", expRecord?.Roles);
-        Assert.Equal("Owner,Admin", expRev?.Roles);
+        var expRecord = typeof(ExpensesController).GetMethod(nameof(ExpensesController.RecordExpense))!
+            .GetCustomAttribute<FleetLedger.Web.Security.RequirePermissionAttribute>();
+        var expRev = typeof(ExpensesController).GetMethod(nameof(ExpensesController.ReverseWithMode))!
+            .GetCustomAttribute<FleetLedger.Web.Security.RequirePermissionAttribute>();
+        Assert.NotNull(expRecord);
+        Assert.Contains("financial.expense", expRecord!.PermissionKeys);
+        Assert.NotNull(expRev);
+        Assert.Contains("financial.void_expense", expRev!.PermissionKeys);
+
+        // Owner, Admin, and FinanceOfficer (accountant) hold accounting.manage; read-only/ops roles do not
+        Assert.True(FleetLedger.Application.Common.RolePermissions.HasPermission("Owner", "accounting.manage"));
+        Assert.True(FleetLedger.Application.Common.RolePermissions.HasPermission("Admin", "accounting.manage"));
+        Assert.True(FleetLedger.Application.Common.RolePermissions.HasPermission("FinanceOfficer", "accounting.manage"));
+        Assert.False(FleetLedger.Application.Common.RolePermissions.HasPermission("OperationsOfficer", "accounting.manage"));
+        Assert.False(FleetLedger.Application.Common.RolePermissions.HasPermission("Auditor", "accounting.manage"));
+        Assert.False(FleetLedger.Application.Common.RolePermissions.HasPermission("Viewer", "accounting.manage"));
     }
 
     [Fact]

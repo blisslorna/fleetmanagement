@@ -31,7 +31,6 @@ public class LookupsController(IFleetLookupService lookupService) : ControllerBa
     }
 
     [HttpPost]
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("fleet.manage", "admin.settings")]
     public async Task<IActionResult> Create([FromBody] CreateFleetLookupItemDto dto)
     {
@@ -44,7 +43,6 @@ public class LookupsController(IFleetLookupService lookupService) : ControllerBa
     }
 
     [HttpPut("{id}")]
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("fleet.manage", "admin.settings")]
     public async Task<IActionResult> Update(int id, [FromBody] UpdateFleetLookupItemDto dto)
     {
@@ -60,7 +58,6 @@ public class LookupsController(IFleetLookupService lookupService) : ControllerBa
     }
 
     [HttpPost("{id}/toggle-status")]
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("fleet.manage", "admin.settings")]
     public async Task<IActionResult> ToggleStatus(int id)
     {
@@ -73,7 +70,6 @@ public class LookupsController(IFleetLookupService lookupService) : ControllerBa
     }
 
     [HttpDelete("{id}")]
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("fleet.manage", "admin.settings")]
     public async Task<IActionResult> Delete(int id)
     {

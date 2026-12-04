@@ -1,23 +1,65 @@
         <!-- System Users View -->
         <section id="view-users" class="view-panel" style="display: none;">
-          <div class="view-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
-            <h2>System Users</h2>
-            <button id="btn-add-user" class="btn btn-primary" data-perm-any="admin.users" onclick="showAddUserModal()">+ Add User</button>
+          <div class="view-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
+            <div>
+              <h2 style="margin:0;">System Users</h2>
+              <div style="font-size:0.84rem; color:var(--text-muted); margin-top:3px;">
+                Administration &bull; Provision staff accounts, assign role templates, and enforce credential security
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" onclick="FleetLedger.navigateTo('roles')" data-perm-any="admin.roles_view,admin.roles">🛡️ Role Permissions</button>
+              <button id="btn-add-user" class="btn btn-primary" data-perm-any="admin.users" onclick="showAddUserModal()">+ Add System User</button>
+            </div>
+          </div>
+
+          <!-- Users Summary & Filter Bar -->
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:16px;">
+            <div class="card-section" style="padding:12px 16px; margin:0; border-left:3px solid #3B82F6;">
+              <div style="font-size:0.75rem; color:var(--text-muted);">Total Accounts</div>
+              <div id="users-stat-total" style="font-size:1.35rem; font-weight:700; color:var(--text-primary);">0</div>
+            </div>
+            <div class="card-section" style="padding:12px 16px; margin:0; border-left:3px solid #10B981;">
+              <div style="font-size:0.75rem; color:var(--text-muted);">Owner &amp; Finance</div>
+              <div id="users-stat-privileged" style="font-size:1.35rem; font-weight:700; color:var(--text-primary);">0</div>
+            </div>
+            <div class="card-section" style="padding:12px 16px; margin:0; border-left:3px solid #8B5CF6;">
+              <div style="font-size:0.75rem; color:var(--text-muted);">Operations, Fleet &amp; Audit</div>
+              <div id="users-stat-ops" style="font-size:1.35rem; font-weight:700; color:var(--text-primary);">0</div>
+            </div>
+          </div>
+
+          <div class="card-section" style="padding:12px 16px; margin-bottom:14px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1;">
+              <input type="text" id="users-search-input" class="form-control" placeholder="Search by username, name, email or phone..." oninput="renderUsersTable()" style="max-width:300px; padding:6px 10px; font-size:0.84rem;" />
+              <select id="users-role-filter" class="form-control" onchange="renderUsersTable()" style="max-width:200px; padding:6px 10px; font-size:0.84rem;">
+                <option value="">All Roles</option>
+                <option value="Owner">👑 Owner</option>
+                <option value="FinanceOfficer">💼 Finance Officer</option>
+                <option value="FleetManager">🚗 Fleet Manager</option>
+                <option value="OperationsOfficer">📋 Operations Officer</option>
+                <option value="Auditor">🔍 Auditor</option>
+                <option value="Admin">Admin (Legacy)</option>
+                <option value="Viewer">Viewer (Legacy)</option>
+              </select>
+              <button type="button" class="btn btn-secondary" onclick="document.getElementById('users-search-input').value=''; document.getElementById('users-role-filter').value=''; renderUsersTable();" style="font-size:0.8rem; padding:6px 10px;">Clear</button>
+            </div>
+            <span id="users-showing-count" style="font-size:0.8rem; color:var(--text-muted);">Loading...</span>
           </div>
 
           <div class="table-responsive table-card">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Username</th>
-                  <th>Full Name</th>
-                  <th>Email</th>
-                  <th>Role</th>
+                  <th>User</th>
+                  <th>Contact</th>
+                  <th>Role &amp; Access</th>
+                  <th>Last Login</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody id="users-tbody">
-                <!-- Populated via JS -->
+                <tr><td colspan="5" style="text-align:center; padding:18px; color:var(--text-muted);">Loading system users...</td></tr>
               </tbody>
             </table>
           </div>
@@ -277,7 +319,7 @@
               <div id="vd-tab-drivers" class="tab-content">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
                   <h4 id="vd-current-driver-heading" style="margin:0; font-size:0.95rem; color:var(--text-primary);">Current Active Driver</h4>
-                  <button type="button" id="btn-toggle-inline-assign" class="btn btn-primary" style="padding:6px 14px; font-size:0.85rem;" onclick="FleetLedger.toggleInlineAssignmentForm()">
+                  <button type="button" id="btn-toggle-inline-assign" class="btn btn-primary" data-perm-any="fleet.shifts" style="padding:6px 14px; font-size:0.85rem;" onclick="FleetLedger.toggleInlineAssignmentForm()">
                     + Assign Driver
                   </button>
                 </div>
@@ -366,7 +408,7 @@
                     <h4 style="margin:0; font-size:0.95rem; color:var(--text-primary);">Vehicle Operating Expenses</h4>
                     <p style="margin:2px 0 0 0; font-size:0.8rem; color:var(--text-muted);">Expenses recorded here are automatically synced to Financial Management &rarr; Operating Expenses.</p>
                   </div>
-                  <button type="button" class="btn btn-primary" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openExpenseModal(FleetLedger.currentVehicleDetailId)">
+                  <button type="button" class="btn btn-primary" data-perm-any="financial.expense" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openExpenseModal(FleetLedger.currentVehicleDetailId)">
                     + Record Expense
                   </button>
                 </div>
@@ -394,7 +436,7 @@
                     <h4 style="margin:0; font-size:0.95rem; color:var(--text-primary);">Vehicle Maintenance &amp; Service Logs</h4>
                     <p style="margin:2px 0 0 0; font-size:0.8rem; color:var(--text-muted);">Service records and linked maintenance expenses for this vehicle.</p>
                   </div>
-                  <button type="button" class="btn btn-primary" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openMaintenanceModal(FleetLedger.currentVehicleDetailId)">
+                  <button type="button" class="btn btn-primary" data-perm-any="financial.maintenance" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openMaintenanceModal(FleetLedger.currentVehicleDetailId)">
                     + Log Service
                   </button>
                 </div>
@@ -431,7 +473,7 @@
                   </div>
                   <div style="display:flex; gap:8px; align-items:center;">
                     <input type="text" id="vd-doc-search-input" class="form-control" style="width:160px; padding:5px 10px; font-size:0.82rem;" placeholder="Search cert / name..." oninput="FleetLedger.searchVehicleDocuments(this.value)">
-                    <button type="button" class="btn btn-primary" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openAddDocumentForCurrentVehicle()">
+                    <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,drivers.manage" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openAddDocumentForCurrentVehicle()">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                       + Add Document
                     </button>
@@ -584,7 +626,7 @@
                 </div>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin:18px 0 8px;">
                   <h3 style="margin:0; font-size:1rem;">Route Assignment History</h3>
-                  <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openAssignDriverRouteModal()">+ Assign Route</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-perm-any="drivers.manage" onclick="FleetLedger.openAssignDriverRouteModal()">+ Assign Route</button>
                 </div>
                 <div class="table-responsive">
                   <table class="data-table mobile-cards">
@@ -630,7 +672,7 @@
                     <h4 style="margin: 0 0 4px 0; font-size: 1.1rem; color: var(--text-main);">Recognized Depositor Aliases</h4>
                     <p style="margin: 0; font-size: 0.9rem; color: var(--text-muted);">Bank and M-Pesa statement depositor variations registered exclusively to this driver for automatic reconciliation.</p>
                   </div>
-                  <button type="button" class="btn btn-primary" onclick="FleetLedger.openNewAliasModal()" style="display:inline-flex; align-items:center; gap:6px;">
+                  <button type="button" class="btn btn-primary" data-perm-any="drivers.manage" onclick="FleetLedger.openNewAliasModal()" style="display:inline-flex; align-items:center; gap:6px;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                     Add Alias
                   </button>
@@ -657,7 +699,7 @@
                     <h4 style="margin: 0 0 4px 0; font-size: 1.1rem; color: var(--text-main);">Driver Documents</h4>
                     <p style="margin: 0; font-size: 0.9rem; color: var(--text-muted);">Manage driver licenses, badges, and clearance certificates.</p>
                   </div>
-                  <button class="btn btn-primary" onclick="FleetLedger.openComplianceModal()">
+                  <button class="btn btn-primary" data-perm-any="drivers.manage" onclick="FleetLedger.openComplianceModal()">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                     Add Document
                   </button>
@@ -747,7 +789,7 @@
                     <span class="badge badge-danger" id="dd-inc-unresolved">Unresolved: 0</span>
                     <span class="badge badge-warning" id="dd-inc-points">Points Deducted: 0</span>
                   </div>
-                  <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openLogDriverIncidentModal()">+ Log Incident</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-perm-any="drivers.manage" onclick="FleetLedger.openLogDriverIncidentModal()">+ Log Incident</button>
                 </div>
                 <div class="table-responsive">
                   <table class="data-table mobile-cards">
@@ -851,10 +893,10 @@
                     <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-holiday-btn" onclick="FleetLedger.setRosterFilter('holiday')" style="padding:4px 10px; font-size:0.75rem;">🟡 Holiday</button>
                     <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-unscheduled-btn" onclick="FleetLedger.setRosterFilter('unscheduled')" style="padding:4px 10px; font-size:0.75rem;">⚪ Unscheduled</button>
                   </div>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openPublicHolidaysModal()" style="display:inline-flex; align-items:center; gap:5px; font-size:0.8rem; padding:6px 10px;">
+                  <button type="button" class="btn btn-secondary btn-sm" data-perm-any="fleet.shifts,fleet.manage" onclick="FleetLedger.openPublicHolidaysModal()" style="display:inline-flex; align-items:center; gap:5px; font-size:0.8rem; padding:6px 10px;">
                     📅 Public Holidays
                   </button>
-                  <button type="button" id="shifts-add-btn" class="btn btn-primary btn-sm" onclick="FleetLedger.openAddShiftModal()" style="display:inline-flex; align-items:center; gap:5px; font-size:0.8rem; padding:6px 12px;">
+                  <button type="button" id="shifts-add-btn" class="btn btn-primary btn-sm" data-perm-any="fleet.shifts" onclick="FleetLedger.openAddShiftModal()" style="display:inline-flex; align-items:center; gap:5px; font-size:0.8rem; padding:6px 12px;">
                     <span>+</span> Schedule Shift
                   </button>
                 </div>
@@ -951,7 +993,7 @@
                     <div style="font-size:0.75rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted); font-weight:600;">Routine Rest Day</div>
                     <div id="dh-routine-day-label" style="font-size:1.05rem; font-weight:700; color:#8B5CF6;">None (Not Set)</div>
                   </div>
-                  <button type="button" id="btn-edit-routine-day" class="btn btn-secondary" onclick="FleetLedger.openSetRoutineDayOffModal()" style="font-size:0.82rem; padding:6px 12px; display:inline-flex; align-items:center; gap:6px;">
+                  <button type="button" id="btn-edit-routine-day" class="btn btn-secondary" data-perm-any="fleet.shifts" onclick="FleetLedger.openSetRoutineDayOffModal()" style="font-size:0.82rem; padding:6px 12px; display:inline-flex; align-items:center; gap:6px;">
                     ⚙️ Set / Change
                   </button>
                 </div>
@@ -1097,7 +1139,7 @@
                 </div>
               </div>
               <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary" onclick="FleetLedger.openVehicleOccurrenceModal()" style="background:#F59E0B; border-color:#F59E0B; color:#000; font-weight:700;">
+                <button type="button" class="btn btn-primary" data-perm-any="fleet.shifts,fleet.manage" onclick="FleetLedger.openVehicleOccurrenceModal()" style="background:#F59E0B; border-color:#F59E0B; color:#000; font-weight:700;">
                   + Log Vehicle Downtime / Servicing
                 </button>
               </div>
@@ -1181,7 +1223,7 @@
                 &#9664; Back to Vehicle Downtime &amp; Occurrences
               </button>
               <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                <button type="button" id="btn-voc-log-maintenance" class="btn btn-primary" style="font-weight:600; display:inline-flex; align-items:center; gap:6px;">
+                <button type="button" id="btn-voc-log-maintenance" class="btn btn-primary" data-perm-any="financial.maintenance" style="font-weight:600; display:inline-flex; align-items:center; gap:6px;">
                   🔧 + Log Repair / Service Cost
                 </button>
                 <button type="button" id="btn-voc-view-vehicle" class="btn btn-secondary" style="font-weight:600;">
@@ -1190,7 +1232,7 @@
                 <button type="button" id="btn-voc-view-driver" class="btn btn-secondary" style="font-weight:600; display:none;">
                   📅 View Driver Timetable
                 </button>
-                <button type="button" id="btn-voc-restore-all" class="btn btn-primary" style="background:#10B981; border-color:#10B981; color:#fff; font-weight:700;">
+                <button type="button" id="btn-voc-restore-all" class="btn btn-primary" data-perm-any="fleet.shifts,fleet.manage" style="background:#10B981; border-color:#10B981; color:#fff; font-weight:700;">
                   ✓ Restore Entire Incident to Service
                 </button>
               </div>
@@ -1290,7 +1332,7 @@
                 </div>
                 <div style="display:flex; align-items:center; gap:10px;">
                   <span id="voc-detail-maint-total-badge" class="badge badge-warning" style="font-size:0.8rem; padding:4px 10px;">Repair Cost: KES 0.00</span>
-                  <button type="button" id="btn-voc-log-maintenance-card" class="btn btn-primary btn-sm" style="font-weight:600;">
+                  <button type="button" id="btn-voc-log-maintenance-card" class="btn btn-primary btn-sm" data-perm-any="financial.maintenance" style="font-weight:600;">
                     + Log Repair / Service Cost
                   </button>
                 </div>
@@ -1323,7 +1365,7 @@
             <div class="card-header">
               <h2 class="card-title">Fleet Operating Routes</h2>
               <div class="card-actions">
-                <button class="btn btn-primary" onclick="FleetLedger.openNewRouteModal()">+ Add Route</button>
+                <button class="btn btn-primary" data-perm-any="fleet.manage" onclick="FleetLedger.openNewRouteModal()">+ Add Route</button>
               </div>
             </div>
             <div class="table-responsive">
@@ -1415,7 +1457,7 @@
                     <button type="button" class="btn btn-secondary" onclick="FleetLedger.toggleActionsMenu('remit-more-menu', event)" style="font-size:0.8rem; padding:6px 10px;">••• Actions</button>
                     <div id="remit-more-menu" class="dropdown-menu" style="display:none; position:absolute; right:0; top:100%; margin-top:4px; background:var(--bg-card); border:1px solid var(--border-color); border-radius:var(--radius-sm); box-shadow:var(--shadow-modal); min-width:180px; z-index:30; padding:4px 0;">
                       <button type="button" onclick="document.getElementById('remit-more-menu').style.display='none'; FleetLedger.exportRemittancesCsv();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">📥 Export CSV</button>
-                      <button type="button" onclick="document.getElementById('remit-more-menu').style.display='none'; FleetLedger.rebuildAllocationsCache();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">🔄 Recalculate Balances</button>
+                      <button type="button" data-perm-any="financial.remittance" onclick="document.getElementById('remit-more-menu').style.display='none'; FleetLedger.rebuildAllocationsCache();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">🔄 Recalculate Balances</button>
                     </div>
                   </div>
                 </div>
@@ -1507,15 +1549,15 @@
                   <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('month')" style="font-size:0.78rem; padding:5px 8px;">This Month</button>
                   <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('all')" style="font-size:0.78rem; padding:5px 8px;">All</button>
                   <input type="search" id="recon-search-filter" name="fleet_recon_search_filter" class="form-control" style="width:160px;" placeholder="Search depositor / ref..." autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="FleetLedger.debounceBankSearch()">
-                  <button type="button" class="btn btn-primary" onclick="FleetLedger.openManualReceiptModal()" style="font-size:0.8rem; padding:6px 10px;">+ Record Cash / M-Pesa</button>
+                  <button type="button" class="btn btn-primary" data-perm-any="financial.reconcile,financial.remittance" onclick="FleetLedger.openManualReceiptModal()" style="font-size:0.8rem; padding:6px 10px;">+ Record Cash / M-Pesa</button>
 
                   <!-- Compact Secondary Actions Dropdown -->
                   <div style="position:relative; display:inline-block;">
                     <button type="button" class="btn btn-secondary" onclick="FleetLedger.toggleActionsMenu('bank-more-menu', event)" style="font-size:0.8rem; padding:5px 10px;">••• Actions</button>
                     <div id="bank-more-menu" class="dropdown-menu" style="display:none; position:absolute; right:0; top:100%; margin-top:4px; background:var(--bg-card); border:1px solid var(--border-color); border-radius:var(--radius-sm); box-shadow:var(--shadow-modal); min-width:190px; z-index:30; padding:4px 0;">
                       <button type="button" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.exportReconCsv();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">📥 Export Statements CSV</button>
-                      <button type="button" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.openSimulateBankPaymentModal();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">⚡ Test Bank API Payment</button>
-                      <button type="button" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.openBankApiSetupModal();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">🔌 API Setup &amp; Webhook</button>
+                      <button type="button" data-perm-any="financial.reconcile" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.openSimulateBankPaymentModal();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">⚡ Test Bank API Payment</button>
+                      <button type="button" data-perm-any="financial.reconcile" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.openBankApiSetupModal();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">🔌 API Setup &amp; Webhook</button>
                     </div>
                   </div>
                 </div>
@@ -1560,7 +1602,7 @@
             <div class="card-header">
               <h2 class="card-title">Operating Expenses</h2>
               <div class="card-actions">
-                <button class="btn btn-primary" onclick="FleetLedger.openExpenseModal()">+ Record Expense</button>
+                <button class="btn btn-primary" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal()">+ Record Expense</button>
               </div>
             </div>
             <div class="table-responsive">
@@ -1591,7 +1633,7 @@
             <div class="card-header">
               <h2 class="card-title">Vehicle Maintenance & Logs</h2>
               <div class="card-actions">
-                <button class="btn btn-primary" onclick="FleetLedger.openMaintenanceModal()">+ Log Service</button>
+                <button class="btn btn-primary" data-perm-any="financial.maintenance" onclick="FleetLedger.openMaintenanceModal()">+ Log Service</button>
               </div>
             </div>
             <div class="table-responsive">
@@ -1662,7 +1704,7 @@
                 <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReportPreset('month')" style="font-size:0.78rem; padding:5px 8px;">This Month</button>
                 <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReportPreset('all')" style="font-size:0.78rem; padding:5px 8px;">All</button>
                 <button class="btn btn-secondary" onclick="window.print()">🖨️ Print / PDF</button>
-                <button class="btn btn-secondary" onclick="FleetLedger.exportReportCsv()">📥 Export CSV</button>
+                <button class="btn btn-secondary" data-perm-any="financial.export_reports" onclick="FleetLedger.exportReportCsv()">📥 Export CSV</button>
               </div>
             </div>
             <div class="table-responsive">
@@ -2188,37 +2230,110 @@
             </div>
           </div>
 
-          <!-- Role Templates Summary Cards -->
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:20px;">
-            <div class="card-section" style="padding:16px; margin:0; border-top:3px solid #10B981;">
-              <h4 style="margin:0 0 6px 0; color:var(--text-primary);">👑 Owner</h4>
-              <p style="font-size:0.8rem; color:var(--text-muted); margin:0;">Superuser. Full access to all 5 parents, all actions, sole delegator, final financial approver.</p>
-            </div>
-            <div class="card-section" style="padding:16px; margin:0; border-top:3px solid #3B82F6;">
-              <h4 style="margin:0 0 6px 0; color:var(--text-primary);">💼 Finance Officer</h4>
-              <p style="font-size:0.8rem; color:var(--text-muted); margin:0;">Full financial management (Remittances, Bank, Allocations, Expenses, Refunds). Requires Owner approval for $\ge$ 50k reversals.</p>
-            </div>
-            <div class="card-section" style="padding:16px; margin:0; border-top:3px solid #8B5CF6;">
-              <h4 style="margin:0 0 6px 0; color:var(--text-primary);">🚗 Fleet Manager</h4>
-              <p style="font-size:0.8rem; color:var(--text-muted); margin:0;">Full control of Drivers and Fleet (Vehicles, Assignments, Routes). Read-only for remittances.</p>
-            </div>
-            <div class="card-section" style="padding:16px; margin:0; border-top:3px solid #F59E0B;">
-              <h4 style="margin:0 0 6px 0; color:var(--text-primary);">📋 Operations Officer</h4>
-              <p style="font-size:0.8rem; color:var(--text-muted); margin:0;">Day-to-day operations (Log shifts, driver handover, record daily receipts). Zero reversal authority.</p>
-            </div>
-            <div class="card-section" style="padding:16px; margin:0; border-top:3px solid #64748B;">
-              <h4 style="margin:0 0 6px 0; color:var(--text-primary);">🔍 Auditor</h4>
-              <p style="font-size:0.8rem; color:var(--text-muted); margin:0;">Strictly read-only inspection and CSV export across all modules. Mutation endpoints return 403 Forbidden.</p>
+          <!-- Clickable Role Selector Cards -->
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <span style="font-size:0.84rem; color:var(--text-muted); font-weight:600;">
+              👆 Click any role below to view and manage all its permissions (ticked = granted):
+            </span>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <button type="button" id="btn-role-mode-single" class="btn btn-primary" onclick="FleetLedger.setRolesViewMode('single')" style="font-size:0.78rem; padding:5px 12px;">
+                ☑️ By Role Checklist
+              </button>
+              <button type="button" id="btn-role-mode-matrix" class="btn btn-secondary" onclick="FleetLedger.setRolesViewMode('matrix')" style="font-size:0.78rem; padding:5px 12px;">
+                📊 Compare All Roles
+              </button>
             </div>
           </div>
 
-          <!-- Full Action Matrix Table -->
-          <div class="card-section">
+          <div id="roles-selector-cards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(195px, 1fr)); gap:12px; margin-bottom:14px;">
+            <div class="card-section role-selector-card" data-role-card="Owner" onclick="FleetLedger.selectRolePermissionCard('Owner')" style="padding:14px; margin:0; border-top:3px solid #10B981; cursor:pointer; transition:all 0.15s ease;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                <h4 style="margin:0; color:var(--text-primary); font-size:0.95rem;">👑 Owner</h4>
+                <span class="badge badge-success" data-role-count="Owner" style="font-size:0.68rem;">All</span>
+              </div>
+              <p style="font-size:0.78rem; color:var(--text-muted); margin:0;">Superuser. Full access across every module, sole delegator, final financial approver.</p>
+            </div>
+            <div class="card-section role-selector-card" data-role-card="FinanceOfficer" onclick="FleetLedger.selectRolePermissionCard('FinanceOfficer')" style="padding:14px; margin:0; border-top:3px solid #3B82F6; cursor:pointer; transition:all 0.15s ease;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                <h4 style="margin:0; color:var(--text-primary); font-size:0.95rem;">💼 Finance Officer</h4>
+                <span class="badge badge-info" data-role-count="FinanceOfficer" style="font-size:0.68rem;">...</span>
+              </div>
+              <p style="font-size:0.78rem; color:var(--text-muted); margin:0;">Full financial management (Remittances, Bank, Allocations, Expenses, Refunds). Requires Owner approval for ≥ 50k reversals.</p>
+            </div>
+            <div class="card-section role-selector-card" data-role-card="FleetManager" onclick="FleetLedger.selectRolePermissionCard('FleetManager')" style="padding:14px; margin:0; border-top:3px solid #8B5CF6; cursor:pointer; transition:all 0.15s ease;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                <h4 style="margin:0; color:var(--text-primary); font-size:0.95rem;">🚗 Fleet Manager</h4>
+                <span class="badge badge-info" data-role-count="FleetManager" style="font-size:0.68rem;">...</span>
+              </div>
+              <p style="font-size:0.78rem; color:var(--text-muted); margin:0;">Full control of Drivers and Fleet (Vehicles, Assignments, Routes). Read-only for remittances.</p>
+            </div>
+            <div class="card-section role-selector-card" data-role-card="OperationsOfficer" onclick="FleetLedger.selectRolePermissionCard('OperationsOfficer')" style="padding:14px; margin:0; border-top:3px solid #F59E0B; cursor:pointer; transition:all 0.15s ease;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                <h4 style="margin:0; color:var(--text-primary); font-size:0.95rem;">📋 Operations Officer</h4>
+                <span class="badge badge-info" data-role-count="OperationsOfficer" style="font-size:0.68rem;">...</span>
+              </div>
+              <p style="font-size:0.78rem; color:var(--text-muted); margin:0;">Day-to-day operations (Log shifts, driver handover, record daily receipts). Zero reversal authority.</p>
+            </div>
+            <div class="card-section role-selector-card" data-role-card="Auditor" onclick="FleetLedger.selectRolePermissionCard('Auditor')" style="padding:14px; margin:0; border-top:3px solid #64748B; cursor:pointer; transition:all 0.15s ease;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                <h4 style="margin:0; color:var(--text-primary); font-size:0.95rem;">🔍 Auditor</h4>
+                <span class="badge badge-info" data-role-count="Auditor" style="font-size:0.68rem;">...</span>
+              </div>
+              <p style="font-size:0.78rem; color:var(--text-muted); margin:0;">Strictly read-only inspection and CSV export across all modules. Mutation endpoints return 403 Forbidden.</p>
+            </div>
+          </div>
+
+          <!-- Legacy Role Quick Selector Strip -->
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:18px; padding:8px 12px; border-radius:6px; background:rgba(148,163,184,0.08); border:1px solid var(--border-color);">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span style="font-size:0.76rem; color:var(--text-muted); font-weight:600;">Legacy Roles:</span>
+              <button type="button" class="btn btn-secondary role-selector-card" data-role-card="Admin" onclick="FleetLedger.selectRolePermissionCard('Admin')" style="font-size:0.75rem; padding:4px 10px;">
+                Admin (Legacy) <span class="badge badge-secondary" data-role-count="Admin" style="margin-left:4px; font-size:0.66rem;">...</span>
+              </button>
+              <button type="button" class="btn btn-secondary role-selector-card" data-role-card="Viewer" onclick="FleetLedger.selectRolePermissionCard('Viewer')" style="font-size:0.75rem; padding:4px 10px;">
+                Viewer (Legacy) <span class="badge badge-secondary" data-role-count="Viewer" style="margin-left:4px; font-size:0.66rem;">...</span>
+              </button>
+            </div>
+            <span id="roles-unsaved-badge" class="badge badge-warning" style="display:none; font-size:0.74rem;">Unsaved changes — click Save Permission Changes</span>
+          </div>
+
+          <!-- Mode 1: Single-Role Checklist Inspector (Default) -->
+          <div id="roles-by-role-panel" class="card-section">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <h2 id="selected-role-perm-title" class="card-title" style="margin:0;">💼 Finance Officer Permissions</h2>
+                  <span id="selected-role-perm-summary" class="badge badge-success" style="font-size:0.74rem;">Loading...</span>
+                </div>
+                <div id="selected-role-perm-subtitle" style="font-size:0.78rem; color:var(--text-muted); margin-top:3px;">
+                  Ticked permissions are granted to this role. Security-locked permissions (Owner Only) cannot be delegated.
+                </div>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <input type="text" id="role-perm-search" class="form-control" placeholder="Search permissions..." oninput="FleetLedger.renderSelectedRoleChecklist()" style="width:190px; padding:5px 10px; font-size:0.8rem;" />
+                <select id="role-perm-filter" class="form-control" onchange="FleetLedger.renderSelectedRoleChecklist()" style="width:145px; padding:5px 8px; font-size:0.8rem;">
+                  <option value="all">Show: All</option>
+                  <option value="granted">Ticked Only</option>
+                  <option value="denied">Unticked Only</option>
+                </select>
+              </div>
+            </div>
+            <div id="role-checklist-modules-container" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(310px, 1fr)); gap:14px; padding-top:8px;">
+              <div style="color:var(--text-muted); font-size:0.84rem;">Loading role permissions...</div>
+            </div>
+          </div>
+
+          <!-- Mode 2: Full Comparison Matrix Table -->
+          <div id="roles-all-matrix-panel" class="card-section" style="display:none;">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <h2 class="card-title" style="margin:0;">Detailed Permission Boundaries</h2>
-                <span style="font-size:0.78rem; color:var(--text-muted);">Toggle any role checkbox below and click <strong>Save Permission Changes</strong> to apply immediately across the system.</span>
+                <h2 class="card-title" style="margin:0;">Detailed Permission Boundaries (All Roles)</h2>
+                <span style="font-size:0.78rem; color:var(--text-muted);">Compare permissions across roles side-by-side. Toggle any editable checkbox and click <strong>Save Permission Changes</strong>.</span>
               </div>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--text-secondary); cursor:pointer; user-select:none;">
+                <input type="checkbox" id="roles-show-legacy-toggle" onchange="FleetLedger.renderRolesComparisonMatrix()" style="width:15px; height:15px;" />
+                Show Legacy Roles (Admin / Viewer)
+              </label>
             </div>
             <div class="table-responsive">
               <table class="data-table">
@@ -2231,31 +2346,12 @@
                     <th style="text-align:center;">Fleet Manager</th>
                     <th style="text-align:center;">Operations</th>
                     <th style="text-align:center;">Auditor</th>
-                    <th style="text-align:center;">Admin (Legacy)</th>
-                    <th style="text-align:center;">Viewer (Legacy)</th>
+                    <th class="legacy-role-col" style="text-align:center; display:none;">Admin (Legacy)</th>
+                    <th class="legacy-role-col" style="text-align:center; display:none;">Viewer (Legacy)</th>
                   </tr>
                 </thead>
                 <tbody id="roles-permissions-matrix-tbody">
-                  <tr><td>Dashboard</td><td>View KPIs &amp; Alerts</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-                  <tr><td>Drivers</td><td>View Profiles &amp; History</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-                  <tr><td>Drivers</td><td>Create / Edit / Status</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
-                  <tr><td>Fleet</td><td>View Vehicles &amp; Routes</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-                  <tr><td>Fleet</td><td>Create / Edit / Status</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
-                  <tr><td>Fleet</td><td>Assign / Handover Shift</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
-                  <tr><td>Financial</td><td>Maintenance &amp; Repairs</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
-                  <tr><td>Financial</td><td>View Remittances &amp; Banking</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-                  <tr><td>Financial</td><td>Record Daily Remittance</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
-                  <tr><td>Financial</td><td>Import &amp; Reconcile Bank</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
-                  <tr><td>Financial</td><td>Create Operating Expense</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
-                  <tr><td>Financial</td><td>Reverse Expense (Full or Partial &lt; 50k)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-                  <tr><td>Financial</td><td>Reverse Allocation / Receipt (&lt; 50k)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-                  <tr><td>Financial</td><td>Initiate High-Risk Reversal (&ge; 50k)</td><td align="center">✅</td><td align="center">✅ (Queued)</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-                  <tr><td>Financial</td><td>Approve High-Risk Reversal (&ge; 50k)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-                  <tr><td>Financial</td><td>Export Financial Reports</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-                  <tr><td>Administration</td><td>User Management (Create/Edit)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅ (non-Owner)</td><td align="center">❌</td></tr>
-                  <tr><td>Administration</td><td>Role &amp; Permission Delegation</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-                  <tr><td>Administration</td><td>View / Export Audit Trail</td><td align="center">✅</td><td align="center">✅ (View)</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-                  <tr><td>Administration</td><td>Server Backups &amp; Snapshots</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
+                  <tr><td colspan="9" style="text-align:center; padding:18px; color:var(--text-muted);">Loading permission boundaries...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -2274,7 +2370,7 @@
                 Drivers &bull; Configure required compliance certifications, driving licenses, PSV badges, and renewal alerts
               </div>
             </div>
-            <button type="button" class="btn btn-primary" onclick="FleetLedger.openAddLookupModal('DriverDocumentType', 'Driver Document Type')">
+            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('DriverDocumentType', 'Driver Document Type')">
               <span>+</span> Add Document Type
             </button>
           </div>
@@ -2308,7 +2404,7 @@
                 Drivers &bull; Configure shift hours, indicative target splits, and operational roster designations
               </div>
             </div>
-            <button type="button" class="btn btn-primary" onclick="FleetLedger.openAddLookupModal('ShiftType', 'Shift Type')">
+            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('ShiftType', 'Shift Type')">
               <span>+</span> Add Shift Type
             </button>
           </div>
@@ -2386,7 +2482,7 @@
                     <div style="font-size:0.75rem; color:var(--text-muted);">Applies automatically on the same month &amp; day every year</div>
                   </div>
                 </label>
-                <button type="submit" class="btn btn-primary" style="width:100%; justify-content:center; padding:10px;">+ Add Public Holiday</button>
+                <button type="submit" class="btn btn-primary" data-perm-any="fleet.shifts,fleet.manage" style="width:100%; justify-content:center; padding:10px;">+ Add Public Holiday</button>
               </form>
               <div style="margin-top:14px; padding:10px 12px; border-radius:8px; background:rgba(245, 158, 11, 0.12); border:1px solid rgba(245, 158, 11, 0.35); font-size:0.8rem; color:#B45309;">
                 <strong>Target Exemption Rule:</strong> Adding a holiday updates existing remittances on that date to <strong>KES 0 (Exempted)</strong> while preserving driver shift attendance.
@@ -2426,7 +2522,7 @@
                 Fleet &bull; Manage statutory vehicle regulatory items, insurance policies, and annual NTSA inspection categories
               </div>
             </div>
-            <button type="button" class="btn btn-primary" onclick="FleetLedger.openAddLookupModal('VehicleDocumentType', 'Vehicle Document Type')">
+            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('VehicleDocumentType', 'Vehicle Document Type')">
               <span>+</span> Add Document Type
             </button>
           </div>
@@ -2460,7 +2556,7 @@
                 Fleet &bull; Configure vehicle downtime and grounding classifications (breakdowns, workshop servicing, impounds, inspections)
               </div>
             </div>
-            <button type="button" class="btn btn-primary" onclick="FleetLedger.openAddLookupModal('VehicleOccurrenceType', 'Vehicle Occurrence Type')">
+            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('VehicleOccurrenceType', 'Vehicle Occurrence Type')">
               <span>+</span> Add Occurrence Type
             </button>
           </div>
@@ -2494,7 +2590,7 @@
                 Financial Management &bull; Configure cost categories for direct vehicle operations and general fleet overheads
               </div>
             </div>
-            <button type="button" class="btn btn-primary" onclick="FleetLedger.openAddLookupModal('ExpenseCategory', 'Expense Category')">
+            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('ExpenseCategory', 'Expense Category')">
               <span>+</span> Add Expense Category
             </button>
           </div>
@@ -2528,7 +2624,7 @@
                 Financial Management &bull; Define garage service jobs, scheduled preventive maintenance, and repair classifications
               </div>
             </div>
-            <button type="button" class="btn btn-primary" onclick="FleetLedger.openAddLookupModal('MaintenanceType', 'Maintenance & Repair Type')">
+            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('MaintenanceType', 'Maintenance & Repair Type')">
               <span>+</span> Add Service Type
             </button>
           </div>

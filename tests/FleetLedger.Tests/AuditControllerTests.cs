@@ -253,9 +253,9 @@ public class AuditControllerTests
         Assert.NotEmpty(settingsAuth);
 
         var saveMethod = typeof(SettingsController).GetMethod(nameof(SettingsController.SaveSettings));
-        var saveAuth = Assert.Single(saveMethod!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), inherit: true)
-            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
-        Assert.Equal("Owner,Admin", saveAuth.Roles);
+        var savePerm = Assert.Single(saveMethod!.GetCustomAttributes(typeof(FleetLedger.Web.Security.RequirePermissionAttribute), inherit: true)
+            .Cast<FleetLedger.Web.Security.RequirePermissionAttribute>());
+        Assert.Contains("admin.settings", savePerm.PermissionKeys);
 
         var backupAuth = Assert.Single(typeof(BackupController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), inherit: true)
             .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
@@ -485,5 +485,123 @@ public class AuditControllerTests
         var createDenied = Assert.IsType<ObjectResult>(await usersCtrl.CreateUser(
             new CreateUserDto("new.user", "New User", "new@fleet.test", "0712000003", "Viewer", "StrongP@ss1!", "StrongP@ss1!")));
         Assert.Equal(403, createDenied.StatusCode);
+    }
+
+    [Fact]
+    public async Task RequirePermissionAttribute_EnforcesFinanceOfficerAndCustomMatrixOverrides()
+    {
+        FleetLedger.Application.Common.RolePermissions.ResetToDefaults();
+        try
+        {
+            static Microsoft.AspNetCore.Mvc.Filters.AuthorizationFilterContext BuildFilterContext(string role)
+            {
+                var http = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [
+                        new Claim(ClaimTypes.Name, role + "User"),
+                        new Claim(ClaimTypes.Role, role)
+                    ], "TestAuth"))
+                };
+                var actionCtx = new ActionContext(
+                    http,
+                    new Microsoft.AspNetCore.Routing.RouteData(),
+                    new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor
+                    {
+                        EndpointMetadata = []
+                    });
+                return new Microsoft.AspNetCore.Mvc.Filters.AuthorizationFilterContext(actionCtx, []);
+            }
+
+            // 1. FinanceOfficer (Accountant) passes accounting.manage & financial.expense
+            var acctCtx = BuildFilterContext("FinanceOfficer");
+            await new FleetLedger.Web.Security.RequirePermissionAttribute("accounting.manage").OnAuthorizationAsync(acctCtx);
+            Assert.Null(acctCtx.Result);
+
+            var expCtx = BuildFilterContext("FinanceOfficer");
+            await new FleetLedger.Web.Security.RequirePermissionAttribute("financial.expense").OnAuthorizationAsync(expCtx);
+            Assert.Null(expCtx.Result);
+
+            // 2. FinanceOfficer is blocked (403) on admin.users & admin.backups
+            var usersCtx = BuildFilterContext("FinanceOfficer");
+            await new FleetLedger.Web.Security.RequirePermissionAttribute("admin.users").OnAuthorizationAsync(usersCtx);
+            var deniedUsers = Assert.IsType<ObjectResult>(usersCtx.Result);
+            Assert.Equal(403, deniedUsers.StatusCode);
+
+            var backupsCtx = BuildFilterContext("FinanceOfficer");
+            await new FleetLedger.Web.Security.RequirePermissionAttribute("admin.backups").OnAuthorizationAsync(backupsCtx);
+            var deniedBackups = Assert.IsType<ObjectResult>(backupsCtx.Result);
+            Assert.Equal(403, deniedBackups.StatusCode);
+
+            // 3. Custom matrix override dynamically revokes accounting.manage from FinanceOfficer, but cannot delegate admin.backups
+            var overrides = FleetLedger.Application.Common.RolePermissions.GetGrantsDictionary();
+            overrides["accounting.manage"]["FinanceOfficer"] = false;
+            overrides["admin.backups"]["FinanceOfficer"] = true;
+            FleetLedger.Application.Common.RolePermissions.ApplyCustomMatrix(overrides);
+
+            var revokedCtx = BuildFilterContext("FinanceOfficer");
+            await new FleetLedger.Web.Security.RequirePermissionAttribute("accounting.manage").OnAuthorizationAsync(revokedCtx);
+            var revokedRes = Assert.IsType<ObjectResult>(revokedCtx.Result);
+            Assert.Equal(403, revokedRes.StatusCode);
+
+            var stillLockedBackupsCtx = BuildFilterContext("FinanceOfficer");
+            await new FleetLedger.Web.Security.RequirePermissionAttribute("admin.backups").OnAuthorizationAsync(stillLockedBackupsCtx);
+            var stillLockedRes = Assert.IsType<ObjectResult>(stillLockedBackupsCtx.Result);
+            Assert.Equal(403, stillLockedRes.StatusCode);
+        }
+        finally
+        {
+            FleetLedger.Application.Common.RolePermissions.ResetToDefaults();
+        }
+    }
+
+    [Theory]
+    [InlineData("Owner", new[] { "dashboard.view", "drivers.manage", "fleet.manage", "accounting.manage", "financial.approve_high_risk", "admin.roles", "admin.backups" }, new string[0])]
+    [InlineData("FleetManager", new[] { "dashboard.view", "drivers.manage", "fleet.manage", "fleet.shifts", "financial.maintenance", "financial.expense", "financial.view" }, new[] { "financial.remittance", "financial.reconcile", "accounting.manage", "admin.users", "admin.backups" })]
+    [InlineData("OperationsOfficer", new[] { "dashboard.view", "drivers.manage", "fleet.shifts", "financial.remittance", "financial.view" }, new[] { "fleet.manage", "financial.expense", "financial.maintenance", "financial.reconcile", "accounting.manage", "admin.audit", "admin.backups" })]
+    [InlineData("Auditor", new[] { "dashboard.view", "drivers.view", "fleet.view", "financial.view", "accounting.view", "admin.users_view", "admin.roles_view", "admin.audit", "admin.audit_export", "admin.settings_view" }, new[] { "drivers.manage", "fleet.manage", "fleet.shifts", "financial.remittance", "financial.reconcile", "financial.expense", "financial.maintenance", "accounting.manage", "admin.users", "admin.roles", "admin.settings", "admin.backups" })]
+    [InlineData("Admin", new[] { "dashboard.view", "drivers.manage", "fleet.manage", "accounting.manage", "admin.users", "admin.settings" }, new[] { "financial.void_expense", "financial.approve_high_risk", "admin.roles", "admin.backups" })]
+    [InlineData("Viewer", new[] { "dashboard.view", "drivers.view", "fleet.view", "financial.view", "financial.maintenance_view", "financial.expense_view" }, new[] { "drivers.manage", "fleet.manage", "fleet.shifts", "financial.remittance", "accounting.view", "admin.audit", "admin.backups" })]
+    public async Task RequirePermissionAttribute_EnforcesAllRolesBoundaries(string role, string[] allowedKeys, string[] deniedKeys)
+    {
+        FleetLedger.Application.Common.RolePermissions.ResetToDefaults();
+        try
+        {
+            static Microsoft.AspNetCore.Mvc.Filters.AuthorizationFilterContext BuildFilterContext(string r)
+            {
+                var http = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [
+                        new Claim(ClaimTypes.Name, r + "User"),
+                        new Claim(ClaimTypes.Role, r)
+                    ], "TestAuth"))
+                };
+                var actionCtx = new ActionContext(
+                    http,
+                    new Microsoft.AspNetCore.Routing.RouteData(),
+                    new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor { EndpointMetadata = [] });
+                return new Microsoft.AspNetCore.Mvc.Filters.AuthorizationFilterContext(actionCtx, []);
+            }
+
+            foreach (var key in allowedKeys)
+            {
+                var ctx = BuildFilterContext(role);
+                await new FleetLedger.Web.Security.RequirePermissionAttribute(key).OnAuthorizationAsync(ctx);
+                Assert.Null(ctx.Result);
+            }
+
+            foreach (var key in deniedKeys)
+            {
+                var ctx = BuildFilterContext(role);
+                await new FleetLedger.Web.Security.RequirePermissionAttribute(key).OnAuthorizationAsync(ctx);
+                var denied = Assert.IsType<ObjectResult>(ctx.Result);
+                Assert.Equal(403, denied.StatusCode);
+            }
+        }
+        finally
+        {
+            FleetLedger.Application.Common.RolePermissions.ResetToDefaults();
+        }
     }
 }

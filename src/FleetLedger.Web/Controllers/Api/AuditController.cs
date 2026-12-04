@@ -12,6 +12,7 @@ using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
@@ -304,7 +305,7 @@ public class AuditController(
     }
 
     [HttpPost("webhooks/{id}/replay")]
-    [Authorize(Roles = "Owner,Admin")]
+    [RequirePermission("admin.audit_export")]
     public async Task<IActionResult> ReplayWebhook(int id)
     {
         if (_dbContext == null || _reconService == null)

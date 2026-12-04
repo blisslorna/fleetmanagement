@@ -34,7 +34,6 @@ public class ExpensesController(
         return Ok(list);
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("financial.expense")]
     [HttpPost]
     public async Task<IActionResult> RecordExpense([FromBody] CreateExpenseDto dto)
@@ -44,7 +43,6 @@ public class ExpensesController(
         return Ok(result.Value);
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("financial.void_expense")]
     [HttpPost("{id:int}/reverse-mode")]
     public async Task<IActionResult> ReverseWithMode(int id, [FromBody] ExpenseReversalModeRequest body)
@@ -75,7 +73,6 @@ public class ExpensesController(
         return voidRes.IsSuccess ? Ok(new { success = true, mode = body.ReversalMode.ToString() }) : BadRequest(new { message = voidRes.ErrorMessage });
     }
 
-    [Authorize(Roles = "Owner,Admin")]
     [RequirePermission("financial.expense")]
     [HttpPost("{id:int}/settle")]
     public async Task<IActionResult> SettleCreditExpense(int id, [FromBody] SettleCreditExpenseBody body)
