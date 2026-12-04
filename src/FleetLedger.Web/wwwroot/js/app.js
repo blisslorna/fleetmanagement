@@ -3889,6 +3889,10 @@
           this.refreshLoanFundingBalances(document.getElementById('bloan-date')?.value);
         } else if (modalId === 'modal-subledger-bloan-repay') {
           this.refreshLoanFundingBalances(document.getElementById('bloan-repay-date')?.value);
+        } else if (modalId === 'modal-manual-journal') {
+          const dEl = document.getElementById('mj-date');
+          if (dEl && !dEl.value) dEl.value = new Date().toISOString().slice(0, 10);
+          this._ensureAccountingDropdowns().then(() => this.renderManualJournalLines());
         }
       }
     },
@@ -9783,12 +9787,6 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || 'Failed to log incident');
-        this.closeModals();
-        this.showToast('Driver incident logged.', 'success');
-        await this.loadDriverIncidents(id);
-        await this.loadDriverPerformanceScorecard(id);
       } catch (err) {
         this.showToast(err.message, 'error');
       }
@@ -12356,15 +12354,56 @@
     },
 
     // Workstream C: Multi-line Journal Builder & Paged Journal Filters
+    onManualJournalAmountInput(idx, side, rawVal) {
+      const ln = this._mjLines[idx];
+      if (!ln) return;
+      ln[side] = rawVal;
+      if ((parseFloat(rawVal) || 0) > 0) {
+        const other = side === 'debit' ? 'credit' : 'debit';
+        if ((parseFloat(ln[other]) || 0) > 0) {
+          ln[other] = '';
+          const tbody = document.getElementById('mj-lines-body');
+          const row = tbody?.querySelectorAll('tr')[idx];
+          const otherInput = row?.querySelector(`input[data-mj-side="${other}"]`);
+          if (otherInput) otherInput.value = '';
+        }
+      }
+      this.updateManualJournalTotals();
+    },
+
+    applyManualJournalTemplate(preset) {
+      const descEl = document.getElementById('mj-desc');
+      if (preset === 'cash_to_bank') {
+        this._mjLines = [
+          { accountCode: '1020', debit: '', credit: '', description: 'Cash deposited into bank' },
+          { accountCode: '1010', debit: '', credit: '', description: 'Cash withdrawn from cash drawer' }
+        ];
+        if (descEl && !descEl.value.trim()) descEl.value = 'Transfer cash collections to bank account';
+      } else if (preset === 'bank_fee') {
+        this._mjLines = [
+          { accountCode: '5120', debit: '', credit: '', description: 'Bank / M-Pesa transaction fee' },
+          { accountCode: '1020', debit: '', credit: '', description: 'Deducted from bank account' }
+        ];
+        if (descEl && !descEl.value.trim()) descEl.value = 'Record bank / M-Pesa statement charge';
+      } else {
+        this._mjLines = [
+          { accountCode: '1010', debit: '', credit: '', description: '' },
+          { accountCode: '4010', debit: '', credit: '', description: '' }
+        ];
+        if (descEl) descEl.value = '';
+      }
+      this.renderManualJournalLines();
+    },
+
     renderManualJournalLines() {
       const tbody = document.getElementById('mj-lines-body');
       if (!tbody) return;
       tbody.innerHTML = this._mjLines.map((ln, idx) => `
         <tr>
-          <td><select class="form-control" style="min-width:170px;" onchange="FleetLedger._mjLines[${idx}].accountCode=this.value">${this._acctOptionsHtml}</select></td>
-          <td><input type="number" class="form-control" step="0.01" min="0" value="${ln.debit}" placeholder="0.00" oninput="FleetLedger._mjLines[${idx}].debit=this.value; FleetLedger.updateManualJournalTotals()" style="width:105px;"></td>
-          <td><input type="number" class="form-control" step="0.01" min="0" value="${ln.credit}" placeholder="0.00" oninput="FleetLedger._mjLines[${idx}].credit=this.value; FleetLedger.updateManualJournalTotals()" style="width:105px;"></td>
-          <td><input type="text" class="form-control" value="${this.escapeHtml(ln.description || '')}" placeholder="Line memo" oninput="FleetLedger._mjLines[${idx}].description=this.value"></td>
+          <td><select class="form-control" style="min-width:190px;" onchange="FleetLedger._mjLines[${idx}].accountCode=this.value">${this._acctOptionsHtml || ''}</select></td>
+          <td><input type="number" data-mj-side="debit" class="form-control" step="0.01" min="0" value="${ln.debit}" placeholder="0.00" oninput="FleetLedger.onManualJournalAmountInput(${idx}, 'debit', this.value)" style="width:110px;"></td>
+          <td><input type="number" data-mj-side="credit" class="form-control" step="0.01" min="0" value="${ln.credit}" placeholder="0.00" oninput="FleetLedger.onManualJournalAmountInput(${idx}, 'credit', this.value)" style="width:110px;"></td>
+          <td><input type="text" class="form-control" value="${this.escapeHtml(ln.description || '')}" placeholder="Optional line memo" oninput="FleetLedger._mjLines[${idx}].description=this.value"></td>
           <td>${this._mjLines.length > 2 ? `<button type="button" class="btn btn-secondary" style="padding:2px 8px;" onclick="FleetLedger.removeManualJournalLine(${idx})">✕</button>` : ''}</td>
         </tr>
       `).join('');
@@ -12391,46 +12430,65 @@
         cr += Math.round((parseFloat(l.credit) || 0) * 100);
       });
       const diff = (dr - cr) / 100;
+      const isBalanced = dr > 0 && dr === cr;
       const summary = document.getElementById('mj-balance-summary');
       const btn = document.getElementById('mj-submit-btn');
       if (summary) {
-        summary.innerHTML = `Dr: ${this.fmtKes(dr / 100)} | Cr: ${this.fmtKes(cr / 100)} | Diff: <span style="color:${diff === 0 && dr > 0 ? '#10B981' : '#EF4444'}">${this.fmtKes(diff)}</span>`;
+        summary.innerHTML = `Debits: ${this.fmtKes(dr / 100)} | Credits: ${this.fmtKes(cr / 100)} | Difference: <span style="color:${isBalanced ? '#10B981' : '#EF4444'}">${this.fmtKes(diff)} ${isBalanced ? '(Balanced ✓)' : '(Must equal 0.00)'}</span>`;
       }
-      if (btn) btn.disabled = !(dr > 0 && dr === cr);
+      if (btn) btn.disabled = !isBalanced;
     },
 
     async submitManualJournal(e) {
       e.preventDefault();
       const desc = document.getElementById('mj-desc').value.trim();
+      const acctDate = document.getElementById('mj-date')?.value || new Date().toISOString().slice(0, 10);
+      const refVal = (document.getElementById('mj-ref')?.value || '').trim();
+      const sourceRecordId = refVal || `MANUAL-${Date.now()}`;
       const lines = this._mjLines
         .filter(l => (parseFloat(l.debit) || 0) > 0 || (parseFloat(l.credit) || 0) > 0)
         .map(l => ({
           accountCode: l.accountCode,
-          debit: parseFloat(l.debit) || 0,
-          credit: parseFloat(l.credit) || 0,
-          description: l.description || desc
+          debitAmount: parseFloat(l.debit) || 0,
+          creditAmount: parseFloat(l.credit) || 0,
+          description: (l.description || '').trim() || desc
         }));
-      const res = await fetch('/api/accounting/journals', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          entryDate: new Date().toISOString().slice(0, 10),
-          sourceType: 'Manual',
-          description: desc,
-          lines
-        })
+
+      if (lines.length < 2) {
+        this.showToast('Please enter at least one Debit line and one Credit line.', 'warning');
+        return;
+      }
+
+      const submitBtn = document.getElementById('mj-submit-btn');
+      await this.withIdempotentSubmit(submitBtn, async (idempKey) => {
+        const res = await fetch('/api/accounting/journals', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': idempKey },
+          body: JSON.stringify({
+            accountingDate: acctDate,
+            description: desc,
+            sourceType: 'Manual',
+            sourceRecordId,
+            lines,
+            idempotencyKey: idempKey
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          this.showToast(data.error || data.message || 'Failed to post manual journal.', 'error');
+          return;
+        }
+        document.getElementById('mj-desc').value = '';
+        if (document.getElementById('mj-ref')) document.getElementById('mj-ref').value = '';
+        this._mjLines = [
+          { accountCode: '1010', debit: '', credit: '', description: '' },
+          { accountCode: '4010', debit: '', credit: '', description: '' }
+        ];
+        this.renderManualJournalLines();
+        this.closeModals();
+        this.showToast(`Journal ${data.journalReference || ''} posted cleanly.`, 'success');
+        await this.loadAccountingPage('accounting-journals', 1);
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { this.showToast(data.error || 'Failed to post manual journal.', 'error'); return; }
-      document.getElementById('mj-desc').value = '';
-      this._mjLines = [
-        { accountCode: '1010', debit: '', credit: '', description: '' },
-        { accountCode: '4010', debit: '', credit: '', description: '' }
-      ];
-      this.renderManualJournalLines();
-      this.closeModals();
-      this.showToast('Manual journal entry posted.', 'success');
-      await this.loadAccountingPage('accounting-journals', 1);
     },
 
     resetJournalFilters() {
