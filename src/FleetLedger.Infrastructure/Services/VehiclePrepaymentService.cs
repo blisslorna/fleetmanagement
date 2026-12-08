@@ -253,6 +253,7 @@ public class VehiclePrepaymentService(
                     .Include(dr => dr.Allocations)
                     .Include(dr => dr.Adjustments)
                     .Include(dr => dr.Vehicle)
+                    .Include(dr => dr.DriverShifts)
                     .FirstOrDefaultAsync(dr => dr.Id == request.DailyRemittanceId);
 
                 if (remittance == null)
@@ -261,8 +262,12 @@ public class VehiclePrepaymentService(
                 if (remittance.VehicleId != prepayment.VehicleId)
                     return Result<PaymentAllocationResultDto>.Failure("Cannot allocate a vehicle prepayment to a different vehicle's remittance.");
 
-                if (remittance.Status == DailyRemittanceStatus.Exempted)
-                    return Result<PaymentAllocationResultDto>.Failure("Cannot allocate prepayment to an exempted remittance.");
+                if (await IsDateInClosedPeriodAsync(remittance.RemittanceDate))
+                    return Result<PaymentAllocationResultDto>.Failure($"Cannot allocate prepayment to a closed accounting period ({remittance.RemittanceDate:yyyy-MM}).");
+
+                var blockReason = await GetPrepaymentNonOperatingBlockReasonAsync(remittance, currentBusinessDateEat ?? BusinessTime.GetCurrentBusinessDateEat());
+                if (blockReason != null)
+                    return Result<PaymentAllocationResultDto>.Failure(blockReason);
 
                 var businessToday = (currentBusinessDateEat ?? BusinessTime.GetCurrentBusinessDateEat()).Date;
                 bool isEligibleForImmediateRecognition = remittance.RemittanceDate.Date <= businessToday;
@@ -392,6 +397,15 @@ public class VehiclePrepaymentService(
     {
         var asOfDate = (asOfBusinessDateEat ?? BusinessTime.GetCurrentBusinessDateEat()).Date;
 
+        var autoApplySetting = await _dbContext.SystemSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.SettingKey == "AutoApplyVehiclePrepayments");
+        if (autoApplySetting != null && bool.TryParse(autoApplySetting.SettingValue, out bool autoApplyEnabled) && !autoApplyEnabled)
+        {
+            return Result<MaturePrepaymentsResultDto>.Success(new MaturePrepaymentsResultDto(
+                asOfDate, 0, 0, 0, 0m, 0m));
+        }
+
         var matRes = await MatureEligiblePrepaymentsAsync(asOfDate, vehicleId, actor);
         int evaluated = matRes.IsSuccess ? matRes.Value!.AllocationsEvaluated : 0;
         int matured = matRes.IsSuccess ? matRes.Value!.AllocationsMatured : 0;
@@ -421,6 +435,8 @@ public class VehiclePrepaymentService(
             var remList = await _dbContext.DailyRemittances
                 .AsNoTracking()
                 .Include(dr => dr.Adjustments)
+                .Include(dr => dr.Vehicle)
+                .Include(dr => dr.DriverShifts)
                 .Where(dr => dr.VehicleId == vId
                           && dr.RemittanceDate <= asOfDate
                           && dr.Status != DailyRemittanceStatus.Exempted
@@ -436,6 +452,8 @@ public class VehiclePrepaymentService(
             foreach (var rem in remList)
             {
                 if (prepIdx >= prepQueue.Count) break;
+                if (await IsDateInClosedPeriodAsync(rem.RemittanceDate)) continue;
+                if (await GetPrepaymentNonOperatingBlockReasonAsync(rem, asOfDate) != null) continue;
 
                 decimal allocated = await _dbContext.PaymentAllocations
                     .AsNoTracking()
@@ -517,6 +535,11 @@ public class VehiclePrepaymentService(
                 {
                     var alloc = await _dbContext.PaymentAllocations
                         .Include(a => a.DailyRemittance)
+                            .ThenInclude(r => r.Adjustments)
+                        .Include(a => a.DailyRemittance)
+                            .ThenInclude(r => r.Vehicle)
+                        .Include(a => a.DailyRemittance)
+                            .ThenInclude(r => r.DriverShifts)
                         .Include(a => a.VehiclePrepayment)
                         .FirstOrDefaultAsync(a => a.Id == item.Id);
 
@@ -537,8 +560,9 @@ public class VehiclePrepaymentService(
                     var prepayment = alloc.VehiclePrepayment;
                     var nowUtc = DateTime.UtcNow;
                     string recogKey = $"RECOG:{alloc.Id}";
+                    bool isOffRoadOrExempt = await GetPrepaymentNonOperatingBlockReasonAsync(alloc.DailyRemittance, asOfDate) != null;
 
-                    if (alloc.DailyRemittance.Status == DailyRemittanceStatus.Exempted)
+                    if (isOffRoadOrExempt)
                     {
                         string relKey = $"EXEMPT_REL:{alloc.Id}";
                         if (!await _dbContext.PrepaymentMovements.AnyAsync(m => m.IdempotencyKey == relKey))
@@ -1221,6 +1245,45 @@ public class VehiclePrepaymentService(
                 Reference: m.Reference,
                 Explanation: m.Explanation,
                 Actor: m.Actor)).ToList());
+    }
+
+    private async Task<bool> IsDateInClosedPeriodAsync(DateTime date)
+    {
+        var dt = date.Date;
+        return await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed && dt >= p.StartDate.Date && dt <= p.EndDate.Date);
+    }
+
+    private async Task<string?> GetPrepaymentNonOperatingBlockReasonAsync(DailyRemittance rem, DateTime asOfBusinessDateEat)
+    {
+        if (rem.Status == DailyRemittanceStatus.Exempted)
+            return "Cannot allocate prepayment to an exempted remittance.";
+
+        if (rem.Status == DailyRemittanceStatus.PendingHolidayDecision || rem.IsHolidayDecisionPending)
+            return "Cannot consume prepayment (2120) while a public holiday target decision is pending.";
+
+        if (rem.GetEffectiveTarget() <= 0m)
+            return "Cannot consume prepayment (2120) when daily expected target is KES 0.";
+
+        var remDate = rem.RemittanceDate.Date;
+        if (rem.Vehicle != null && remDate >= asOfBusinessDateEat.Date && rem.Vehicle.Status != VehicleStatus.Active)
+            return $"Cannot consume prepayment (2120) while vehicle {rem.Vehicle.RegistrationNumber} status is {rem.Vehicle.Status}.";
+
+        bool hasActiveExemptDowntime = await _dbContext.VehicleDowntimes
+            .AsNoTracking()
+            .AnyAsync(d => d.VehicleId == rem.VehicleId
+                        && d.Status == "Active"
+                        && d.ExemptRemittance
+                        && d.StartDate <= remDate
+                        && (d.EndDate == null || d.EndDate >= remDate));
+        if (hasActiveExemptDowntime)
+            return "Cannot consume prepayment (2120) on an active off-road vehicle downtime date.";
+
+        if (rem.DriverShifts != null && rem.DriverShifts.Count > 0 && rem.DriverShifts.All(s => s.ScheduleStatus == ScheduleStatus.VehicleOffRoad))
+            return "Cannot consume prepayment (2120) when driver shifts are marked VehicleOffRoad.";
+
+        return null;
     }
 
     private async Task<int> GetNextMovementSequenceAsync(int vehiclePrepaymentId)

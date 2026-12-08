@@ -64,6 +64,7 @@ public interface IJournalService
     Task<Result<AccountingPeriodDto>> CloseAccountingPeriodAsync(int periodId, string actor = "Owner");
     Task<Result<AccountingPeriodDto>> CloseAccountingPeriodAsync(int periodId, string actor, bool enforceChecklist, bool allowOverride = false, string? overrideReason = null);
     Task<Result<AccountingPeriodDto>> ReopenAccountingPeriodAsync(int periodId, string reason, string actor = "Owner");
+    Task<int> AutoLockEligiblePeriodsAsync(int autoLockAfterDays, DateTime? asOfBusinessDateEat = null, string actor = "System");
 
     Task<HistoricalInitializationPreviewDto> GetHistoricalInitializationPreviewAsync();
     Task<Result<HistoricalInitializationResultDto>> InitializeHistoricalAccountingAsync(HistoricalInitializationRequestDto request, string actor = "Owner");

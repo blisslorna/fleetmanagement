@@ -18,11 +18,13 @@ namespace FleetLedger.Web.Controllers.Api;
 public class AccountingController(
     IJournalService journalService,
     ISubledgerAccountingService subledgerService,
-    FleetLedgerDbContext dbContext) : ControllerBase
+    FleetLedgerDbContext dbContext,
+    IAuditService? auditService = null) : ControllerBase
 {
     private readonly IJournalService _journalService = journalService;
     private readonly ISubledgerAccountingService _subledgerService = subledgerService;
     private readonly FleetLedgerDbContext _dbContext = dbContext;
+    private readonly IAuditService? _auditService = auditService;
 
     [HttpGet("accounts")]
     public async Task<IActionResult> GetAccounts()
@@ -381,7 +383,22 @@ public class AccountingController(
                 assets.Select(f => $"{f.Id},{Esc(f.AssetCode)},{Esc(f.Name)},{f.VehicleId},{f.AcquisitionDate:yyyy-MM-dd},{f.AcquisitionCost:F2},{f.SalvageValue:F2},{f.UsefulLifeMonths},{f.AccumulatedDepreciation:F2},{f.Status}"));
         }
 
-        return File(ms.ToArray(), "application/zip", $"fleetledger-backup-{DateTime.UtcNow:yyyyMMdd-HHmmss}.zip");
+        string zipName = $"fleetledger-backup-{DateTime.UtcNow:yyyyMMdd-HHmmss}.zip";
+        byte[] zipBytes = ms.ToArray();
+        if (_auditService != null)
+        {
+            string actor = User?.Identity?.Name ?? "Owner";
+            await _auditService.LogAsync(
+                "BackupExported",
+                "Backup",
+                zipName,
+                null,
+                $"{zipBytes.Length} bytes",
+                $"Full accounting & fleet ledger ZIP backup exported ({zipName}).",
+                actor);
+        }
+
+        return File(zipBytes, "application/zip", zipName);
     }
 
     [RequirePermission("accounting.manage")]

@@ -13,7 +13,6 @@ public class BackupHostedService(IServiceProvider serviceProvider, IAppLogger lo
 {
     private readonly IServiceProvider _serviceProvider = serviceProvider;
     private readonly IAppLogger _logger = logger;
-    private DateTime _lastBackupDateUtc = DateTime.MinValue;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -40,36 +39,34 @@ public class BackupHostedService(IServiceProvider serviceProvider, IAppLogger lo
             var backupService = scope.ServiceProvider.GetRequiredService<IBackupService>();
 
             var settings = await settingsService.GetAllSettingsAsync();
-
-            // Run if scheduled daily and hasn't run today
-            if (settings.AutoBackupSchedule != AutoBackupSchedule.Disabled)
+            if (settings.AutoBackupSchedule == AutoBackupSchedule.Disabled ||
+                settings.AutoBackupSchedule == AutoBackupSchedule.DailyOnExit)
             {
-                if (_lastBackupDateUtc.Date < DateTime.UtcNow.Date)
-                {
-                    _logger.LogInfo("Triggering scheduled server database backup...", "Backup", "ScheduledBackup");
+                return;
+            }
 
-                    string? encPass = settings.EnableBackupEncryption
-                        ? await settingsService.GetStoredBackupPasswordAsync()
-                        : null;
+            string? encPass = settings.EnableBackupEncryption
+                ? await settingsService.GetStoredBackupPasswordAsync()
+                : null;
 
-                    string backupDir = string.IsNullOrWhiteSpace(settings.BackupDirectory)
-                        ? backupService.GetDefaultBackupDirectory()
-                        : settings.BackupDirectory;
+            string backupDir = string.IsNullOrWhiteSpace(settings.BackupDirectory)
+                ? backupService.GetDefaultBackupDirectory()
+                : settings.BackupDirectory;
 
-                    var request = new CreateBackupRequestDto
-                    {
-                        BackupDirectory = backupDir,
-                        BackupType = BackupType.FullAutomatedStartup,
-                        CreatedBy = "ServerScheduledJob",
-                        EncryptionPassword = encPass
-                    };
+            var outcome = await backupService.CreateStartupBackupIfDueAsync(
+                settings.AutoBackupSchedule,
+                backupDir,
+                settings.StartupBackupCooldownMinutes,
+                settings.BackupRetentionCount,
+                encPass,
+                "ServerScheduledJob");
 
-                    await backupService.CreateBackupAsync(request);
-                    await backupService.EnforceRetentionPolicyAsync(backupDir, settings.BackupRetentionCount);
-
-                    _lastBackupDateUtc = DateTime.UtcNow;
-                    _logger.LogInfo("Scheduled server database backup completed successfully.", "Backup", "ScheduledBackup");
-                }
+            if (outcome.Triggered)
+            {
+                _logger.LogInfo(
+                    $"Scheduled server database backup completed: {outcome.CreatedBackup?.FileName} ({outcome.CreatedBackup?.FormattedSize})",
+                    "Backup",
+                    "ScheduledBackup");
             }
         }
         catch (Exception ex)

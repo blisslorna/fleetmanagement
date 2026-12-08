@@ -464,6 +464,16 @@ public partial class BankReconciliationService(
             .ToListAsync(cancellationToken))
             .ToHashSet();
 
+        var requireManualSetting = await _dbContext.SystemSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.SettingKey == "RequireManualDepositRouting", cancellationToken);
+        bool requireManualRouting = requireManualSetting != null && bool.TryParse(requireManualSetting.SettingValue, out bool rm) && rm;
+
+        var autoConfirmSetting = await _dbContext.SystemSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.SettingKey == "AutoConfirmConfidenceThreshold", cancellationToken);
+        int? autoConfirmThreshold = autoConfirmSetting != null && int.TryParse(autoConfirmSetting.SettingValue, out int act) ? act : null;
+
         var newTransactions = new List<BankTransaction>();
 
         foreach (var row in allRows)
@@ -619,13 +629,33 @@ public partial class BankReconciliationService(
             switch (resolution.Status)
             {
                 case PaymentResolutionStatus.Matched:
+                    // Determine matching method & check RequireManualDepositRouting / AutoConfirmConfidenceThreshold settings
+                    bool isExactAlias = resolution.DriverAliasId.HasValue;
+                    bool blockedByManualSetting = requireManualRouting;
+                    bool blockedByFuzzyThreshold = !isExactAlias && autoConfirmThreshold.HasValue && autoConfirmThreshold.Value > 85;
+
+                    if (blockedByManualSetting || blockedByFuzzyThreshold)
+                    {
+                        bankTx.FinalResolutionStatus = PaymentResolutionStatus.Matched;
+                        bankTx.Status = BankTransactionStatus.MatchedPendingConfirmation;
+                        bankTx.ReviewReason = ReconciliationReviewReason.None;
+                        bankTx.ReviewReasonExplanation = blockedByManualSetting
+                            ? $"Matched {resolution.DriverName} ({resolution.VehicleRegistrationNumber}). Manual purpose routing is enabled — confirm before applying."
+                            : $"Fuzzy match for {resolution.DriverName} ({resolution.VehicleRegistrationNumber}) is below auto-confirm confidence threshold ({autoConfirmThreshold}%). Confirm before applying.";
+                        matchedPendingCount++;
+                        newImported++;
+                        newTransactions.Add(bankTx);
+                        existingFingerprints.Add(fingerprint);
+                        if (!string.IsNullOrWhiteSpace(row.ExternalReference))
+                            existingRefs.Add(row.ExternalReference);
+                        break;
+                    }
+
                     // ── AUTO-RECONCILE ──────────────────────────────────────────────────
                     // All conditions are satisfied: driver unique, vehicle unique, historical
                     // assignment confirmed. Create Payment and allocate immediately.
                     bankTx.FinalResolutionStatus = PaymentResolutionStatus.Matched;
 
-                    // Determine matching method
-                    bool isExactAlias = resolution.DriverAliasId.HasValue;
                     bankTx.Status = BankTransactionStatus.AutoReconciled;
                     bankTx.ReviewReason = ReconciliationReviewReason.None;
                     bankTx.ReviewReasonExplanation = null;

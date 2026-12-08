@@ -1704,17 +1704,18 @@
                 </ol>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Auto-Lock (Mins, 0=Off)</label>
+                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Session Lock (Mins, 0=Off)</label>
                     <input type="number" id="wf-session-lock-min" class="form-control" min="0" max="240" style="padding:4px 8px;">
                   </div>
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Backup Retention (Count)</label>
-                    <input type="number" id="wf-backup-retention" class="form-control" min="1" max="365" style="padding:4px 8px;">
+                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Period Auto-Lock (Days, 0=Off)</label>
+                    <input type="number" id="wf-auto-lock-days" class="form-control" min="0" max="365" style="padding:4px 8px;">
                   </div>
                 </div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:4px;">
                   <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('accounting-periods')">Month-End Close &rarr;</button>
                   <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('audit')">Audit Trail &rarr;</button>
+                  <button type="button" class="btn btn-secondary" data-owner-only="true" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('backups')">Backup &amp; Recovery &rarr;</button>
                 </div>
               </div>
             </div>
@@ -1742,11 +1743,30 @@
                 <label class="form-label">Default Bank Name</label>
                 <input type="text" id="set-default-bank" class="form-control" placeholder="Equity Bank">
               </div>
-              <div class="form-group owner-backup-only" data-owner-only="true">
+              <div class="form-group" style="grid-column:1 / -1;">
+                <label class="form-label">Database Connection (Masked)</label>
+                <div id="set-masked-conn" style="padding:10px; background:var(--bg-input); border:1px solid var(--border-color); border-radius:6px; font-family:monospace; font-size:0.85rem;">-</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 15B. Dedicated Backup & Recovery View (Owner Only) -->
+        <section id="view-backups" class="view-panel" style="display:none;">
+          <div class="card-section" style="margin-bottom:20px;">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h2 class="card-title" style="margin:0;">Backup Policy &amp; Encryption</h2>
+                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:3px;">Configure automated server schedules, archive retention limits, and DPAPI encryption credentials.</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" data-owner-only="true" data-perm-any="admin.backups,admin.settings" onclick="FleetLedger.saveWorkflowSettings(this)">Save Backup Settings</button>
+            </div>
+            <div style="padding:24px; display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:16px;">
+              <div class="form-group owner-backup-only" data-owner-only="true" style="margin:0;">
                 <label class="form-label">Server Backup Storage</label>
                 <input type="text" id="set-backup-storage-status" class="form-control" readonly title="Server filesystem paths are kept protected on the backend">
               </div>
-              <div class="form-group owner-backup-only" data-owner-only="true">
+              <div class="form-group owner-backup-only" data-owner-only="true" style="margin:0;">
                 <label class="form-label">Auto-Backup Schedule</label>
                 <select id="set-auto-backup-schedule" class="form-control">
                   <option value="0">Disabled</option>
@@ -1755,17 +1775,26 @@
                   <option value="3">Every 12 Hours</option>
                 </select>
               </div>
-              <div class="form-group" style="grid-column:1 / -1;">
-                <label class="form-label">Database Connection (Masked)</label>
-                <div id="set-masked-conn" style="padding:10px; background:var(--bg-input); border:1px solid var(--border-color); border-radius:6px; font-family:monospace; font-size:0.85rem;">-</div>
+              <div class="form-group owner-backup-only" data-owner-only="true" style="margin:0;">
+                <label class="form-label">Startup Cooldown (Minutes)</label>
+                <input type="number" id="wf-startup-backup-cooldown" class="form-control" min="0" max="1440" value="240">
+                <small style="color:var(--text-muted); font-size:0.75rem; display:block; margin-top:4px;">Skips duplicate startup snapshots on rapid restarts (default: 240 min; 0 = off).</small>
               </div>
-              <div id="backup-encryption-settings-box" class="form-group owner-backup-only" data-owner-only="true" style="grid-column:1 / -1; padding:14px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body);">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <div class="form-group owner-backup-only" data-owner-only="true" style="margin:0;">
+                <label class="form-label">Backup Retention (Count)</label>
+                <input type="number" id="wf-backup-retention" class="form-control" min="1" max="365">
+                <small style="color:var(--text-muted); font-size:0.75rem; display:block; margin-top:4px;">Safety snapshots before restore are always protected from rotation.</small>
+              </div>
+              <div id="backup-encryption-settings-box" class="form-group owner-backup-only" data-owner-only="true" style="grid-column:1 / -1; margin:0; padding:14px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body);">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
                   <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:600; margin:0;">
-                    <input type="checkbox" id="set-enable-backup-encryption">
+                    <input type="checkbox" id="set-enable-backup-encryption" onchange="FleetLedger.updateBackupEncryptionStatusUi()">
                     <span>Encrypt Server Backups (.flb)</span>
                   </label>
-                  <span id="set-backup-cred-status" class="badge badge-secondary">Not Configured</span>
+                  <span id="set-backup-cred-status" class="badge badge-secondary">Unencrypted (Passphrase Not Set)</span>
+                </div>
+                <div id="set-backup-cred-hint" style="font-size:0.8rem; color:var(--text-muted); margin-bottom:10px;">
+                  Backups use compressed .flb containers. Configure a DPAPI passphrase and enable encryption to protect new archives with AES-256-GCM.
                 </div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                   <input type="password" id="set-backup-password" class="form-control" style="max-width:280px;" placeholder="Set new DPAPI passphrase (min 6 chars)" autocomplete="new-password">
@@ -1781,22 +1810,43 @@
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <h2 class="card-title" style="margin:0;">Server Database Backups &amp; Safety Snapshots (Owner Only)</h2>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.navigateTo('settings')">Back to System Settings &uarr;</button>
                 <a href="/api/accounting/export-backup" class="btn btn-secondary acct-editor-only" style="text-decoration:none;">📦 Export Full Ledger Backup (.ZIP)</a>
                 <button class="btn btn-primary" onclick="FleetLedger.triggerManualBackup(this)">+ Create Server Backup</button>
               </div>
             </div>
-            <div style="padding:16px 20px;">
-              <p style="color:var(--text-muted); font-size:0.85rem;">Restricted to Owner accounts only. Backups are encrypted <code>.flb</code> archives stored outside <code>wwwroot</code>. Every restore requires typed confirmation and verifies a pre-restore safety snapshot before modifying production data.</p>
+            <div style="padding:16px 20px 10px 20px;">
+              <p style="color:var(--text-muted); font-size:0.85rem; margin:0 0 12px 0;">Restricted to Owner accounts only. Archives are stored safely outside <code>wwwroot</code>. Every restore requires typed confirmation and verifies a pre-restore safety snapshot before modifying production data.</p>
+              <div id="backup-restore-success-banner" style="display:none; padding:10px 14px; border-radius:var(--radius-sm); background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35); color:var(--text-main); font-size:0.84rem; margin-bottom:12px; justify-content:space-between; align-items:center; gap:10px;">
+                <span id="backup-restore-success-text"></span>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.dismissBackupRestoreBanner()">Dismiss</button>
+              </div>
+              <div id="backup-history-toolbar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 12px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body);">
+                <div id="backup-filter-pills" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                  <button type="button" class="btn btn-primary btn-sm" data-backup-filter="All" onclick="FleetLedger.setBackupFilter('All')">All</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-backup-filter="Manual" onclick="FleetLedger.setBackupFilter('Manual')">Manual</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-backup-filter="Startup" onclick="FleetLedger.setBackupFilter('Startup')">Startup</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-backup-filter="PreRestoreSafety" onclick="FleetLedger.setBackupFilter('PreRestoreSafety')">Safety Snapshots</button>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <input type="search" id="backup-history-search" class="form-control" style="max-width:220px; min-height:34px; font-size:0.84rem;" placeholder="Search archive filename..." oninput="FleetLedger.applyBackupHistoryFilters()">
+                  <select id="backup-history-limit" class="form-control" style="width:auto; min-height:34px; font-size:0.84rem;" onchange="FleetLedger.applyBackupHistoryFilters()">
+                    <option value="10" selected>Show 10</option>
+                    <option value="25">Show 25</option>
+                    <option value="50">Show 50</option>
+                    <option value="0">Show All</option>
+                  </select>
+                  <span id="backup-history-count" style="font-size:0.8rem; color:var(--text-muted); white-space:nowrap;"></span>
+                </div>
+              </div>
             </div>
             <div class="table-responsive">
               <table class="data-table mobile-cards">
                 <thead>
                   <tr>
                     <th>Archive Name</th>
-                    <th>Created At (UTC)</th>
+                    <th>Created At (EAT / UTC)</th>
                     <th>Size</th>
-                    <th>Type</th>
+                    <th>Type &amp; Security</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
@@ -1872,6 +1922,7 @@
                 <option value="Holiday & Target Policy">Holiday &amp; Target Policy</option>
                 <option value="Shifts & Holidays">Shifts &amp; Holidays</option>
                 <option value="Fleet & Compliance">Fleet &amp; Compliance</option>
+                <option value="Backup & Recovery">Backup &amp; Recovery</option>
                 <option value="System & Backups">System &amp; Backups</option>
               </select>
               <select id="audit-filter-severity" class="form-control" style="width:130px;" onchange="FleetLedger.filterAccountingAuditLogs()">

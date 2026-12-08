@@ -1754,6 +1754,13 @@ public class DailyRemittanceService(
         if (rem == null)
             return Result<RemittanceItemDto>.Failure("Daily remittance record not found.");
 
+        var closedPeriod = await GetClosedAccountingPeriodAsync(DateOnly.FromDateTime(rem.RemittanceDate));
+        if (closedPeriod != null)
+        {
+            return Result<RemittanceItemDto>.Failure(
+                $"Cannot record holiday collections for a closed accounting period ({closedPeriod.PeriodCode}).");
+        }
+
         decimal oldActual = rem.ActualRemittedAmount;
         rem.ActualRemittedAmount += amount;
         rem.CachedAllocatedAmount = Math.Max(rem.CachedAllocatedAmount, rem.ActualRemittedAmount);
@@ -1780,8 +1787,19 @@ public class DailyRemittanceService(
             action: "VoluntaryHolidayCollectionRecorded",
             entity: "DailyRemittance",
             entityId: rem.Id.ToString(),
-            oldValue: $"KES {oldActual:N2}",
-            newValue: $"KES {rem.ActualRemittedAmount:N2}",
+            oldValue: System.Text.Json.JsonSerializer.Serialize(new
+            {
+                rem.ExpectedAmount,
+                ActualRemittedAmount = oldActual,
+                Status = rem.Status.ToString()
+            }),
+            newValue: System.Text.Json.JsonSerializer.Serialize(new
+            {
+                rem.ExpectedAmount,
+                ActualRemittedAmount = rem.ActualRemittedAmount,
+                AddedAmount = amount,
+                Status = rem.Status.ToString()
+            }),
             description: $"Recorded voluntary holiday collection of KES {amount:N2} on {rem.Vehicle?.RegistrationNumber} ({rem.RemittanceDate:yyyy-MM-dd}, Status={rem.Status}).",
             performedBy: recordedBy);
 

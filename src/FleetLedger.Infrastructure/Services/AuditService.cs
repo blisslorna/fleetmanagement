@@ -272,6 +272,10 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
         {
             category = "Fleet & Compliance";
         }
+        else if (ent.Equals("Backup", StringComparison.OrdinalIgnoreCase))
+        {
+            category = "Backup & Recovery";
+        }
         else
         {
             category = "System & Backups";

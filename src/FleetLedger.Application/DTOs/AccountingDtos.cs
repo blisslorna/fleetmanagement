@@ -310,7 +310,11 @@ public record MonthEndChecklistDto(
     IReadOnlyList<SubledgerReconciliationItemDto> FailedReconciliations,
     bool CanCloseSafely,
     bool CanOwnerOverride,
-    IReadOnlyList<MonthEndChecklistStepDto> Steps
+    IReadOnlyList<MonthEndChecklistStepDto> Steps,
+    int UnallocatedPaymentsCount = 0,
+    decimal UnallocatedPaymentsAmount = 0m,
+    int UnresolvedHolidayDecisionsCount = 0,
+    int OpenMaintenanceDowntimeCount = 0
 );
 
 public record CloseAccountingPeriodRequestDto(

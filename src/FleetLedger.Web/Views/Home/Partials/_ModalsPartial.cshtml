@@ -2310,25 +2310,55 @@
 
   <!-- Owner-Only Database Restore Confirmation Modal -->
   <div id="restore-backup-modal" class="modal-backdrop" style="display: none; align-items: center; justify-content: center; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 1010;">
-    <div class="modal-card" style="width: 100%; max-width: 480px; background: var(--bg-card); border-radius: 8px; padding: 24px; border-top:4px solid #EF4444;">
+    <div class="modal-card" style="width: 100%; max-width: 520px; background: var(--bg-card); border-radius: 8px; padding: 24px; border-top:4px solid #EF4444;">
       <div class="modal-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px;">
-        <h2 style="margin:0; color:#EF4444;">Confirm Database Restore</h2>
+        <h2 style="margin:0; color:#EF4444;">Confirm Live Database Restore</h2>
         <button type="button" class="btn-icon-subtle" onclick="document.getElementById('restore-backup-modal').style.display='none'" title="Close" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
       </div>
       <form onsubmit="FleetLedger.confirmRestoreBackup(event)">
         <input type="hidden" id="restore-backup-filename">
         <div class="modal-body">
-          <p style="font-size:0.86rem; color:var(--text-muted); margin-bottom:10px;">
-            Restoring archive <strong id="restore-backup-filename-label"></strong> will replace live production tables. A verified pre-restore safety snapshot is created automatically first and this action is recorded as a <strong>Critical</strong> audit event.
-          </p>
+          <div id="restore-backup-meta-box" style="padding:12px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); margin-bottom:12px; font-size:0.84rem;">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+              <div style="grid-column:1 / -1;">
+                <span style="color:var(--text-muted);">Archive:</span>
+                <strong id="restore-backup-filename-label" style="word-break:break-all;"></strong>
+              </div>
+              <div>
+                <span style="color:var(--text-muted);">Created:</span>
+                <div id="restore-backup-created-label" style="font-weight:600;"></div>
+              </div>
+              <div>
+                <span style="color:var(--text-muted);">Size:</span>
+                <div id="restore-backup-size-label" style="font-weight:600;"></div>
+              </div>
+              <div>
+                <span style="color:var(--text-muted);">Type:</span>
+                <div id="restore-backup-type-label" style="margin-top:2px;"></div>
+              </div>
+              <div>
+                <span style="color:var(--text-muted);">Security:</span>
+                <div id="restore-backup-enc-label" style="margin-top:2px;"></div>
+              </div>
+            </div>
+          </div>
+          <div style="padding:10px 12px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.1); border-radius:var(--radius-sm); font-size:0.83rem; color:var(--text-main); margin-bottom:12px;">
+            <strong>Pre-Restore Safety Protection:</strong> Restoring this archive replaces live production tables. A verified pre-restore safety snapshot (<code>pre_restore_safety_snapshot_*.flb</code>) is automatically created first and this action is logged as a <strong>Critical</strong> audit event.
+          </div>
+          <div id="restore-backup-password-group" class="form-group" style="display:none; margin-bottom:12px;">
+            <label class="form-label">Archive Decryption Passphrase</label>
+            <input type="password" id="restore-backup-password" class="form-control" placeholder="Enter decryption passphrase (optional if DPAPI stored)" autocomplete="current-password">
+            <small id="restore-backup-password-hint" style="color:var(--text-muted); font-size:0.76rem; display:block; margin-top:4px;"></small>
+          </div>
           <div class="form-group">
-            <label class="form-label">Type <code>RESTORE</code> to confirm:</label>
-            <input type="text" id="restore-backup-confirm-input" class="form-control" placeholder="RESTORE" autocomplete="off" required>
+            <label class="form-label">Type <code>RESTORE</code> or the exact archive filename to confirm:</label>
+            <input type="text" id="restore-backup-confirm-input" class="form-control" placeholder="RESTORE or exact archive filename" autocomplete="off" oninput="FleetLedger.validateRestoreConfirmInput()" required>
+            <small id="restore-backup-confirm-hint" style="color:var(--text-muted); font-size:0.76rem; display:block; margin-top:4px;">Button unlocks when input matches RESTORE or exact archive filename.</small>
           </div>
         </div>
         <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
           <button type="button" class="btn btn-secondary" onclick="document.getElementById('restore-backup-modal').style.display='none'">Cancel</button>
-          <button type="submit" class="btn btn-primary" style="background:#EF4444; border-color:#EF4444;">Restore Database</button>
+          <button type="submit" id="restore-backup-submit-btn" class="btn btn-primary" style="background:#EF4444; border-color:#EF4444;" disabled>Confirm Restore</button>
         </div>
       </form>
     </div>

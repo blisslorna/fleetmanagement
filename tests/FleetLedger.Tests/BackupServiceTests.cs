@@ -1,6 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Security.Claims;
+using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 using FleetLedger.Application.DTOs;
@@ -9,7 +15,9 @@ using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Backup;
 using FleetLedger.Infrastructure.Data;
 using FleetLedger.Infrastructure.Logging;
+using FleetLedger.Infrastructure.Security;
 using FleetLedger.Infrastructure.Services;
+using FleetLedger.Web.Controllers.Api;
 
 namespace FleetLedger.Tests;
 
@@ -213,5 +221,147 @@ public class BackupServiceTests : IDisposable
         bool deleted = await _backupService.DeleteBackupAsync(meta.FullPath, "Owner", true);
         Assert.True(deleted);
         Assert.False(File.Exists(meta.FullPath));
+    }
+
+    [Fact]
+    public async Task CreateStartupBackupIfDueAsync_RespectsCooldownAndSchedule()
+    {
+        // 1. Disabled & DailyOnExit skip startup backup
+        var disabledRes = await _backupService.CreateStartupBackupIfDueAsync(AutoBackupSchedule.Disabled, _testDir, 240, 30);
+        Assert.False(disabledRes.Triggered);
+
+        var exitRes = await _backupService.CreateStartupBackupIfDueAsync(AutoBackupSchedule.DailyOnExit, _testDir, 240, 30);
+        Assert.False(exitRes.Triggered);
+
+        // 2. First startup creates archive
+        var firstRun = await _backupService.CreateStartupBackupIfDueAsync(AutoBackupSchedule.DailyOnStartup, _testDir, 240, 30);
+        Assert.True(firstRun.Triggered);
+        Assert.NotNull(firstRun.CreatedBackup);
+        Assert.Equal("Startup", firstRun.CreatedBackup!.SnapshotCategory);
+        Assert.True(File.Exists(firstRun.CreatedBackup.FullPath));
+
+        // 3. Immediate second restart within 240m cooldown is throttled
+        var secondRun = await _backupService.CreateStartupBackupIfDueAsync(AutoBackupSchedule.DailyOnStartup, _testDir, 240, 30);
+        Assert.False(secondRun.Triggered);
+        Assert.NotNull(secondRun.LastAutomatedBackupUtc);
+
+        // 4. Once archive age exceeds cooldown, startup backup runs again
+        File.SetCreationTimeUtc(firstRun.CreatedBackup.FullPath, DateTime.UtcNow.AddMinutes(-250));
+        var thirdRun = await _backupService.CreateStartupBackupIfDueAsync(AutoBackupSchedule.DailyOnStartup, _testDir, 240, 30);
+        Assert.True(thirdRun.Triggered);
+        Assert.NotNull(thirdRun.CreatedBackup);
+        Assert.NotEqual(firstRun.CreatedBackup.FileName, thirdRun.CreatedBackup!.FileName);
+    }
+
+    [Fact]
+    public async Task GetBackupHistoryAsync_ReturnsRealSizes_EatTimestamps_AndSnapshotCategories()
+    {
+        var manual = await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            BackupType = BackupType.FullManual
+        });
+        var startup = await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            BackupType = BackupType.FullAutomatedStartup
+        });
+        var safety = await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            BackupType = BackupType.PreRestoreSnapshot
+        });
+
+        var history = await _backupService.GetBackupHistoryAsync(_testDir);
+        Assert.Equal(3, history.Count);
+
+        var mDto = history.Single(b => b.FileName == manual.FileName);
+        var sDto = history.Single(b => b.FileName == startup.FileName);
+        var pDto = history.Single(b => b.FileName == safety.FileName);
+
+        Assert.Equal("Manual", mDto.SnapshotCategory);
+        Assert.Equal("Startup", sDto.SnapshotCategory);
+        Assert.Equal("PreRestoreSafety", pDto.SnapshotCategory);
+        Assert.True(pDto.IsSafetySnapshot);
+
+        foreach (var item in history)
+        {
+            Assert.True(item.FileExists);
+            Assert.True(item.FileSizeBytes > 0);
+            Assert.False(string.IsNullOrWhiteSpace(item.FormattedSize));
+            Assert.Equal(item.CreatedAtUtc.AddHours(3), item.CreatedAtEat);
+        }
+    }
+
+    [Fact]
+    public async Task BackupController_HistoryFiltering_AndTypedRestoreConfirmation_WorkCorrectly()
+    {
+        var hasher = new Pbkdf2PasswordHasher();
+        var settingsService = new SettingsService(_dbContext, hasher, _auditService, _logger);
+        await settingsService.SaveSettingsAsync(new SystemSettingsGroupDto
+        {
+            BackupDirectory = _testDir,
+            BackupRetentionCount = 10,
+            StartupBackupCooldownMinutes = 240,
+            EnableBackupEncryption = false
+        }, "Owner");
+
+        var manual = await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            CustomFileName = "manual_smoke.flb",
+            BackupType = BackupType.FullManual
+        });
+        await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            CustomFileName = "startup_smoke.flb",
+            BackupType = BackupType.FullAutomatedStartup
+        });
+
+        var controller = new BackupController(_backupService, settingsService, _auditService);
+        var ownerIdentity = new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, "Owner"),
+            new Claim(ClaimTypes.Role, "Owner")
+        ], "TestAuth");
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(ownerIdentity) }
+        };
+
+        // Filter by Startup + Search
+        var startupRes = Assert.IsType<OkObjectResult>(await controller.GetHistory(category: "Startup", search: "startup_smoke"));
+        using var startupDoc = JsonDocument.Parse(JsonSerializer.Serialize(startupRes.Value));
+        Assert.Single(startupDoc.RootElement.EnumerateArray());
+        var row = startupDoc.RootElement[0];
+        Assert.True(row.GetProperty("FileSizeBytes").GetInt64() > 0);
+        Assert.False(string.IsNullOrWhiteSpace(row.GetProperty("FormattedSize").GetString()));
+        Assert.Equal("Startup", row.GetProperty("SnapshotCategory").GetString());
+
+        // Reject invalid confirmation phrase
+        var badRestore = await controller.RestoreBackup(new RestoreBackupRequestDto
+        {
+            FileName = manual.FileName,
+            ConfirmationPhrase = "WRONG"
+        });
+        Assert.IsType<BadRequestObjectResult>(badRestore);
+
+        // Accept exact filename confirmation and verify safety snapshot creation + audit log
+        var okRestore = Assert.IsType<OkObjectResult>(await controller.RestoreBackup(new RestoreBackupRequestDto
+        {
+            FileName = manual.FileName,
+            ConfirmationPhrase = manual.FileName
+        }));
+        using var restoreDoc = JsonDocument.Parse(JsonSerializer.Serialize(okRestore.Value));
+        Assert.True(restoreDoc.RootElement.GetProperty("Success").GetBoolean());
+        Assert.True(restoreDoc.RootElement.GetProperty("SafetySnapshotCreated").GetBoolean());
+        string? safetyFile = restoreDoc.RootElement.GetProperty("SafetySnapshotFileName").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(safetyFile));
+        Assert.Contains("pre_restore_safety_snapshot", safetyFile!);
+        Assert.True(File.Exists(Path.Combine(_testDir, safetyFile!)));
+
+        var audits = await _dbContext.AuditLogs.ToListAsync();
+        Assert.Contains(audits, a => a.Action == "BackupRestored" && a.NewValue == safetyFile);
     }
 }

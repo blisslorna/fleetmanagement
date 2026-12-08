@@ -22,6 +22,7 @@ public class SystemSettingsGroupDto
     // Backups & Storage Policy
     public string BackupDirectory { get; set; } = string.Empty;
     public AutoBackupSchedule AutoBackupSchedule { get; set; } = AutoBackupSchedule.DailyOnStartup;
+    public int StartupBackupCooldownMinutes { get; set; } = 240; // 4 hours default; 0 = disabled
     public int BackupRetentionCount { get; set; } = 30;
     public bool EnableBackupEncryption { get; set; } = false;
     public bool HasStoredBackupCredential { get; set; } = false;
@@ -39,6 +40,9 @@ public class SystemSettingsGroupDto
     public int HolidayLeadNotificationDays { get; set; } = 1;
     public HolidayUnansweredFallbackMode HolidayUnansweredFallbackMode { get; set; } = HolidayUnansweredFallbackMode.AutoExempt;
     public int HolidayFallbackCutoffHour { get; set; } = 20;
+
+    // Month-End Period Auto-Lock
+    public int AutoLockAfterDays { get; set; } = 0; // 0 = disabled
 
     // Database Connection Info (Masked for security)
     public string MaskedConnectionString { get; set; } = string.Empty;

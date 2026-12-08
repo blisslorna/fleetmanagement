@@ -156,8 +156,8 @@ public partial class App : System.Windows.Application
                         EncryptionPassword = encPass
                     };
 
-                    await backupService.CreateBackupAsync(request);
-                    await backupService.EnforceRetentionPolicyAsync(settings.BackupDirectory, settings.BackupRetentionCount);
+                    var created = await backupService.CreateBackupAsync(request);
+                    await backupService.PruneExcessBackupsAsync(settings.BackupDirectory, settings.BackupRetentionCount, created.FileName);
                 }
             }, cts.Token);
 
@@ -181,23 +181,25 @@ public partial class App : System.Windows.Application
             var logger = scope.ServiceProvider.GetRequiredService<IAppLogger>();
 
             var settings = await settingsService.GetAllSettingsAsync();
-            if (settings.AutoBackupSchedule == AutoBackupSchedule.DailyOnStartup)
+            if (settings.AutoBackupSchedule == AutoBackupSchedule.DailyOnStartup ||
+                settings.AutoBackupSchedule == AutoBackupSchedule.Every12Hours)
             {
                 string? encPass = settings.EnableBackupEncryption
                     ? await settingsService.GetStoredBackupPasswordAsync()
                     : null;
 
-                var request = new CreateBackupRequestDto
-                {
-                    BackupDirectory = settings.BackupDirectory,
-                    BackupType = BackupType.FullAutomatedStartup,
-                    CreatedBy = "SystemStartup",
-                    EncryptionPassword = encPass
-                };
+                var outcome = await backupService.CreateStartupBackupIfDueAsync(
+                    settings.AutoBackupSchedule,
+                    settings.BackupDirectory,
+                    settings.StartupBackupCooldownMinutes,
+                    settings.BackupRetentionCount,
+                    encPass,
+                    "SystemStartup");
 
-                await backupService.CreateBackupAsync(request);
-                await backupService.EnforceRetentionPolicyAsync(settings.BackupDirectory, settings.BackupRetentionCount);
-                logger.LogInfo("Daily startup backup completed.", "Backup", "StartupBackup");
+                if (outcome.Triggered)
+                {
+                    logger.LogInfo("Daily startup backup completed.", "Backup", "StartupBackup");
+                }
             }
         }
         catch (Exception ex)

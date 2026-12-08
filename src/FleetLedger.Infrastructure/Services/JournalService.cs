@@ -1155,6 +1155,12 @@ public class JournalService(
             var blockers = new List<string>();
             if (checklist.PendingBankTransactionsCount > 0)
                 blockers.Add($"{checklist.PendingBankTransactionsCount} pending Bank/M-Pesa transaction(s) (KES {checklist.PendingBankTransactionsAmount:N2})");
+            if (checklist.UnallocatedPaymentsCount > 0)
+                blockers.Add($"{checklist.UnallocatedPaymentsCount} unallocated confirmed payment inflow(s) (KES {checklist.UnallocatedPaymentsAmount:N2})");
+            if (checklist.UnresolvedHolidayDecisionsCount > 0)
+                blockers.Add($"{checklist.UnresolvedHolidayDecisionsCount} unresolved Public Holiday target decision(s)");
+            if (checklist.OpenMaintenanceDowntimeCount > 0)
+                blockers.Add($"{checklist.OpenMaintenanceDowntimeCount} open Maintenance / active Downtime grounding(s)");
             if (!checklist.DepreciationRunCompleted)
                 blockers.Add("monthly depreciation has not been run for all active depreciable assets");
             if (!checklist.AllReconciled)
@@ -1231,6 +1237,51 @@ public class JournalService(
 
         await _auditService.LogAsync("AccountingPeriodReopened", "AccountingPeriod", period.Id.ToString(), "Closed", "Open", $"Reopened period {period.PeriodCode}: {reason}");
         return Result<AccountingPeriodDto>.Success(MapPeriodToDto(period));
+    }
+
+    public async Task<int> AutoLockEligiblePeriodsAsync(
+        int autoLockAfterDays,
+        DateTime? asOfBusinessDateEat = null,
+        string actor = "System")
+    {
+        if (autoLockAfterDays <= 0)
+            return 0;
+
+        var todayEat = (asOfBusinessDateEat ?? BusinessTime.GetCurrentBusinessDateEat()).Date;
+        var candidates = await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .Where(p => p.Status == AccountingPeriodStatus.Open && !p.IsAdjustmentPeriod)
+            .OrderBy(p => p.EndDate)
+            .ToListAsync();
+
+        int lockedCount = 0;
+        foreach (var candidate in candidates)
+        {
+            if (candidate.EndDate.Date.AddDays(autoLockAfterDays) > todayEat)
+                continue;
+
+            var closeRes = await CloseAccountingPeriodAsync(
+                candidate.Id,
+                actor,
+                enforceChecklist: true,
+                allowOverride: false,
+                overrideReason: null);
+
+            if (closeRes.IsSuccess)
+            {
+                lockedCount++;
+                await _auditService.LogAsync(
+                    action: "AccountingPeriodAutoLocked",
+                    entity: "AccountingPeriod",
+                    entityId: candidate.Id.ToString(),
+                    oldValue: "Open",
+                    newValue: $"Closed (AutoLockAfterDays={autoLockAfterDays})",
+                    description: $"Automatically locked open period {candidate.PeriodCode} ended {candidate.EndDate:yyyy-MM-dd} after {autoLockAfterDays}-day grace window.",
+                    performedBy: actor);
+            }
+        }
+
+        return lockedCount;
     }
 
     public async Task<HistoricalInitializationPreviewDto> GetHistoricalInitializationPreviewAsync()
@@ -1393,13 +1444,54 @@ public class JournalService(
 
         int pendingBankCount = pendingBankTxs.Count;
         decimal pendingBankAmount = pendingBankTxs.Sum(x => x.Amount);
-        bool step1Passed = pendingBankCount == 0;
+
+        var periodPayments = await _dbContext.Payments
+            .AsNoTracking()
+            .Where(p => p.PaymentDate >= start && p.PaymentDate < periodExclusiveEnd && p.Status == PaymentStatus.Confirmed)
+            .Select(p => new
+            {
+                p.Id,
+                p.Amount,
+                p.PaymentDate,
+                Allocated = p.Allocations.Where(a => a.Status == PaymentAllocationStatus.Active).Sum(a => a.AllocatedAmount)
+            })
+            .ToListAsync();
+
+        int unallocatedPaymentsCount = 0;
+        decimal unallocatedPaymentsAmount = 0m;
+        if (periodPayments.Count > 0)
+        {
+            var payIds = periodPayments.Select(p => p.Id).ToList();
+            var prepByPayment = await _dbContext.VehiclePrepayments
+                .AsNoTracking()
+                .Where(vp => vp.SourcePaymentId.HasValue
+                          && payIds.Contains(vp.SourcePaymentId.Value)
+                          && vp.Status != PrepaymentStatus.Reversed)
+                .GroupBy(vp => vp.SourcePaymentId!.Value)
+                .Select(g => new { PaymentId = g.Key, Amount = g.Sum(x => x.OriginalAmount) })
+                .ToDictionaryAsync(x => x.PaymentId, x => x.Amount);
+
+            foreach (var p in periodPayments)
+            {
+                decimal prepAmt = prepByPayment.TryGetValue(p.Id, out var pa) ? pa : 0m;
+                decimal remUnalloc = p.Amount - p.Allocated - prepAmt;
+                if (remUnalloc > 0.01m)
+                {
+                    unallocatedPaymentsCount++;
+                    unallocatedPaymentsAmount += remUnalloc;
+                }
+            }
+        }
+
+        bool step1Passed = pendingBankCount == 0 && unallocatedPaymentsCount == 0;
         var step1Details = pendingBankTxs
             .Take(5)
             .Select(x => $"{x.TransactionDate:yyyy-MM-dd} • {x.SourceChannel} • {x.ExternalTransactionReference} ({x.DepositorName}): KES {x.Amount:N2} [{x.Status}]")
             .ToList();
         if (pendingBankCount > 5)
             step1Details.Add($"...and {pendingBankCount - 5} more pending transaction(s).");
+        if (unallocatedPaymentsCount > 0)
+            step1Details.Add($"{unallocatedPaymentsCount} confirmed payment(s) retain KES {unallocatedPaymentsAmount:N2} in Unallocated Payment Clearing (2110).");
 
         // Step 2: Monthly Depreciation Run for periodMonth (yyyy-MM)
         var activeAssets = await _dbContext.FixedAssets
@@ -1467,9 +1559,46 @@ public class JournalService(
             step3Details.Add($"{item.SubledgerName} ({item.AccountCode}): Subledger KES {item.ExpectedSubledgerBalance:N2} vs GL KES {item.GeneralLedgerBalance:N2} (Diff KES {item.Difference:N2})");
         }
 
+        // Step 5 Checks: Unresolved Public Holidays & Open Maintenance / Active Downtime inside [start .. end]
+        var startOnly = DateOnly.FromDateTime(start);
+        var endOnly = DateOnly.FromDateTime(end);
+        int pendingHolidayDecCount = await _dbContext.PublicHolidayOccurrenceDecisions
+            .AsNoTracking()
+            .CountAsync(d => d.DecisionStatus == HolidayDecisionStatus.Pending
+                          && d.HolidayDate >= startOnly
+                          && d.HolidayDate <= endOnly);
+        int pendingHolidayRemCount = await _dbContext.DailyRemittances
+            .AsNoTracking()
+            .CountAsync(r => r.RemittanceDate >= start
+                          && r.RemittanceDate < periodExclusiveEnd
+                          && (r.IsHolidayDecisionPending || r.Status == DailyRemittanceStatus.PendingHolidayDecision));
+        int unresolvedHolidayDecisionsCount = Math.Max(pendingHolidayDecCount, pendingHolidayRemCount > 0 ? 1 : 0);
+
+        int openMaintCount = await _dbContext.MaintenanceRecords
+            .AsNoTracking()
+            .CountAsync(m => (m.Status == MaintenanceStatus.Scheduled || m.Status == MaintenanceStatus.InProgress)
+                          && m.ServiceDate >= start
+                          && m.ServiceDate < periodExclusiveEnd);
+        int activeDowntimeCount = await _dbContext.VehicleDowntimes
+            .AsNoTracking()
+            .CountAsync(d => d.Status == "Active"
+                          && d.MaintenanceRecordId == null
+                          && d.StartDate < periodExclusiveEnd
+                          && (d.EndDate == null || d.EndDate >= start));
+        int openMaintenanceDowntimeCount = openMaintCount + activeDowntimeCount;
+        bool step5Passed = unresolvedHolidayDecisionsCount == 0 && openMaintenanceDowntimeCount == 0;
+
+        var step5Details = new List<string>();
+        if (unresolvedHolidayDecisionsCount > 0)
+            step5Details.Add($"{unresolvedHolidayDecisionsCount} unresolved public holiday decision(s) ({pendingHolidayRemCount} pending vehicle shift(s)) inside period.");
+        if (openMaintCount > 0)
+            step5Details.Add($"{openMaintCount} open Scheduled/InProgress maintenance record(s) inside period.");
+        if (activeDowntimeCount > 0)
+            step5Details.Add($"{activeDowntimeCount} active unresolved vehicle downtime grounding(s) overlapping period.");
+
         // Step 4: Lock & Close Period
         bool isClosed = period?.Status == AccountingPeriodStatus.Closed;
-        bool canCloseSafely = period != null && !isClosed && step1Passed && depreciationRunCompleted && step3Passed;
+        bool canCloseSafely = period != null && !isClosed && step1Passed && depreciationRunCompleted && step3Passed && step5Passed;
         bool canOwnerOverride = period != null && !isClosed && !canCloseSafely && tb.IsBalanced;
 
         var steps = new List<MonthEndChecklistStepDto>
@@ -1478,13 +1607,17 @@ public class JournalService(
                 StepKey: "bank-deposits",
                 StepNumber: 1,
                 Title: "Pending Bank & M-Pesa Deposits",
-                Description: "Verify zero unreviewed or pending bank/M-Pesa transactions remain within the period dates.",
+                Description: "Verify zero unreviewed bank/M-Pesa transactions or unallocated inflows remain within the period dates.",
                 Status: step1Passed ? "pass" : "warning",
                 Passed: step1Passed,
                 BlocksClose: !step1Passed,
                 SummaryMetric: step1Passed
                     ? "0 pending transactions"
-                    : $"{pendingBankCount} pending (KES {pendingBankAmount:N2})",
+                    : pendingBankCount > 0 && unallocatedPaymentsCount > 0
+                        ? $"{pendingBankCount} pending (KES {pendingBankAmount:N2}) • {unallocatedPaymentsCount} unallocated (KES {unallocatedPaymentsAmount:N2})"
+                        : pendingBankCount > 0
+                            ? $"{pendingBankCount} pending (KES {pendingBankAmount:N2})"
+                            : $"{unallocatedPaymentsCount} unallocated inflow(s) (KES {unallocatedPaymentsAmount:N2})",
                 ActionLabel: step1Passed ? null : "Go to Bank Reconciliation",
                 ActionKey: step1Passed ? null : "open-bank-recon",
                 Details: step1Details
@@ -1553,6 +1686,21 @@ public class JournalService(
                             ? "override-close-period"
                             : null,
                 Details: isClosed && !string.IsNullOrWhiteSpace(period?.Notes) ? [period!.Notes!] : []
+            ),
+            new(
+                StepKey: "operational-locks",
+                StepNumber: 5,
+                Title: "Holidays, Maintenance & Downtime",
+                Description: "Confirm zero unresolved public holiday target decisions and zero open maintenance or active downtime items in the period.",
+                Status: step5Passed ? "pass" : "warning",
+                Passed: step5Passed,
+                BlocksClose: !step5Passed,
+                SummaryMetric: step5Passed
+                    ? "0 unresolved holidays • 0 open maintenance/downtime"
+                    : $"{unresolvedHolidayDecisionsCount} holiday(s) • {openMaintenanceDowntimeCount} open maintenance/downtime",
+                ActionLabel: step5Passed ? null : "Review Holidays & Maintenance",
+                ActionKey: step5Passed ? null : "open-operational-locks",
+                Details: step5Details
             )
         };
 
@@ -1578,7 +1726,11 @@ public class JournalService(
             failedReconItems,
             canCloseSafely,
             canOwnerOverride,
-            steps);
+            steps,
+            unallocatedPaymentsCount,
+            unallocatedPaymentsAmount,
+            unresolvedHolidayDecisionsCount,
+            openMaintenanceDowntimeCount);
     }
 
     public async Task<Result<AccountingExportFileDto>> ExportReportAsync(

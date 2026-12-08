@@ -58,6 +58,7 @@ public class SettingsController(ISettingsService settingsService) : ControllerBa
         if (!RolePermissions.CanManageBackups(role))
         {
             dto.AutoBackupSchedule = current.AutoBackupSchedule;
+            dto.StartupBackupCooldownMinutes = current.StartupBackupCooldownMinutes;
             dto.EnableBackupEncryption = current.EnableBackupEncryption;
             dto.BackupRetentionCount = current.BackupRetentionCount;
         }
@@ -77,6 +78,7 @@ public class SettingsController(ISettingsService settingsService) : ControllerBa
             dto.DailyTargetBackfillDays = current.DailyTargetBackfillDays;
             dto.RequireManualDepositRouting = current.RequireManualDepositRouting;
             dto.AutoApplyVehiclePrepayments = current.AutoApplyVehiclePrepayments;
+            dto.AutoLockAfterDays = current.AutoLockAfterDays;
         }
 
         if (!canEditHolidayPolicy)

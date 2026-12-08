@@ -38,12 +38,22 @@ public class SystemDiagnosticTests
 
         public string GetDefaultBackupDirectory() => _dir;
         public Task<BackupMetadataDto> CreateBackupAsync(CreateBackupRequestDto request) => throw new NotImplementedException();
+        public Task<StartupBackupExecutionResultDto> CreateStartupBackupIfDueAsync(
+            AutoBackupSchedule schedule,
+            string? backupFolder,
+            int cooldownMinutes,
+            int retentionCount,
+            string? encryptionPassword = null,
+            string createdBy = "ServerScheduledJob") => throw new NotImplementedException();
         public Task<IReadOnlyList<BackupMetadataDto>> GetBackupHistoryAsync(string? backupFolder = null) => throw new NotImplementedException();
         public Task<RestoreResultDto> RestoreBackupAsync(RestoreBackupRequestDto request) => throw new NotImplementedException();
         public Task<RestoreResultDto> RollbackFromSafetySnapshotAsync(string safetySnapshotPath, string restoredBy = "Owner", string? password = null) => throw new NotImplementedException();
         public Task<RestoreValidationResultDto> VerifyBackupIntegrityAsync(string backupFilePath, string? password = null) => throw new NotImplementedException();
         public Task<bool> DeleteBackupAsync(string backupFilePath, string deletedBy, bool isConfirmed) => throw new NotImplementedException();
         public Task<int> EnforceRetentionPolicyAsync(string backupFolder, int retentionCount) => throw new NotImplementedException();
+        public Task<BackupPruneResultDto> PruneExcessBackupsAsync(string backupFolder, int retentionCount, string? newlyCreatedFileName = null) => throw new NotImplementedException();
+        public Task<BackupProtectionToggleResultDto> ToggleBackupProtectionAsync(string backupFolder, string fileName) => throw new NotImplementedException();
+        public Task<BackupDeletionResultDto> DeleteBackupArchiveAsync(string backupFolder, string fileName, string? confirmationPhrase) => throw new NotImplementedException();
     }
 
     [Fact]

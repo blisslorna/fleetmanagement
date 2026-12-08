@@ -97,6 +97,9 @@ public class PaymentAllocationService(
             if (remittance == null)
                 return Result<PaymentAllocationResultDto>.Failure($"Daily remittance with ID {dailyRemittanceId} not found.");
 
+            if (await IsDateInClosedPeriodAsync(remittance.RemittanceDate))
+                return Result<PaymentAllocationResultDto>.Failure($"Cannot allocate payment to a closed accounting period ({remittance.RemittanceDate:yyyy-MM}).");
+
             // 4. Hard Vehicle Isolation Constraint
             if (payment.VehicleId != remittance.VehicleId)
             {
@@ -255,7 +258,9 @@ public class PaymentAllocationService(
                 .Include(dr => dr.Vehicle)
                 .Where(dr => dr.VehicleId == payment.VehicleId
                           && dr.RemittanceDate <= payDate
-                          && dr.Status != DailyRemittanceStatus.Exempted)
+                          && dr.Status != DailyRemittanceStatus.Exempted
+                          && dr.Status != DailyRemittanceStatus.PendingHolidayDecision
+                          && !dr.IsHolidayDecisionPending)
                 .OrderBy(dr => dr.RemittanceDate)
                 .ThenBy(dr => dr.Id)
                 .ToListAsync();
@@ -443,6 +448,14 @@ public class PaymentAllocationService(
             int remittanceId = allocation.DailyRemittanceId;
             decimal amount = allocation.AllocatedAmount;
 
+            var remDateCheck = await _dbContext.DailyRemittances
+                .AsNoTracking()
+                .Where(r => r.Id == remittanceId)
+                .Select(r => (DateTime?)r.RemittanceDate)
+                .FirstOrDefaultAsync();
+            if (remDateCheck.HasValue && await IsDateInClosedPeriodAsync(remDateCheck.Value))
+                return Result.Failure($"Cannot deallocate payment inside a closed accounting period ({remDateCheck.Value:yyyy-MM}).");
+
             allocation.Status = PaymentAllocationStatus.Reversed;
             allocation.ReversedAt = DateTime.UtcNow;
             allocation.ReversedBy = "Owner";
@@ -520,6 +533,9 @@ public class PaymentAllocationService(
             var oldRemittance = allocation.DailyRemittance;
             if (oldRemittance.RemittanceDate.Date == tDate)
                 return Result<PaymentAllocationResultDto>.Failure("Target date is identical to the currently assigned date.");
+
+            if (await IsDateInClosedPeriodAsync(oldRemittance.RemittanceDate) || await IsDateInClosedPeriodAsync(tDate))
+                return Result<PaymentAllocationResultDto>.Failure("Cannot reallocate payment across or within a closed accounting period.");
 
             var vehicleId = allocation.Payment.VehicleId;
             var paymentId = allocation.PaymentId;
@@ -1436,6 +1452,14 @@ public class PaymentAllocationService(
             if (!allocRes.IsSuccess)
                 throw new InvalidOperationException(allocRes.ErrorMessage);
         }
+    }
+
+    private async Task<bool> IsDateInClosedPeriodAsync(DateTime date)
+    {
+        var dt = date.Date;
+        return await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed && dt >= p.StartDate.Date && dt <= p.EndDate.Date);
     }
 
     private async Task<DailyRemittance> EnsureRemittanceForVehicleDateAsync(int vehicleId, DateTime date)

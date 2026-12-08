@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using FleetLedger.Application.Common;
@@ -34,6 +35,9 @@ public class SubledgerAccountingService(
         var driver = await _dbContext.Drivers.FindAsync(request.DriverId);
         if (driver == null)
             return Result<DriverSavingsDto>.Failure($"Driver ID {request.DriverId} not found.");
+
+        if (await IsDateInClosedPeriodAsync(request.TransactionDate))
+            return Result<DriverSavingsDto>.Failure($"Cannot record driver savings for a closed accounting period ({request.TransactionDate:MMM yyyy}).");
 
         var isRelational = _dbContext.Database.IsRelational();
         var manageTx = isRelational && _dbContext.Database.CurrentTransaction == null;
@@ -103,6 +107,9 @@ public class SubledgerAccountingService(
         if (driver == null)
             return Result<DriverSavingsDto>.Failure($"Driver ID {request.DriverId} not found.");
 
+        if (await IsDateInClosedPeriodAsync(request.TransactionDate))
+            return Result<DriverSavingsDto>.Failure($"Cannot withdraw driver savings for a closed accounting period ({request.TransactionDate:MMM yyyy}).");
+
         decimal balance = await _dbContext.DriverSavingsTransactions
             .Where(s => s.DriverId == driver.Id && !s.IsReversed)
             .SumAsync(s => s.MovementType == DriverSavingsMovementType.Withdrawal ? -s.Amount : s.Amount);
@@ -155,6 +162,15 @@ public class SubledgerAccountingService(
             entity.JournalEntryId = jrnRes.Value!.Id;
             await _dbContext.SaveChangesAsync();
             if (tx != null) await tx.CommitAsync();
+
+            await _auditService.LogAsync(
+                action: "DriverSavingsWithdrawal",
+                entity: "DriverSavingsTransaction",
+                entityId: entity.Id.ToString(),
+                oldValue: JsonSerializer.Serialize(new { BalanceBefore = balance }),
+                newValue: JsonSerializer.Serialize(new { WithdrawnAmount = request.Amount, BalanceAfter = balance - request.Amount, entity.JournalEntryId }),
+                description: $"Driver {driver.FullName} savings withdrawal of KES {request.Amount:N2} via {request.PaymentMethod}.",
+                performedBy: actor);
 
             return Result<DriverSavingsDto>.Success(new DriverSavingsDto(
                 entity.Id, driver.Id, driver.FullName, entity.MovementType, entity.Amount,
@@ -309,6 +325,9 @@ public class SubledgerAccountingService(
         if (driver == null)
             return Result<DriverLoanDto>.Failure($"Driver ID {request.DriverId} not found.");
 
+        if (await IsDateInClosedPeriodAsync(request.DisbursementDate))
+            return Result<DriverLoanDto>.Failure($"Cannot disburse driver loan into a closed accounting period ({request.DisbursementDate:MMM yyyy}).");
+
         if (request.IsNonCashConversion)
         {
             return Result<DriverLoanDto>.Failure(
@@ -388,6 +407,27 @@ public class SubledgerAccountingService(
             await _dbContext.SaveChangesAsync();
             if (tx != null) await tx.CommitAsync();
 
+            await _auditService.LogAsync(
+                action: "DriverLoanDisbursed",
+                entity: "DriverLoan",
+                entityId: loan.Id.ToString(),
+                oldValue: JsonSerializer.Serialize(new
+                {
+                    LiquidAccount = creditAcct,
+                    LiquidBalanceBefore = sourceCheck.Value.AvailableBalance,
+                    OutstandingBefore = 0m
+                }),
+                newValue: JsonSerializer.Serialize(new
+                {
+                    loan.LoanReference,
+                    LiquidAccount = creditAcct,
+                    LiquidBalanceAfter = sourceCheck.Value.AvailableBalance - loan.PrincipalAmount,
+                    OutstandingAfter = loan.OutstandingPrincipal,
+                    loan.JournalEntryId
+                }),
+                description: $"Disbursed driver loan {loan.LoanReference} of KES {loan.PrincipalAmount:N2} to {driver.FullName} from {creditAcct} ({paymentMethodToSave}).",
+                performedBy: actor);
+
             return Result<DriverLoanDto>.Success(new DriverLoanDto(
                 loan.Id, loan.LoanReference, driver.Id, driver.FullName,
                 loan.PrincipalAmount, loan.InterestRatePercent, loan.OutstandingPrincipal,
@@ -407,6 +447,9 @@ public class SubledgerAccountingService(
 
         if (request.PrincipalPaid <= 0m && request.InterestPaid <= 0m)
             return Result<DriverLoanDto>.Failure("Principal or interest paid must be greater than zero.");
+
+        if (await IsDateInClosedPeriodAsync(request.PaymentDate))
+            return Result<DriverLoanDto>.Failure($"Cannot record driver loan repayment in a closed accounting period ({request.PaymentDate:MMM yyyy}).");
 
         var isRelational = _dbContext.Database.IsRelational();
         var manageTx = isRelational && _dbContext.Database.CurrentTransaction == null;
@@ -445,6 +488,7 @@ public class SubledgerAccountingService(
             };
             _dbContext.DriverLoanRepayments.Add(repayment);
 
+            decimal outstandingBefore = loan.OutstandingPrincipal;
             loan.OutstandingPrincipal -= request.PrincipalPaid;
             if (loan.OutstandingPrincipal == 0m)
                 loan.Status = LoanStatus.PaidOff;
@@ -487,6 +531,23 @@ public class SubledgerAccountingService(
             await _dbContext.SaveChangesAsync();
             if (tx != null) await tx.CommitAsync();
 
+            await _auditService.LogAsync(
+                action: "DriverLoanRepaymentRecorded",
+                entity: "DriverLoan",
+                entityId: loan.Id.ToString(),
+                oldValue: JsonSerializer.Serialize(new { OutstandingBefore = outstandingBefore }),
+                newValue: JsonSerializer.Serialize(new
+                {
+                    loan.LoanReference,
+                    PrincipalPaid = request.PrincipalPaid,
+                    InterestPaid = request.InterestPaid,
+                    OutstandingAfter = loan.OutstandingPrincipal,
+                    LiquidAccount = cashAcct,
+                    repayment.JournalEntryId
+                }),
+                description: $"Recorded driver loan repayment for {loan.LoanReference} ({loan.Driver.FullName}): Principal KES {request.PrincipalPaid:N2}, Interest KES {request.InterestPaid:N2}, Outstanding KES {outstandingBefore:N2} -> KES {loan.OutstandingPrincipal:N2}.",
+                performedBy: actor);
+
             return Result<DriverLoanDto>.Success(new DriverLoanDto(
                 loan.Id, loan.LoanReference, loan.DriverId, loan.Driver.FullName,
                 loan.PrincipalAmount, loan.InterestRatePercent, loan.OutstandingPrincipal,
@@ -523,6 +584,9 @@ public class SubledgerAccountingService(
             return Result<BusinessLoanDto>.Failure("Loan principal must be greater than zero.");
         if (string.IsNullOrWhiteSpace(request.LenderName))
             return Result<BusinessLoanDto>.Failure("Lender name is required.");
+
+        if (await IsDateInClosedPeriodAsync(request.StartDate))
+            return Result<BusinessLoanDto>.Failure($"Cannot record business loan proceeds in a closed accounting period ({request.StartDate:MMM yyyy}).");
 
         if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
         {
@@ -669,6 +733,24 @@ public class SubledgerAccountingService(
             await _dbContext.SaveChangesAsync();
             if (tx != null) await tx.CommitAsync();
 
+            await _auditService.LogAsync(
+                action: "BusinessLoanCreated",
+                entity: "BusinessLoan",
+                entityId: loan.Id.ToString(),
+                oldValue: JsonSerializer.Serialize(new { OutstandingBefore = 0m }),
+                newValue: JsonSerializer.Serialize(new
+                {
+                    loan.LoanReference,
+                    loan.LenderName,
+                    DebitAccount = debitAcct,
+                    PrincipalAmount = loan.PrincipalAmount,
+                    OutstandingAfter = loan.OutstandingPrincipal,
+                    loan.VehicleId,
+                    loan.JournalEntryId
+                }),
+                description: $"Recorded business loan {loan.LoanReference} ({loan.LenderName}) for KES {loan.PrincipalAmount:N2} debited to {debitAcct}.",
+                performedBy: actor);
+
             return Result<BusinessLoanDto>.Success(new BusinessLoanDto(
                 loan.Id, loan.LoanReference, loan.LenderName, loan.VehicleId,
                 loan.PrincipalAmount, loan.OutstandingPrincipal, loan.InterestRatePercent,
@@ -688,6 +770,9 @@ public class SubledgerAccountingService(
 
         if (request.PrincipalPaid <= 0m && request.InterestPaid <= 0m)
             return Result<BusinessLoanDto>.Failure("Principal or interest paid must be greater than zero.");
+
+        if (await IsDateInClosedPeriodAsync(request.PaymentDate))
+            return Result<BusinessLoanDto>.Failure($"Cannot record business loan repayment in a closed accounting period ({request.PaymentDate:MMM yyyy}).");
 
         if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
         {
@@ -755,6 +840,7 @@ public class SubledgerAccountingService(
             };
             _dbContext.BusinessLoanRepayments.Add(repayment);
 
+            decimal outstandingBefore = loan.OutstandingPrincipal;
             loan.OutstandingPrincipal -= request.PrincipalPaid;
             if (loan.OutstandingPrincipal == 0m)
                 loan.Status = LoanStatus.PaidOff;
@@ -799,6 +885,29 @@ public class SubledgerAccountingService(
             repayment.JournalEntryId = jrnRes.Value!.Id;
             await _dbContext.SaveChangesAsync();
             if (tx != null) await tx.CommitAsync();
+
+            await _auditService.LogAsync(
+                action: "BusinessLoanRepaymentRecorded",
+                entity: "BusinessLoan",
+                entityId: loan.Id.ToString(),
+                oldValue: JsonSerializer.Serialize(new
+                {
+                    OutstandingBefore = outstandingBefore,
+                    LiquidAccount = cashAcct,
+                    LiquidBalanceBefore = sourceCheck.Value.AvailableBalance
+                }),
+                newValue: JsonSerializer.Serialize(new
+                {
+                    loan.LoanReference,
+                    PrincipalPaid = request.PrincipalPaid,
+                    InterestPaid = request.InterestPaid,
+                    OutstandingAfter = loan.OutstandingPrincipal,
+                    LiquidAccount = cashAcct,
+                    LiquidBalanceAfter = sourceCheck.Value.AvailableBalance - totalPaid,
+                    repayment.JournalEntryId
+                }),
+                description: $"Recorded business loan repayment for {loan.LoanReference} ({loan.LenderName}): Principal KES {request.PrincipalPaid:N2}, Interest KES {request.InterestPaid:N2}, Outstanding KES {outstandingBefore:N2} -> KES {loan.OutstandingPrincipal:N2}.",
+                performedBy: actor);
 
             return Result<BusinessLoanDto>.Success(new BusinessLoanDto(
                 loan.Id, loan.LoanReference, loan.LenderName, loan.VehicleId,
@@ -1199,6 +1308,14 @@ public class SubledgerAccountingService(
         }
 
         return result;
+    }
+
+    private async Task<bool> IsDateInClosedPeriodAsync(DateTime date)
+    {
+        var dt = date.Date;
+        return await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed && dt >= p.StartDate.Date && dt <= p.EndDate.Date);
     }
 
     private static FixedAssetDto MapAssetToDto(FixedAsset f)

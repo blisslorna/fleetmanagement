@@ -19,6 +19,7 @@ namespace FleetLedger.Web.Controllers.Api;
 [Authorize(Roles = "Owner")]
 [RequirePermission("admin.backups")]
 [Route("api/[controller]")]
+[Route("api/backups")]
 public class BackupController(
     IBackupService backupService,
     ISettingsService settingsService,
@@ -98,7 +99,7 @@ public class BackupController(
     }
 
     [HttpGet("history")]
-    public async Task<IActionResult> GetHistory()
+    public async Task<IActionResult> GetHistory([FromQuery] string? category = null, [FromQuery] string? search = null)
     {
         if (!HasBackupPermission())
             return StatusCode(403, new { success = false, message = "Only the Owner can view server backups." });
@@ -107,14 +108,48 @@ public class BackupController(
         string dir = ResolveBackupDir(settings);
 
         var history = await _backupService.GetBackupHistoryAsync(dir);
-        return Ok(history.Select(b => new
+        IEnumerable<BackupMetadataDto> filtered = history;
+
+        if (!string.IsNullOrWhiteSpace(category) && !string.Equals(category.Trim(), "All", StringComparison.OrdinalIgnoreCase))
+        {
+            string cat = category.Trim();
+            filtered = filtered.Where(b =>
+                string.Equals(b.SnapshotCategory, cat, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(b.BackupType.ToString(), cat, StringComparison.OrdinalIgnoreCase) ||
+                (string.Equals(cat, "SafetySnapshots", StringComparison.OrdinalIgnoreCase) && b.IsSafetySnapshot));
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            string q = search.Trim();
+            filtered = filtered.Where(b => b.FileName.Contains(q, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return Ok(filtered.Select(b => new
         {
             b.FileName,
             b.CreatedAtUtc,
-            b.FormattedSize,
+            CreatedAtEat = b.CreatedAtEat == default ? DateTime.SpecifyKind(b.CreatedAtUtc, DateTimeKind.Utc).AddHours(3) : b.CreatedAtEat,
+            b.FileSizeBytes,
+            FormattedSize = !b.FileExists ? "File missing" : (!string.IsNullOrWhiteSpace(b.FormattedSize) ? b.FormattedSize : FormatBytesFallback(b.FileSizeBytes)),
+            b.FileExists,
             b.BackupType,
-            b.IsSafetySnapshot
+            SnapshotCategory = string.IsNullOrWhiteSpace(b.SnapshotCategory) ? "Manual" : b.SnapshotCategory,
+            SnapshotType = string.IsNullOrWhiteSpace(b.SnapshotCategory) ? "Manual" : b.SnapshotCategory,
+            SizeBytes = b.FileSizeBytes,
+            RelativePath = string.IsNullOrWhiteSpace(b.RelativePath) ? b.FileName : b.RelativePath,
+            b.IsEncrypted,
+            b.IsSafetySnapshot,
+            b.IsPinned,
+            b.IsProtected
         }));
+    }
+
+    private static string FormatBytesFallback(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{(bytes / 1024.0):F1} KB";
+        return $"{(bytes / (1024.0 * 1024.0)):F2} MB";
     }
 
     [HttpPost("create")]
@@ -138,31 +173,152 @@ public class BackupController(
             BackupDirectory = dir,
             BackupType = BackupType.FullManual,
             CreatedBy = user,
-            CustomFileName = request?.CustomFileName,
+            CustomFileName = string.IsNullOrWhiteSpace(request?.CustomFileName) ? null : Path.GetFileName(request.CustomFileName.Trim()),
             EncryptionPassword = encPass
         };
 
+        BackupMetadataDto metadata;
         try
         {
-            var metadata = await _backupService.CreateBackupAsync(dto);
-            await _backupService.EnforceRetentionPolicyAsync(dir, settings.BackupRetentionCount);
-            return Ok(new
-            {
-                success = true,
-                backup = new
-                {
-                    metadata.FileName,
-                    metadata.CreatedAtUtc,
-                    metadata.FormattedSize,
-                    metadata.BackupType,
-                    metadata.IsSafetySnapshot
-                }
-            });
+            metadata = await _backupService.CreateBackupAsync(dto);
         }
         catch (Exception ex)
         {
-            return BadRequest(new { success = false, message = ex.Message });
+            // Backup failed: existing recovery points are left untouched (no retention pruning).
+            return BadRequest(new { success = false, message = ex.Message, prunedCount = 0 });
         }
+
+        BackupPruneResultDto prune;
+        try
+        {
+            prune = await _backupService.PruneExcessBackupsAsync(dir, settings.BackupRetentionCount, metadata.FileName);
+        }
+        catch (Exception ex)
+        {
+            prune = new BackupPruneResultDto { RetentionCount = settings.BackupRetentionCount, SkippedReason = $"Retention pruning error: {ex.Message}" };
+        }
+
+        return Ok(new
+        {
+            success = true,
+            backup = new
+            {
+                metadata.FileName,
+                metadata.CreatedAtUtc,
+                metadata.CreatedAtEat,
+                metadata.FileSizeBytes,
+                metadata.FormattedSize,
+                metadata.FileExists,
+                metadata.BackupType,
+                metadata.SnapshotCategory,
+                metadata.IsEncrypted,
+                metadata.IsSafetySnapshot,
+                metadata.IsProtected
+            },
+            prunedCount = prune.PrunedCount,
+            prunedFileNames = prune.PrunedFileNames,
+            retentionCount = prune.RetentionCount,
+            pruneSkippedReason = prune.SkippedReason
+        });
+    }
+
+    private string ActorName => User?.Identity?.Name ?? "Owner";
+    private string? ActorUserId => User?.FindFirstValue(ClaimTypes.NameIdentifier);
+    private string? ClientIp => HttpContext?.Connection?.RemoteIpAddress?.ToString();
+
+    [HttpPost("{id}/toggle-protect")]
+    public async Task<IActionResult> ToggleProtect(string id)
+    {
+        if (!HasBackupPermission())
+            return StatusCode(403, new { success = false, message = "Only the Owner can pin or unpin server backups." });
+
+        var settings = await _settingsService.GetAllSettingsAsync();
+        string dir = ResolveBackupDir(settings);
+        string safeName = Path.GetFileName(id ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(safeName) || !safeName.EndsWith(".flb", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { success = false, message = "Invalid backup archive identifier." });
+
+        var result = await _backupService.ToggleBackupProtectionAsync(dir, safeName);
+        if (!result.Success)
+        {
+            return string.Equals(result.Message, "Backup archive not found.", StringComparison.Ordinal)
+                ? NotFound(new { success = false, message = result.Message })
+                : BadRequest(new { success = false, message = result.Message, isProtected = result.After });
+        }
+
+        if (_auditService != null)
+        {
+            string metadataJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                FileName = result.FileName,
+                IsProtectedBefore = result.Before,
+                IsProtectedAfter = result.After,
+                UserId = ActorUserId,
+                UserName = ActorName,
+                ClientIpAddress = ClientIp
+            });
+            await _auditService.LogAsync(
+                "BackupProtectionToggled",
+                "Backup",
+                result.FileName,
+                result.Before ? "Protected" : "Unprotected",
+                result.After ? "Protected" : "Unprotected",
+                $"{ActorName} {(result.After ? "pinned" : "unpinned")} backup '{result.FileName}' (IsProtected {result.Before} -> {result.After}).",
+                ActorName,
+                metadataJson);
+        }
+
+        return Ok(new { success = true, message = result.Message, fileName = result.FileName, isProtected = result.After });
+    }
+
+    [HttpDelete("{id}")]
+    public async Task<IActionResult> DeleteBackup(string id, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] DeleteBackupRequest? request = null)
+    {
+        if (!HasBackupPermission())
+            return StatusCode(403, new { success = false, message = "Only the Owner can delete server backups." });
+
+        var settings = await _settingsService.GetAllSettingsAsync();
+        string dir = ResolveBackupDir(settings);
+        string safeName = Path.GetFileName(id ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(safeName) || !safeName.EndsWith(".flb", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { success = false, message = "Invalid backup archive identifier." });
+
+        var result = await _backupService.DeleteBackupArchiveAsync(dir, safeName, request?.ConfirmationPhrase);
+        if (!result.Success)
+        {
+            object body = new { success = false, message = result.Message, errorCode = result.ErrorCode, wasProtected = result.WasProtected };
+            return result.ErrorCode switch
+            {
+                "NotFound" => NotFound(body),
+                "SoleBackup" => Conflict(body),
+                _ => BadRequest(body)
+            };
+        }
+
+        if (_auditService != null)
+        {
+            string metadataJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                FileName = result.FileName,
+                SizeBytes = result.SizeBytes,
+                SnapshotType = result.SnapshotType,
+                WasProtected = result.WasProtected,
+                UserId = ActorUserId,
+                UserName = ActorName,
+                ClientIpAddress = ClientIp
+            });
+            await _auditService.LogAsync(
+                "BackupDeleted",
+                "Backup",
+                result.FileName,
+                FormatBytesFallback(result.SizeBytes),
+                null,
+                $"{ActorName} deleted {result.SnapshotType} backup '{result.FileName}' ({FormatBytesFallback(result.SizeBytes)}, WasProtected={result.WasProtected}) from {ClientIp ?? "unknown IP"}.",
+                ActorName,
+                metadataJson);
+        }
+
+        return Ok(new { success = true, message = result.Message, fileName = result.FileName });
     }
 
     [HttpPost("restore")]
@@ -171,15 +327,6 @@ public class BackupController(
         if (!HasBackupPermission())
             return StatusCode(403, new { success = false, message = "Only the Owner can restore server backups." });
 
-        if (!string.Equals(request.ConfirmationPhrase?.Trim(), "RESTORE", StringComparison.OrdinalIgnoreCase))
-        {
-            return BadRequest(new
-            {
-                success = false,
-                message = "Typed confirmation 'RESTORE' is required before restoring a live database backup."
-            });
-        }
-
         var settings = await _settingsService.GetAllSettingsAsync();
         if (!TryResolveBackupFile(settings, request.FileName, request.BackupFilePath, out string resolvedPath) ||
             !System.IO.File.Exists(resolvedPath))
@@ -187,11 +334,26 @@ public class BackupController(
             return BadRequest(new { success = false, message = "Specified backup archive was not found in the server backup directory." });
         }
 
+        string targetFileName = Path.GetFileName(resolvedPath);
+        string typedPhrase = request.ConfirmationPhrase?.Trim() ?? string.Empty;
+        bool confirmedByKeyword = string.Equals(typedPhrase, "RESTORE", StringComparison.OrdinalIgnoreCase);
+        bool confirmedByFilename = string.Equals(typedPhrase, targetFileName, StringComparison.Ordinal);
+
+        if (!confirmedByKeyword && !confirmedByFilename)
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = $"Typed confirmation 'RESTORE' or exact filename '{targetFileName}' is required before restoring a live database backup."
+            });
+        }
+
         string actor = User.Identity?.Name ?? "Owner";
         request.BackupFilePath = resolvedPath;
         request.RestoredBy = actor;
         request.CreateSafetySnapshot = true; // ALWAYS enforce verified safety snapshot before live mutation
-        if (string.IsNullOrWhiteSpace(request.DecryptionPassword) && settings.EnableBackupEncryption)
+        if (string.IsNullOrWhiteSpace(request.DecryptionPassword) &&
+            (settings.EnableBackupEncryption || settings.HasStoredBackupCredential))
         {
             request.DecryptionPassword = await _settingsService.GetStoredBackupPasswordAsync();
         }
@@ -199,15 +361,16 @@ public class BackupController(
         try
         {
             var result = await _backupService.RestoreBackupAsync(request);
+            string? safetyFileName = result.SafetySnapshotFileName ?? (result.SafetySnapshotPath != null ? Path.GetFileName(result.SafetySnapshotPath) : null);
             if (_auditService != null)
             {
                 await _auditService.LogAsync(
                     "BackupRestored",
                     "Backup",
-                    Path.GetFileName(resolvedPath),
+                    targetFileName,
                     null,
-                    result.SafetySnapshotPath != null ? Path.GetFileName(result.SafetySnapshotPath) : null,
-                    $"CRITICAL: Owner restored database from backup archive '{Path.GetFileName(resolvedPath)}' with pre-restore safety snapshot.",
+                    safetyFileName,
+                    $"CRITICAL: Owner restored database from backup archive '{targetFileName}' with pre-restore safety snapshot '{safetyFileName ?? "none"}'.",
                     actor);
             }
             return Ok(new
@@ -216,7 +379,8 @@ public class BackupController(
                 result.Message,
                 result.TablesRestored,
                 result.DurationMs,
-                SafetySnapshotCreated = !string.IsNullOrWhiteSpace(result.SafetySnapshotPath)
+                SafetySnapshotCreated = !string.IsNullOrWhiteSpace(result.SafetySnapshotPath),
+                SafetySnapshotFileName = safetyFileName
             });
         }
         catch (Exception ex)
@@ -244,6 +408,18 @@ public class BackupController(
 
         string safeDownloadName = Path.GetFileName(fullResolved);
         var bytes = await System.IO.File.ReadAllBytesAsync(fullResolved);
+        if (_auditService != null)
+        {
+            string actor = User.Identity?.Name ?? "Owner";
+            await _auditService.LogAsync(
+                "BackupDownloaded",
+                "Backup",
+                safeDownloadName,
+                null,
+                FormatBytesFallback(bytes.Length),
+                $"Owner downloaded backup archive '{safeDownloadName}'.",
+                actor);
+        }
         return File(bytes, "application/octet-stream", safeDownloadName);
     }
 }
@@ -251,4 +427,9 @@ public class BackupController(
 public class CreateBackupRequest
 {
     public string? CustomFileName { get; set; }
+}
+
+public class DeleteBackupRequest
+{
+    public string? ConfirmationPhrase { get; set; }
 }

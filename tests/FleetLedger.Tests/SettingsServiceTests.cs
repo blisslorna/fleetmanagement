@@ -55,6 +55,7 @@ public class SettingsServiceTests
         Assert.Equal(30, settings.DocumentExpiryWarningDays);
         Assert.Equal(500, settings.MaintenanceOverdueMileageBuffer);
         Assert.Equal(30, settings.BackupRetentionCount);
+        Assert.Equal(240, settings.StartupBackupCooldownMinutes);
         Assert.Equal(15, settings.SessionAutoLockMinutes);
         Assert.False(settings.HasStoredBackupCredential);
         Assert.Equal(1, settings.HolidayLeadNotificationDays);
@@ -84,6 +85,7 @@ public class SettingsServiceTests
             MaintenanceOverdueMileageBuffer = 1000,
             BackupDirectory = @"C:\FleetBackups",
             AutoBackupSchedule = AutoBackupSchedule.DailyOnExit,
+            StartupBackupCooldownMinutes = 120,
             BackupRetentionCount = 60,
             EnableBackupEncryption = true,
             SessionAutoLockMinutes = 30
@@ -104,6 +106,7 @@ public class SettingsServiceTests
         Assert.Equal(1000, fetched.MaintenanceOverdueMileageBuffer);
         Assert.Equal(@"C:\FleetBackups", fetched.BackupDirectory);
         Assert.Equal(AutoBackupSchedule.DailyOnExit, fetched.AutoBackupSchedule);
+        Assert.Equal(120, fetched.StartupBackupCooldownMinutes);
         Assert.Equal(60, fetched.BackupRetentionCount);
         Assert.True(fetched.EnableBackupEncryption);
         Assert.Equal(30, fetched.SessionAutoLockMinutes);

@@ -114,6 +114,11 @@ public partial class BackupService(
             : $"{prefix}_{DateTime.UtcNow:yyyyMMdd_HHmmss}.flb";
 
         string targetFilePath = Path.Combine(backupDir, fileName);
+        if (string.IsNullOrWhiteSpace(request.CustomFileName) && File.Exists(targetFilePath))
+        {
+            fileName = $"{prefix}_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}.flb";
+            targetFilePath = Path.Combine(backupDir, fileName);
+        }
 
         _logger.LogInfo($"Starting database backup: {fileName} (Type: {request.BackupType})", "Backup", "CreateBackup", request.CreatedBy);
 
@@ -209,22 +214,45 @@ public partial class BackupService(
         }
 
         // 6. Write container file
-        using (var fs = new FileStream(targetFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+        try
         {
-            FlbContainerWriter.WriteContainer(fs, header, finalPayload);
+            using (var fs = new FileStream(targetFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                FlbContainerWriter.WriteContainer(fs, header, finalPayload);
+                fs.Flush(flushToDisk: true);
+            }
+        }
+        catch
+        {
+            TryDeletePartialArchive(targetFilePath);
+            throw;
         }
 
         var fileInfo = new FileInfo(targetFilePath);
+        fileInfo.Refresh();
+        if (!fileInfo.Exists || fileInfo.Length <= 0)
+        {
+            TryDeletePartialArchive(targetFilePath);
+            throw new IOException($"Backup archive '{fileName}' could not be verified on disk (missing or empty). Retention pruning was not performed.");
+        }
+
+        bool isSafetySnapshot = request.BackupType == BackupType.PreRestoreSnapshot;
         var metadata = new BackupMetadataDto
         {
             FileName = fileName,
             FullPath = targetFilePath,
+            RelativePath = fileName,
             FileSizeBytes = fileInfo.Length,
             FormattedSize = FormatBytes(fileInfo.Length),
             CreatedAtUtc = manifest.CreatedAtUtc,
+            CreatedAtEat = ToEat(manifest.CreatedAtUtc),
             BackupType = manifest.BackupType,
+            SnapshotCategory = ClassifySnapshotCategory(manifest.BackupType, fileName),
             IsEncrypted = header.AlgorithmId != FlbHeader.AlgoNone,
-            IsSafetySnapshot = request.BackupType == BackupType.PreRestoreSnapshot,
+            IsSafetySnapshot = isSafetySnapshot,
+            IsPinned = false,
+            IsProtected = isSafetySnapshot,
+            FileExists = fileInfo.Exists,
             SchemaVersion = manifest.SchemaVersion,
             TableCount = manifest.TableCount,
             ChecksumSha256 = Convert.ToHexString(checksum),
@@ -392,6 +420,7 @@ public partial class BackupService(
 
                 var snapshotRequest = new CreateBackupRequestDto
                 {
+                    BackupDirectory = Path.GetDirectoryName(request.BackupFilePath),
                     BackupType = BackupType.PreRestoreSnapshot,
                     CreatedBy = request.RestoredBy,
                     CustomFileName = $"pre_restore_safety_snapshot_{DateTime.UtcNow:yyyyMMdd_HHmmss}.flb"
@@ -505,6 +534,7 @@ public partial class BackupService(
                     DurationMs = sw.ElapsedMilliseconds,
                     TablesRestored = manifest.TableCount,
                     SafetySnapshotPath = safetySnapshotPath,
+                    SafetySnapshotFileName = safetySnapshotPath != null ? Path.GetFileName(safetySnapshotPath) : null,
                     Validation = validationResult
                 };
             }
@@ -540,6 +570,7 @@ public partial class BackupService(
                 DurationMs = sw.ElapsedMilliseconds,
                 TablesRestored = manifest.TableCount,
                 SafetySnapshotPath = safetySnapshotPath,
+                SafetySnapshotFileName = safetySnapshotPath != null ? Path.GetFileName(safetySnapshotPath) : null,
                 Validation = validationResult
             };
         }
@@ -1326,6 +1357,80 @@ public partial class BackupService(
         return await Task.FromResult(result);
     }
 
+    public async Task<StartupBackupExecutionResultDto> CreateStartupBackupIfDueAsync(
+        AutoBackupSchedule schedule,
+        string? backupFolder,
+        int cooldownMinutes,
+        int retentionCount,
+        string? encryptionPassword = null,
+        string createdBy = "ServerScheduledJob")
+    {
+        if (schedule == AutoBackupSchedule.Disabled)
+        {
+            return new StartupBackupExecutionResultDto
+            {
+                Triggered = false,
+                Reason = "AutoBackupSchedule is Disabled."
+            };
+        }
+
+        if (schedule == AutoBackupSchedule.DailyOnExit)
+        {
+            return new StartupBackupExecutionResultDto
+            {
+                Triggered = false,
+                Reason = "AutoBackupSchedule is DailyOnExit; startup backup skipped."
+            };
+        }
+
+        string dir = string.IsNullOrWhiteSpace(backupFolder) ? GetDefaultBackupDirectory() : backupFolder;
+        var history = await GetBackupHistoryAsync(dir);
+
+        DateTime nowUtc = DateTime.UtcNow;
+        var latestAutomated = history
+            .Where(b => b.FileExists && (b.BackupType == BackupType.FullAutomatedStartup || b.BackupType == BackupType.FullAutomatedShutdown))
+            .OrderByDescending(b => b.CreatedAtUtc)
+            .FirstOrDefault();
+
+        int effectiveCooldownMinutes = schedule == AutoBackupSchedule.Every12Hours
+            ? Math.Max(720, Math.Clamp(cooldownMinutes, 0, 1440))
+            : Math.Clamp(cooldownMinutes, 0, 1440);
+
+        if (effectiveCooldownMinutes > 0 && latestAutomated != null)
+        {
+            var elapsed = nowUtc - latestAutomated.CreatedAtUtc;
+            if (elapsed >= TimeSpan.Zero && elapsed < TimeSpan.FromMinutes(effectiveCooldownMinutes))
+            {
+                string reason = $"Startup backup skipped: latest automated snapshot '{latestAutomated.FileName}' was created {(int)elapsed.TotalMinutes}m ago (cooldown: {effectiveCooldownMinutes}m).";
+                _logger.LogInfo(reason, "Backup", "StartupBackupThrottled", createdBy);
+                return new StartupBackupExecutionResultDto
+                {
+                    Triggered = false,
+                    Reason = reason,
+                    LastAutomatedBackupUtc = latestAutomated.CreatedAtUtc
+                };
+            }
+        }
+
+        var created = await CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = dir,
+            BackupType = BackupType.FullAutomatedStartup,
+            CreatedBy = createdBy,
+            EncryptionPassword = encryptionPassword
+        });
+
+        await PruneExcessBackupsAsync(dir, retentionCount, created.FileName);
+
+        return new StartupBackupExecutionResultDto
+        {
+            Triggered = true,
+            Reason = "Startup backup created successfully.",
+            CreatedBackup = created,
+            LastAutomatedBackupUtc = latestAutomated?.CreatedAtUtc
+        };
+    }
+
     public async Task<IReadOnlyList<BackupMetadataDto>> GetBackupHistoryAsync(string? backupFolder = null)
     {
         string dir = string.IsNullOrWhiteSpace(backupFolder) ? GetDefaultBackupDirectory() : backupFolder;
@@ -1336,12 +1441,30 @@ public partial class BackupService(
 
         var files = Directory.GetFiles(dir, "*.flb").OrderByDescending(f => File.GetCreationTimeUtc(f));
         var list = new List<BackupMetadataDto>();
+        var pinned = await LoadPinnedSetAsync(dir);
 
         foreach (var file in files)
         {
             try
             {
                 var fi = new FileInfo(file);
+                if (!fi.Exists)
+                {
+                    list.Add(new BackupMetadataDto
+                    {
+                        FileName = fi.Name,
+                        FullPath = fi.FullName,
+                        FileSizeBytes = 0,
+                        FormattedSize = "File missing",
+                        CreatedAtUtc = DateTime.UtcNow,
+                        CreatedAtEat = ToEat(DateTime.UtcNow),
+                        BackupType = BackupType.FullManual,
+                        SnapshotCategory = ClassifySnapshotCategory(BackupType.FullManual, fi.Name),
+                        FileExists = false
+                    });
+                    continue;
+                }
+
                 using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
                 var (header, _) = FlbContainerReader.ReadContainer(fs);
 
@@ -1354,16 +1477,24 @@ public partial class BackupService(
                             ? BackupType.FullAutomatedShutdown
                             : BackupType.FullManual));
 
+                DateTime createdUtc = DateTime.SpecifyKind(fi.CreationTimeUtc, DateTimeKind.Utc);
+                bool isPinned = pinned.Contains(fi.Name);
                 list.Add(new BackupMetadataDto
                 {
                     FileName = fi.Name,
                     FullPath = fi.FullName,
+                    RelativePath = fi.Name,
                     FileSizeBytes = fi.Length,
                     FormattedSize = FormatBytes(fi.Length),
-                    CreatedAtUtc = fi.CreationTimeUtc,
+                    CreatedAtUtc = createdUtc,
+                    CreatedAtEat = ToEat(createdUtc),
                     BackupType = bType,
+                    SnapshotCategory = ClassifySnapshotCategory(bType, fi.Name),
                     IsEncrypted = header.AlgorithmId != FlbHeader.AlgoNone,
                     IsSafetySnapshot = isSafety,
+                    IsPinned = isPinned,
+                    IsProtected = isSafety || isPinned,
+                    FileExists = true,
                     SchemaVersion = AppVersionInfo.ApplicationSchemaVersion,
                     ChecksumSha256 = Convert.ToHexString(header.Checksum),
                     ApplicationVersion = AppVersionInfo.Version
@@ -1375,7 +1506,7 @@ public partial class BackupService(
             }
         }
 
-        return await Task.FromResult(list);
+        return list;
     }
 
     public async Task<bool> DeleteBackupAsync(string backupFilePath, string deletedBy, bool isConfirmed)
@@ -1395,9 +1526,322 @@ public partial class BackupService(
 
     public async Task<int> EnforceRetentionPolicyAsync(string backupFolder, int retentionCount)
     {
-        var backups = await GetBackupHistoryAsync(backupFolder);
-        return await _retentionService.EnforceRetentionAsync(backups, retentionCount);
+        var result = await PruneExcessBackupsAsync(backupFolder, retentionCount);
+        return result.PrunedCount;
     }
+
+    // ------------------------------------------------------------------
+    // Retention pruning, protection (pinning) and explicit Owner deletion
+    // ------------------------------------------------------------------
+
+    public const string RetentionActor = "System Retention";
+    private const string ProtectionRegistryFileName = "backup_protection.json";
+    private static readonly SemaphoreSlim ProtectionRegistryLock = new(1, 1);
+    private static readonly SemaphoreSlim RetentionLock = new(1, 1);
+
+    private sealed class BackupProtectionRegistry
+    {
+        public List<string> PinnedFileNames { get; set; } = [];
+        public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+    }
+
+    private static async Task<HashSet<string>> LoadPinnedSetAsync(string dir)
+    {
+        string path = Path.Combine(dir, ProtectionRegistryFileName);
+        if (!File.Exists(path)) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            string raw = await File.ReadAllTextAsync(path, Encoding.UTF8);
+            var registry = JsonSerializer.Deserialize<BackupProtectionRegistry>(raw);
+            return new HashSet<string>(registry?.PinnedFileNames ?? [], StringComparer.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            // Corrupted registry: display-only fallback. PruneExcessBackupsAsync refuses to prune while the registry is unreadable.
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static async Task<bool> IsProtectionRegistryReadableAsync(string dir)
+    {
+        string path = Path.Combine(dir, ProtectionRegistryFileName);
+        if (!File.Exists(path)) return true;
+        try
+        {
+            string raw = await File.ReadAllTextAsync(path, Encoding.UTF8);
+            return JsonSerializer.Deserialize<BackupProtectionRegistry>(raw) != null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static async Task SavePinnedSetAsync(string dir, HashSet<string> pinned)
+    {
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, ProtectionRegistryFileName);
+        string tmp = path + ".tmp";
+        var registry = new BackupProtectionRegistry
+        {
+            PinnedFileNames = pinned.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
+            UpdatedAtUtc = DateTime.UtcNow
+        };
+        await File.WriteAllTextAsync(tmp, JsonSerializer.Serialize(registry, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    private static void TryDeletePartialArchive(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // Best-effort cleanup of a partially written archive
+        }
+    }
+
+    public async Task<BackupPruneResultDto> PruneExcessBackupsAsync(string backupFolder, int retentionCount, string? newlyCreatedFileName = null)
+    {
+        string dir = string.IsNullOrWhiteSpace(backupFolder) ? GetDefaultBackupDirectory() : backupFolder;
+        int effectiveRetention = Math.Max(1, retentionCount);
+        var result = new BackupPruneResultDto { RetentionCount = effectiveRetention };
+
+        // Never prune unless the newly registered archive is verified non-empty on disk
+        if (!string.IsNullOrWhiteSpace(newlyCreatedFileName))
+        {
+            var newFile = new FileInfo(Path.Combine(dir, Path.GetFileName(newlyCreatedFileName)));
+            if (!newFile.Exists || newFile.Length <= 0)
+            {
+                result.SkippedReason = $"New backup '{newlyCreatedFileName}' was not verified on disk; retention pruning skipped to preserve existing recovery points.";
+                _logger.LogWarning(result.SkippedReason, "Retention", "PruneExcessBackups", RetentionActor);
+                return result;
+            }
+        }
+
+        await RetentionLock.WaitAsync();
+        try
+        {
+            if (!await IsProtectionRegistryReadableAsync(dir))
+            {
+                result.SkippedReason = $"Backup protection registry '{ProtectionRegistryFileName}' is unreadable; retention pruning skipped so pinned archives are never deleted.";
+                _logger.LogWarning(result.SkippedReason, "Retention", "PruneExcessBackups", RetentionActor);
+                return result;
+            }
+
+            var history = (await GetBackupHistoryAsync(dir))
+                .OrderByDescending(b => b.CreatedAtUtc)
+                .ToList();
+
+            var exempt = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(newlyCreatedFileName)) exempt.Add(Path.GetFileName(newlyCreatedFileName));
+            var latestValid = history.FirstOrDefault(b => b.FileExists && b.FileSizeBytes > 0);
+            if (latestValid != null) exempt.Add(latestValid.FileName);
+
+            var unprotected = history.Where(b => !b.IsProtected).ToList();
+            int excess = unprotected.Count - effectiveRetention;
+            if (excess <= 0)
+            {
+                return result;
+            }
+
+            var candidates = unprotected
+                .Where(b => !exempt.Contains(b.FileName))
+                .OrderBy(b => b.CreatedAtUtc)
+                .Take(excess)
+                .ToList();
+
+            foreach (var backup in candidates)
+            {
+                bool fileWasMissing = !File.Exists(backup.FullPath);
+                try
+                {
+                    if (!fileWasMissing)
+                    {
+                        File.Delete(backup.FullPath);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning($"Failed to prune backup file {backup.FileName}: {ex.Message}", "Retention", "PruneExcessBackups", RetentionActor);
+                    continue;
+                }
+
+                result.PrunedCount++;
+                result.PrunedFileNames.Add(backup.FileName);
+                result.ReclaimedBytes += backup.FileSizeBytes;
+
+                string metadataJson = JsonSerializer.Serialize(new
+                {
+                    FileName = backup.FileName,
+                    SizeBytes = backup.FileSizeBytes,
+                    FormattedSize = backup.FormattedSize,
+                    SnapshotType = backup.SnapshotCategory,
+                    CreatedAtUtc = backup.CreatedAtUtc,
+                    BackupRetentionCount = effectiveRetention,
+                    Reason = "RetentionLimitExceeded",
+                    FileWasMissing = fileWasMissing,
+                    TriggeredByBackup = newlyCreatedFileName
+                });
+
+                _logger.LogInfo($"Retention policy pruned backup: {backup.FileName} ({backup.FormattedSize})", "Retention", "PruneExcessBackups", RetentionActor);
+                await _auditService.LogAsync(
+                    "BackupRetentionPruned",
+                    "Backup",
+                    backup.FileName,
+                    backup.FormattedSize,
+                    null,
+                    $"Retention pruned {backup.SnapshotCategory} backup '{backup.FileName}' ({backup.FormattedSize}); BackupRetentionCount={effectiveRetention}; Reason=RetentionLimitExceeded.",
+                    RetentionActor,
+                    metadataJson);
+            }
+
+            return result;
+        }
+        finally
+        {
+            RetentionLock.Release();
+        }
+    }
+
+    public async Task<BackupProtectionToggleResultDto> ToggleBackupProtectionAsync(string backupFolder, string fileName)
+    {
+        string dir = string.IsNullOrWhiteSpace(backupFolder) ? GetDefaultBackupDirectory() : backupFolder;
+        string safeName = Path.GetFileName(fileName ?? string.Empty);
+        var target = (await GetBackupHistoryAsync(dir)).FirstOrDefault(b => string.Equals(b.FileName, safeName, StringComparison.OrdinalIgnoreCase));
+        if (target == null)
+        {
+            return new BackupProtectionToggleResultDto { Success = false, FileName = safeName, Message = "Backup archive not found." };
+        }
+
+        if (target.IsSafetySnapshot)
+        {
+            return new BackupProtectionToggleResultDto
+            {
+                Success = false,
+                FileName = target.FileName,
+                Before = true,
+                After = true,
+                Message = "Pre-restore safety snapshots are always protected and cannot be unpinned."
+            };
+        }
+
+        await ProtectionRegistryLock.WaitAsync();
+        try
+        {
+            var pinned = await LoadPinnedSetAsync(dir);
+            bool before = pinned.Contains(target.FileName);
+            if (before) pinned.Remove(target.FileName);
+            else pinned.Add(target.FileName);
+            await SavePinnedSetAsync(dir, pinned);
+
+            return new BackupProtectionToggleResultDto
+            {
+                Success = true,
+                FileName = target.FileName,
+                Before = before,
+                After = !before,
+                Message = !before
+                    ? $"'{target.FileName}' is now pinned and excluded from automatic retention pruning."
+                    : $"'{target.FileName}' was unpinned and is eligible for automatic retention pruning."
+            };
+        }
+        finally
+        {
+            ProtectionRegistryLock.Release();
+        }
+    }
+
+    public async Task<BackupDeletionResultDto> DeleteBackupArchiveAsync(string backupFolder, string fileName, string? confirmationPhrase)
+    {
+        string dir = string.IsNullOrWhiteSpace(backupFolder) ? GetDefaultBackupDirectory() : backupFolder;
+        string safeName = Path.GetFileName(fileName ?? string.Empty);
+        var history = await GetBackupHistoryAsync(dir);
+        var target = history.FirstOrDefault(b => string.Equals(b.FileName, safeName, StringComparison.OrdinalIgnoreCase));
+        if (target == null)
+        {
+            return new BackupDeletionResultDto { Success = false, ErrorCode = "NotFound", FileName = safeName, Message = "Backup archive not found." };
+        }
+
+        var baseResult = new BackupDeletionResultDto
+        {
+            FileName = target.FileName,
+            SizeBytes = target.FileSizeBytes,
+            SnapshotType = target.SnapshotCategory,
+            WasProtected = target.IsProtected
+        };
+
+        int validCount = history.Count(b => b.FileExists && b.FileSizeBytes > 0);
+        if (validCount <= 1 && target.FileExists && target.FileSizeBytes > 0)
+        {
+            baseResult.ErrorCode = "SoleBackup";
+            baseResult.Message = "This is the only remaining valid backup. Create another backup before deleting it.";
+            return baseResult;
+        }
+
+        if (target.IsProtected)
+        {
+            string typed = confirmationPhrase?.Trim() ?? string.Empty;
+            bool confirmed = string.Equals(typed, "DELETE", StringComparison.Ordinal) ||
+                             string.Equals(typed, target.FileName, StringComparison.Ordinal);
+            if (!confirmed)
+            {
+                baseResult.ErrorCode = "ConfirmationRequired";
+                baseResult.Message = $"'{target.FileName}' is protected. Type DELETE or the exact filename to confirm deletion.";
+                return baseResult;
+            }
+        }
+
+        try
+        {
+            if (File.Exists(target.FullPath))
+            {
+                File.Delete(target.FullPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            baseResult.ErrorCode = "IoError";
+            baseResult.Message = $"Unable to delete backup archive: {ex.Message}";
+            return baseResult;
+        }
+
+        if (target.IsPinned)
+        {
+            await ProtectionRegistryLock.WaitAsync();
+            try
+            {
+                var pinned = await LoadPinnedSetAsync(dir);
+                if (pinned.Remove(target.FileName)) await SavePinnedSetAsync(dir, pinned);
+            }
+            finally
+            {
+                ProtectionRegistryLock.Release();
+            }
+        }
+
+        baseResult.Success = true;
+        baseResult.Message = $"Backup '{target.FileName}' deleted.";
+        return baseResult;
+    }
+
+    private static string ClassifySnapshotCategory(BackupType backupType, string fileName)
+    {
+        if (backupType == BackupType.PreRestoreSnapshot || fileName.StartsWith("pre_restore", StringComparison.OrdinalIgnoreCase))
+            return "PreRestoreSafety";
+        if (backupType == BackupType.FullAutomatedStartup || fileName.StartsWith("startup", StringComparison.OrdinalIgnoreCase))
+            return "Startup";
+        if (backupType == BackupType.FullAutomatedShutdown || fileName.StartsWith("shutdown", StringComparison.OrdinalIgnoreCase))
+            return "Shutdown";
+        if (fileName.StartsWith("scheduled", StringComparison.OrdinalIgnoreCase))
+            return "Scheduled";
+        return "Manual";
+    }
+
+    private static DateTime ToEat(DateTime utcTime)
+        => DateTime.SpecifyKind(utcTime, DateTimeKind.Utc).AddHours(3);
 
     private static string FormatBytes(long bytes)
     {
