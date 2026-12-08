@@ -22,4 +22,9 @@ public interface IDailyRemittanceService
     Task<Result<int>> RebuildAllocationsCacheAsync();
     Task<VehicleFinancialPositionDto> GetVehicleFinancialPositionAsync(int vehicleId, DateTime startDate, DateTime endDate);
     Task<FleetFinancialPositionDto> GetFleetFinancialPositionAsync(DateTime startDate, DateTime endDate);
+    Task<Result<PendingHolidayDecisionSummaryDto>> ApplyHolidayDecisionAsync(int holidayId, DateOnly date, HolidayDecisionRequestDto request, string userId);
+    Task<Result<PendingHolidayShiftItemDto>> UpdateHolidayShiftOutcomeAsync(int shiftId, UpdateHolidayShiftOutcomeDto dto, string userId);
+    Task<IReadOnlyList<PendingHolidayDecisionSummaryDto>> GetPendingHolidayDecisionsAsync(bool includeDecided = false, bool withinLeadWindowOnly = false);
+    Task<PendingHolidayDecisionSummaryDto?> GetHolidayDecisionDetailAsync(int holidayId, DateOnly date);
+    Task<Result<RemittanceItemDto>> RecordVoluntaryHolidayCollectionAsync(int remittanceId, decimal amount, string? notes, string recordedBy);
 }

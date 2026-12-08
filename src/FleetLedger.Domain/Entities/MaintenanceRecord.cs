@@ -26,4 +26,10 @@ public class MaintenanceRecord : BaseEntity
 
     public int? ExpenseId { get; set; }
     public Expense? Expense { get; set; }
+
+    public ShiftImpactMode ShiftImpactMode { get; set; } = ShiftImpactMode.NoShiftImpact;
+    public DateTime? ImpactStartDate { get; set; }
+    public DateTime? ImpactEndDate { get; set; }
+    public decimal? AdjustedExpectedAmount { get; set; }
+    public int? LinkedDowntimeId { get; set; }
 }

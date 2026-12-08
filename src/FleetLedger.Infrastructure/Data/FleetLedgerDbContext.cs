@@ -48,6 +48,8 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
     public DbSet<BusinessLoanRepayment> BusinessLoanRepayments => Set<BusinessLoanRepayment>();
     public DbSet<FixedAsset> FixedAssets => Set<FixedAsset>();
     public DbSet<PublicHoliday> PublicHolidays => Set<PublicHoliday>();
+    public DbSet<PublicHolidayOccurrenceDecision> PublicHolidayOccurrenceDecisions => Set<PublicHolidayOccurrenceDecision>();
+    public DbSet<OwnerNotification> OwnerNotifications => Set<OwnerNotification>();
     public DbSet<DailyDigestLog> DailyDigestLogs => Set<DailyDigestLog>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -312,6 +314,8 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
             entity.Property(e => e.OriginalTarget).HasPrecision(18, 2);
             entity.Property(e => e.ExpectedAmount).HasPrecision(18, 2);
             entity.Property(e => e.CachedAllocatedAmount).HasPrecision(18, 2);
+            entity.Property(e => e.ActualRemittedAmount).HasPrecision(18, 2).HasDefaultValue(0m);
+            entity.Property(e => e.IsHolidayDecisionPending).HasDefaultValue(false);
             entity.Property(e => e.DayStatus).HasConversion<string>().HasMaxLength(20);
             entity.Property(e => e.Status).HasConversion<string>().HasMaxLength(30);
 
@@ -356,6 +360,7 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
             entity.Property(e => e.DayOffType).HasMaxLength(30);
             entity.Property(e => e.OccurrenceReason).HasMaxLength(255);
             entity.Property(e => e.IsReplacementDriver).HasDefaultValue(false);
+            entity.Property(e => e.HolidayWorkOutcome).HasConversion<string>().HasMaxLength(30).HasDefaultValue(HolidayWorkOutcome.NotApplicable);
             entity.Property(e => e.Notes).HasMaxLength(255);
 
             entity.HasOne(e => e.DailyRemittance)
@@ -442,6 +447,10 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
             entity.Property(e => e.TechnicianNotes).HasMaxLength(500);
             entity.Property(e => e.MaintenanceType).HasConversion<string>().HasMaxLength(50);
             entity.Property(e => e.Status).HasConversion<string>().HasMaxLength(30);
+            entity.Property(e => e.ShiftImpactMode).HasConversion<string>().HasMaxLength(40).HasDefaultValue(ShiftImpactMode.NoShiftImpact);
+            entity.Property(e => e.ImpactStartDate).HasColumnType("date");
+            entity.Property(e => e.ImpactEndDate).HasColumnType("date");
+            entity.Property(e => e.AdjustedExpectedAmount).HasPrecision(18, 2);
 
             entity.HasOne(e => e.Vehicle)
                   .WithMany(v => v.MaintenanceRecords)
@@ -494,6 +503,7 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
             entity.Property(e => e.Entity).HasMaxLength(50).IsRequired();
             entity.Property(e => e.EntityId).HasMaxLength(50);
             entity.Property(e => e.PerformedBy).HasMaxLength(50);
+            entity.Property(e => e.MetadataJson).HasColumnType("longtext");
         });
 
         // 18. SystemSetting
@@ -910,6 +920,50 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
             entity.Property(e => e.Name).HasMaxLength(120).IsRequired();
             entity.Property(e => e.Notes).HasMaxLength(500);
             entity.HasIndex(e => new { e.Date, e.IsRecurringAnnual }).IsUnique();
+        });
+
+        // 35b. PublicHolidayOccurrenceDecision
+        modelBuilder.Entity<PublicHolidayOccurrenceDecision>(entity =>
+        {
+            entity.ToTable("public_holiday_occurrence_decisions");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.HolidayDate).HasColumnType("date").IsRequired();
+            entity.Property(e => e.DecisionStatus).HasConversion<string>().HasMaxLength(30).IsRequired();
+            entity.Property(e => e.TargetPercentage).HasPrecision(5, 2);
+            entity.Property(e => e.FallbackApplied).HasDefaultValue(false);
+            entity.Property(e => e.Notes).HasMaxLength(500);
+            entity.Property(e => e.DecidedByUserId).HasMaxLength(100);
+            entity.HasIndex(e => new { e.PublicHolidayId, e.HolidayDate }).IsUnique();
+
+            entity.HasOne(e => e.PublicHoliday)
+                  .WithMany(h => h.OccurrenceDecisions)
+                  .HasForeignKey(e => e.PublicHolidayId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 35c. OwnerNotification
+        modelBuilder.Entity<OwnerNotification>(entity =>
+        {
+            entity.ToTable("owner_notifications");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.NotificationType).HasMaxLength(60).IsRequired();
+            entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Message).HasMaxLength(1000).IsRequired();
+            entity.Property(e => e.Severity).HasConversion<string>().HasMaxLength(30).IsRequired();
+            entity.Property(e => e.HolidayDate).HasColumnType("date");
+            entity.Property(e => e.ActionUrl).HasMaxLength(200);
+            entity.Property(e => e.Status).HasMaxLength(30).IsRequired();
+            entity.Property(e => e.IsRead).HasDefaultValue(false);
+            entity.Property(e => e.ResolvedByUserId).HasMaxLength(100);
+            entity.Property(e => e.DeduplicationKey).HasMaxLength(120).IsRequired();
+            entity.HasIndex(e => e.DeduplicationKey).IsUnique();
+            entity.HasIndex(e => new { e.Status, e.HolidayDate });
+
+            entity.HasOne(e => e.PublicHoliday)
+                  .WithMany()
+                  .HasForeignKey(e => e.PublicHolidayId)
+                  .IsRequired(false)
+                  .OnDelete(DeleteBehavior.SetNull);
         });
 
         // 36. DailyDigestLog

@@ -1,32 +1,37 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Common;
 using FleetLedger.Domain.Entities;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Infrastructure.Services;
 using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
 [ApiController]
 [Authorize]
-[RequirePermission("fleet.view", "drivers.view", "fleet.shifts")]
+[RequirePermission("fleet.view", "drivers.view", "fleet.shifts", "Shifts.Holiday.View", "Shifts.Holiday.MarkAttendance", "Shifts.Holiday.ApproveDecision", "Shifts.Holiday.OverrideDecision")]
 [Route("api/[controller]")]
 public class ShiftsController(
     FleetLedgerDbContext dbContext,
     IDailyRemittanceService remittanceService,
-    IAuditService auditService) : ControllerBase
+    IAuditService auditService,
+    HolidayDecisionProcessor? holidayProcessor = null) : ControllerBase
 {
     private readonly FleetLedgerDbContext _dbContext = dbContext;
     private readonly IDailyRemittanceService _remittanceService = remittanceService;
     private readonly IAuditService _auditService = auditService;
+    private readonly HolidayDecisionProcessor? _holidayProcessor = holidayProcessor;
 
     [HttpGet("summary")]
     public async Task<IActionResult> GetSummary([FromQuery] string? date = null)
@@ -118,9 +123,22 @@ public class ShiftsController(
         var matchedHoliday = MatchHoliday(holidays, targetDate);
         bool isHoliday = matchedHoliday != null;
         string? holidayName = matchedHoliday?.Name;
+        PublicHolidayOccurrenceDecision? holidayDecision = null;
+        if (matchedHoliday != null)
+        {
+            var dateOnly = DateOnly.FromDateTime(targetDate);
+            holidayDecision = await _dbContext.PublicHolidayOccurrenceDecisions
+                .AsNoTracking()
+                .FirstOrDefaultAsync(d => d.PublicHolidayId == matchedHoliday.Id && d.HolidayDate == dateOnly);
+        }
+        bool isPendingHolidayDecision = isHoliday && (holidayDecision == null || holidayDecision.DecisionStatus == HolidayDecisionStatus.Pending);
+        bool isHolidayExempt = isHoliday && holidayDecision?.DecisionStatus == HolidayDecisionStatus.Exempted;
 
         var result = remittances.Select(r =>
         {
+            bool effectivePending = isPendingHolidayDecision || r.IsHolidayDecisionPending || r.Status == DailyRemittanceStatus.PendingHolidayDecision;
+            bool effectiveExempt = isHolidayExempt || r.Status == DailyRemittanceStatus.Exempted;
+
             var shifts = r.DriverShifts
                 .OrderBy(s => s.StartTime ?? TimeSpan.Zero)
                 .Select(s => new ShiftScheduleItemDto(
@@ -141,7 +159,10 @@ public class ShiftsController(
                     OperatingDate: r.RemittanceDate,
                     IsPublicHoliday: isHoliday,
                     PublicHolidayName: holidayName,
-                    IndicativeTarget: isHoliday ? 0m : s.IndicativeTarget
+                    IndicativeTarget: (effectivePending || effectiveExempt) ? 0m : s.IndicativeTarget,
+                    HolidayWorkOutcome: s.HolidayWorkOutcome,
+                    HolidayDecisionStatus: holidayDecision?.DecisionStatus,
+                    IsHolidayDecisionPending: effectivePending
                 )).ToList();
 
             return new VehicleDailyScheduleDto(
@@ -149,14 +170,20 @@ public class ShiftsController(
                 VehicleRegistration: r.Vehicle.RegistrationNumber,
                 VehicleMakeModel: $"{r.Vehicle.Make} {r.Vehicle.Model}",
                 VehicleStatus: r.Vehicle.Status,
-                EffectiveDailyTarget: isHoliday ? 0m : r.GetEffectiveTarget(),
+                EffectiveDailyTarget: (effectivePending || effectiveExempt) ? 0m : r.GetEffectiveTarget(),
                 DailyRemittanceId: r.Id,
                 RemittanceStatus: r.Status,
                 AllocatedAmount: r.GetAuthoritativeAllocatedAmount(),
-                OutstandingBalance: isHoliday ? 0m : r.GetAuthoritativeBalance(),
+                OutstandingBalance: (effectivePending || effectiveExempt) ? 0m : r.GetAuthoritativeBalance(),
                 Shifts: shifts,
                 IsPublicHoliday: isHoliday,
-                PublicHolidayName: holidayName
+                PublicHolidayName: holidayName,
+                PublicHolidayId: matchedHoliday?.Id,
+                HolidayDecisionStatus: holidayDecision?.DecisionStatus,
+                IsHolidayDecisionPending: effectivePending,
+                HolidayTargetPercentage: holidayDecision?.TargetPercentage,
+                HolidayFallbackApplied: holidayDecision?.FallbackApplied ?? false,
+                ActualRemittedAmount: r.ActualRemittedAmount
             );
         }).ToList();
 
@@ -839,9 +866,11 @@ public class ShiftsController(
             .CountAsync(s => s.DriverId == driverId && !string.IsNullOrEmpty(s.OccurrenceReason));
 
         var holidays = await _dbContext.PublicHolidays.AsNoTracking().ToListAsync();
-        var historyItems = rawShifts.Select(s => {
+        var historyItems = rawShifts.Select(s =>
+        {
             var r = s.DailyRemittance;
             var v = r?.Vehicle;
+
             bool isOffRoad = !string.IsNullOrEmpty(s.OccurrenceReason);
             var hMatch = r != null ? MatchHoliday(holidays, r.RemittanceDate) : null;
             bool isHol = hMatch != null;
@@ -905,9 +934,11 @@ public class ShiftsController(
                 if (!string.IsNullOrEmpty(shiftForDay.OccurrenceReason))
                     status = "VehicleDowntime";
                 else if (shiftForDay.IsDayOff)
-                    status = shiftForDay.DayOffType switch {
+                    status = shiftForDay.DayOffType switch
+                    {
                         "Routine" => "RoutineDayOff",
                         "Swapped" => "SwappedDayOff",
+
                         _ => "AdHocDayOff"
                     };
                 else
@@ -1253,7 +1284,7 @@ public class ShiftsController(
         bool healed = false;
         foreach (var r in rawRemittances)
         {
-            bool allGrounded = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => s.ScheduleStatus == ScheduleStatus.Cancelled && !string.IsNullOrEmpty(s.OccurrenceReason));
+            bool allGrounded = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => (s.ScheduleStatus == ScheduleStatus.Cancelled || s.ScheduleStatus == ScheduleStatus.VehicleOffRoad) && !string.IsNullOrEmpty(s.OccurrenceReason));
             if (allGrounded && (r.Status != DailyRemittanceStatus.Exempted || r.ExpectedAmount != 0m))
             {
                 r.Status = DailyRemittanceStatus.Exempted;
@@ -1323,7 +1354,7 @@ public class ShiftsController(
                 exemptedAmount,
                 isFullExemption,
                 remittanceStatus = r.Status.ToString(),
-                shiftStatus = shift != null ? (shift.ScheduleStatus == ScheduleStatus.Cancelled ? "Off-Road (Grounded)" : $"Reduced Shift ({shift.ShiftType})") : "Off-Road"
+                shiftStatus = shift != null ? ((shift.ScheduleStatus == ScheduleStatus.Cancelled || shift.ScheduleStatus == ScheduleStatus.VehicleOffRoad) ? "Off-Road (Grounded)" : (shift.ScheduleStatus == ScheduleStatus.PartialShift ? $"Partial Shift ({shift.ShiftType})" : $"Reduced Shift ({shift.ShiftType})")) : "Off-Road"
             };
         }).ToList();
 
@@ -1707,27 +1738,9 @@ public class ShiftsController(
         _dbContext.PublicHolidays.Add(holiday);
         await _dbContext.SaveChangesAsync();
 
-        // Update any existing DailyRemittances matching this holiday date to Exempted (KES 0)
-        var targetDt = dto.Date.ToDateTime(TimeOnly.MinValue);
-        var matchingRemittances = await _dbContext.DailyRemittances
-            .Include(r => r.DriverShifts)
-            .Where(r => dto.IsRecurringAnnual
-                ? (r.RemittanceDate.Month == dto.Date.Month && r.RemittanceDate.Day == dto.Date.Day)
-                : r.RemittanceDate == targetDt)
-            .ToListAsync();
-
-        foreach (var rem in matchingRemittances)
-        {
-            rem.ExpectedAmount = 0m;
-            rem.Status = DailyRemittanceStatus.Exempted;
-            rem.Notes = $"Exempted: Public Holiday ({holiday.Name})";
-            foreach (var sh in rem.DriverShifts)
-            {
-                sh.IndicativeTarget = 0m;
-            }
-        }
-        if (matchingRemittances.Count > 0)
-            await _dbContext.SaveChangesAsync();
+        int updatedRemittances = await SyncPendingHolidayDecisionAndRemittancesAsync(holiday);
+        if (_holidayProcessor != null)
+            await _holidayProcessor.ProcessAsync();
 
         await _auditService.LogAsync(
             action: "PublicHolidayCreated",
@@ -1735,9 +1748,231 @@ public class ShiftsController(
             entityId: holiday.Id.ToString(),
             oldValue: null,
             newValue: $"{holiday.Date:yyyy-MM-dd} — {holiday.Name} (Recurring: {holiday.IsRecurringAnnual})",
-            description: $"Added public holiday '{holiday.Name}' on {holiday.Date:yyyy-MM-dd}. Updated {matchingRemittances.Count} remittance(s).");
+            description: $"Added public holiday '{holiday.Name}' on {holiday.Date:yyyy-MM-dd}. Synced {updatedRemittances} remittance(s) as PendingHolidayDecision.");
 
         return Ok(new PublicHolidayDto(holiday.Id, holiday.Date, holiday.Name, holiday.IsRecurringAnnual, holiday.Notes));
+    }
+
+    [HttpPut("public-holidays/{id:int}")]
+    [RequirePermission("fleet.shifts", "fleet.manage")]
+    public async Task<IActionResult> UpdatePublicHoliday(int id, [FromBody] CreatePublicHolidayDto dto)
+    {
+        var holiday = await _dbContext.PublicHolidays.FindAsync(id);
+        if (holiday == null)
+            return NotFound(new { message = "Public holiday not found." });
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(new { message = "Holiday name is required." });
+
+        var duplicate = await _dbContext.PublicHolidays
+            .AnyAsync(h => h.Id != id && h.Date == dto.Date && h.IsRecurringAnnual == dto.IsRecurringAnnual);
+        if (duplicate)
+            return BadRequest(new { message = $"A public holiday already exists for {dto.Date:yyyy-MM-dd}." });
+
+        string oldSummary = $"{holiday.Date:yyyy-MM-dd} — {holiday.Name} (Recurring: {holiday.IsRecurringAnnual})";
+        holiday.Date = dto.Date;
+        holiday.Name = dto.Name.Trim();
+        holiday.IsRecurringAnnual = dto.IsRecurringAnnual;
+        holiday.Notes = dto.Notes?.Trim();
+        await _dbContext.SaveChangesAsync();
+
+        int updatedRemittances = await SyncPendingHolidayDecisionAndRemittancesAsync(holiday);
+        if (_holidayProcessor != null)
+            await _holidayProcessor.ProcessAsync();
+
+        await _auditService.LogAsync(
+            action: "PublicHolidayUpdated",
+            entity: "PublicHoliday",
+            entityId: holiday.Id.ToString(),
+            oldValue: oldSummary,
+            newValue: $"{holiday.Date:yyyy-MM-dd} — {holiday.Name} (Recurring: {holiday.IsRecurringAnnual})",
+            description: $"Updated public holiday '{holiday.Name}' on {holiday.Date:yyyy-MM-dd}. Synced {updatedRemittances} remittance(s).");
+
+        return Ok(new PublicHolidayDto(holiday.Id, holiday.Date, holiday.Name, holiday.IsRecurringAnnual, holiday.Notes));
+    }
+
+    [HttpGet("holidays/pending-decisions")]
+    [RequirePermission("Shifts.Holiday.View")]
+    public async Task<IActionResult> GetPendingHolidayDecisions([FromQuery] bool includeDecided = false, [FromQuery] bool withinLeadWindowOnly = true)
+    {
+        var items = await _remittanceService.GetPendingHolidayDecisionsAsync(includeDecided, withinLeadWindowOnly);
+        return Ok(items);
+    }
+
+    [HttpGet("holidays/{holidayId:int}/decision")]
+    [RequirePermission("Shifts.Holiday.View")]
+    public async Task<IActionResult> GetHolidayDecisionDetail(int holidayId, [FromQuery] DateOnly? date = null)
+    {
+        var holiday = await _dbContext.PublicHolidays.AsNoTracking().FirstOrDefaultAsync(h => h.Id == holidayId);
+        if (holiday == null)
+            return NotFound(new { message = "Public holiday not found." });
+
+        var resolvedDate = date ?? ResolveTargetHolidayDate(holiday);
+        var detail = await _remittanceService.GetHolidayDecisionDetailAsync(holidayId, resolvedDate);
+        return detail == null ? NotFound(new { message = "Holiday occurrence not found." }) : Ok(detail);
+    }
+
+    [HttpPost("holidays/{holidayId:int}/decision")]
+    [RequirePermission("Shifts.Holiday.ApproveDecision", "Shifts.Holiday.OverrideDecision")]
+    public async Task<IActionResult> SubmitHolidayDecision(int holidayId, [FromBody] HolidayDecisionRequestDto request)
+    {
+        var holiday = await _dbContext.PublicHolidays.AsNoTracking().FirstOrDefaultAsync(h => h.Id == holidayId);
+        if (holiday == null)
+            return NotFound(new { message = "Public holiday not found." });
+
+        var resolvedDate = request.HolidayDate ?? ResolveTargetHolidayDate(holiday);
+        string userId = User.Identity?.Name ?? "Owner";
+        string? role = User.FindFirstValue(ClaimTypes.Role);
+
+        var existingDecision = await _dbContext.PublicHolidayOccurrenceDecisions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(d => d.PublicHolidayId == holidayId && d.HolidayDate == resolvedDate);
+        bool isOverride = existingDecision != null && existingDecision.DecisionStatus != HolidayDecisionStatus.Pending;
+
+        if (isOverride && !RolePermissions.CanOverrideHolidayDecision(role))
+        {
+            await _auditService.LogAsync(
+                "AuthorizationDenied",
+                "AccessControl",
+                Request.Path.Value,
+                null,
+                "Shifts.Holiday.OverrideDecision",
+                $"User '{userId}' with role '{role}' was denied overriding holiday decision for '{holiday.Name}' ({resolvedDate:yyyy-MM-dd}).",
+                userId);
+            return StatusCode(403, new { success = false, message = "You do not have permission (Shifts.Holiday.OverrideDecision) to override a confirmed or fallback-applied holiday decision." });
+        }
+
+        if (!isOverride && !RolePermissions.CanApproveHolidayDecision(role))
+        {
+            await _auditService.LogAsync(
+                "AuthorizationDenied",
+                "AccessControl",
+                Request.Path.Value,
+                null,
+                "Shifts.Holiday.ApproveDecision",
+                $"User '{userId}' with role '{role}' was denied approving pending holiday decision for '{holiday.Name}' ({resolvedDate:yyyy-MM-dd}).",
+                userId);
+            return StatusCode(403, new { success = false, message = "You do not have permission (Shifts.Holiday.ApproveDecision) to approve holiday target decisions." });
+        }
+
+        string? clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString();
+        var enrichedRequest = request with { ClientIpAddress = clientIp };
+        var result = await _remittanceService.ApplyHolidayDecisionAsync(holidayId, resolvedDate, enrichedRequest, userId);
+        if (!result.IsSuccess)
+        {
+            if (result.ErrorMessage != null && result.ErrorMessage.Contains("closed accounting period", StringComparison.OrdinalIgnoreCase))
+                return Conflict(new { message = result.ErrorMessage });
+            return BadRequest(new { message = result.ErrorMessage });
+        }
+
+        return Ok(result.Value);
+    }
+
+    [HttpPost("{shiftId:int}/holiday-outcome")]
+    [RequirePermission("Shifts.Holiday.MarkAttendance")]
+    public async Task<IActionResult> MarkHolidayShiftOutcome(int shiftId, [FromBody] UpdateHolidayShiftOutcomeDto dto)
+    {
+        string userId = User.Identity?.Name ?? "Owner";
+        string? clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString();
+        var result = await _remittanceService.UpdateHolidayShiftOutcomeAsync(
+            shiftId,
+            dto with { ClientIpAddress = clientIp },
+            userId);
+
+        if (!result.IsSuccess)
+        {
+            if (result.ErrorMessage != null && result.ErrorMessage.Contains("closed accounting period", StringComparison.OrdinalIgnoreCase))
+                return Conflict(new { message = result.ErrorMessage });
+            return BadRequest(new { message = result.ErrorMessage });
+        }
+
+        return Ok(result.Value);
+    }
+
+    [HttpPost("holidays/voluntary-collection")]
+    [RequirePermission("fleet.shifts", "fleet.manage", "remittances.manage")]
+    public async Task<IActionResult> RecordVoluntaryHolidayCollection([FromBody] VoluntaryHolidayCollectionDto dto)
+    {
+        string userId = User.Identity?.Name ?? "Owner";
+        var res = await _remittanceService.RecordVoluntaryHolidayCollectionAsync(dto.RemittanceId, dto.Amount, dto.Notes, userId);
+        return res.IsSuccess ? Ok(res.Value) : BadRequest(new { message = res.ErrorMessage });
+    }
+
+    private static DateOnly ResolveTargetHolidayDate(PublicHoliday holiday)
+    {
+        if (!holiday.IsRecurringAnnual)
+            return holiday.Date;
+
+        var todayEat = DateOnly.FromDateTime(BusinessTime.GetCurrentBusinessDateEat());
+        int day = Math.Min(holiday.Date.Day, DateTime.DaysInMonth(todayEat.Year, holiday.Date.Month));
+        var candidate = new DateOnly(todayEat.Year, holiday.Date.Month, day);
+        return candidate;
+    }
+
+    private async Task<int> SyncPendingHolidayDecisionAndRemittancesAsync(PublicHoliday holiday)
+    {
+        var targetDt = holiday.Date.ToDateTime(TimeOnly.MinValue);
+        var matchingRemittances = await _dbContext.DailyRemittances
+            .Include(r => r.Vehicle)
+            .Include(r => r.DriverShifts)
+            .Where(r => holiday.IsRecurringAnnual
+                ? (r.RemittanceDate.Month == holiday.Date.Month && r.RemittanceDate.Day == holiday.Date.Day)
+                : r.RemittanceDate == targetDt)
+            .ToListAsync();
+
+        var existingDecisions = await _dbContext.PublicHolidayOccurrenceDecisions
+            .Where(d => d.PublicHolidayId == holiday.Id)
+            .ToDictionaryAsync(d => d.HolidayDate);
+
+        var occurrenceDates = matchingRemittances
+            .Select(r => DateOnly.FromDateTime(r.RemittanceDate.Date))
+            .Distinct()
+            .ToList();
+        if (!holiday.IsRecurringAnnual && !occurrenceDates.Contains(holiday.Date))
+            occurrenceDates.Add(holiday.Date);
+
+        foreach (var occDate in occurrenceDates)
+        {
+            if (!existingDecisions.ContainsKey(occDate))
+            {
+                var dec = new PublicHolidayOccurrenceDecision
+                {
+                    PublicHolidayId = holiday.Id,
+                    HolidayDate = occDate,
+                    DecisionStatus = HolidayDecisionStatus.Pending
+                };
+                _dbContext.PublicHolidayOccurrenceDecisions.Add(dec);
+                existingDecisions[occDate] = dec;
+            }
+        }
+
+        int syncedCount = 0;
+        foreach (var rem in matchingRemittances)
+        {
+            bool offRoad = rem.Vehicle != null && rem.Vehicle.Status != VehicleStatus.Active;
+            if (offRoad) continue;
+
+            var occDate = DateOnly.FromDateTime(rem.RemittanceDate.Date);
+            if (!existingDecisions.TryGetValue(occDate, out var dec) || dec.DecisionStatus == HolidayDecisionStatus.Pending)
+            {
+                if (rem.OriginalTarget <= 0m && rem.Vehicle != null)
+                    rem.OriginalTarget = Math.Max(0m, rem.Vehicle.ExpectedDailyRemittance);
+
+                rem.IsHolidayDecisionPending = true;
+                rem.ExpectedAmount = 0m;
+                rem.Status = DailyRemittanceStatus.PendingHolidayDecision;
+                rem.Notes = $"Pending Holiday Decision: {holiday.Name}";
+                foreach (var sh in rem.DriverShifts)
+                {
+                    sh.IndicativeTarget = 0m;
+                    sh.HolidayWorkOutcome = sh.IsDayOff ? HolidayWorkOutcome.HolidayOff : HolidayWorkOutcome.Pending;
+                }
+                syncedCount++;
+            }
+        }
+
+        await _dbContext.SaveChangesAsync();
+        return syncedCount;
     }
 
     [HttpDelete("public-holidays/{id:int}")]

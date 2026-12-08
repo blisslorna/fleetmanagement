@@ -263,6 +263,7 @@ public class AuditController(
             Description = RedactSecrets(item.Description),
             PreviousValue = RedactSecrets(item.PreviousValue),
             NewValue = RedactSecrets(item.NewValue),
+            MetadataJson = RedactSecrets(item.MetadataJson),
             Outcome = item.Outcome
         };
     }

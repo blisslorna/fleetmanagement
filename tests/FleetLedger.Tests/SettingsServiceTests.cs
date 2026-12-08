@@ -57,6 +57,9 @@ public class SettingsServiceTests
         Assert.Equal(30, settings.BackupRetentionCount);
         Assert.Equal(15, settings.SessionAutoLockMinutes);
         Assert.False(settings.HasStoredBackupCredential);
+        Assert.Equal(1, settings.HolidayLeadNotificationDays);
+        Assert.Equal(HolidayUnansweredFallbackMode.AutoExempt, settings.HolidayUnansweredFallbackMode);
+        Assert.Equal(20, settings.HolidayFallbackCutoffHour);
     }
 
     [Fact]

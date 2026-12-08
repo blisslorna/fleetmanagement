@@ -19,7 +19,7 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
 {
     private readonly FleetLedgerDbContext _dbContext = dbContext;
 
-    public async Task LogAsync(
+    public Task LogAsync(
         string action,
         string entity,
         string? entityId,
@@ -27,6 +27,17 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
         string? newValue,
         string description,
         string performedBy = "Owner")
+        => LogAsync(action, entity, entityId, oldValue, newValue, description, performedBy, null);
+
+    public async Task LogAsync(
+        string action,
+        string entity,
+        string? entityId,
+        string? oldValue,
+        string? newValue,
+        string description,
+        string performedBy,
+        string? metadataJson)
     {
         try
         {
@@ -38,6 +49,7 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
                 PreviousValue = oldValue,
                 NewValue = newValue,
                 Description = description,
+                MetadataJson = metadataJson,
                 PerformedBy = performedBy,
                 Timestamp = DateTime.UtcNow
             };
@@ -127,10 +139,13 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
         var mapped = rawList.Select(a =>
         {
             var (category, severity) = ClassifyAudit(a.Action, a.Entity, a.Description);
-            string actorRole = string.Equals(a.PerformedBy, "System", StringComparison.OrdinalIgnoreCase)
+            bool isSystemWorker = string.Equals(a.PerformedBy, "System", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(a.PerformedBy, "System Worker", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(a.PerformedBy, "SystemFallback", StringComparison.OrdinalIgnoreCase);
+            string actorRole = isSystemWorker
                 ? "System"
                 : (actorRoles.TryGetValue(a.PerformedBy ?? string.Empty, out var r) ? r : "Owner");
-            string source = string.Equals(a.PerformedBy, "System", StringComparison.OrdinalIgnoreCase)
+            string source = isSystemWorker
                 ? "Background / System"
                 : (a.Entity.Contains("Webhook", StringComparison.OrdinalIgnoreCase) ? "Webhook Gateway" : "Web UI / API");
             string subjectTag = ExtractSubjectTag(a.Entity, a.Action, a.Description);
@@ -155,6 +170,7 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
                 Description = a.Description,
                 PreviousValue = a.PreviousValue,
                 NewValue = a.NewValue,
+                MetadataJson = a.MetadataJson,
                 Outcome = a.Action.Contains("Denied", StringComparison.OrdinalIgnoreCase) ? "Denied"
                         : (a.Action.Contains("Failed", StringComparison.OrdinalIgnoreCase) ? "Failed"
                         : (a.Action.Contains("Pending", StringComparison.OrdinalIgnoreCase) ? "Pending" : "Success"))
@@ -221,6 +237,17 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
         {
             category = "Financial & Ledger";
         }
+        else if (ent.Equals("PublicHoliday", StringComparison.OrdinalIgnoreCase) ||
+                 ent.Equals("PublicHolidayPolicy", StringComparison.OrdinalIgnoreCase) ||
+                 act.Equals("HolidayDecisionApproved", StringComparison.OrdinalIgnoreCase) ||
+                 act.Equals("HolidayDecisionOverridden", StringComparison.OrdinalIgnoreCase) ||
+                 act.Equals("HolidayFallbackExecuted", StringComparison.OrdinalIgnoreCase) ||
+                 act.Equals("HolidayShiftOutcomeUpdated", StringComparison.OrdinalIgnoreCase) ||
+                 act.Equals("HolidayPolicySettingsChanged", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Holiday", StringComparison.OrdinalIgnoreCase))
+        {
+            category = "Holiday & Target Policy";
+        }
         else if (ent.Equals("DailyRemittance", StringComparison.OrdinalIgnoreCase) ||
                  ent.Equals("Payment", StringComparison.OrdinalIgnoreCase) ||
                  ent.Equals("PaymentAllocation", StringComparison.OrdinalIgnoreCase) ||
@@ -232,10 +259,8 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
         }
         else if (ent.Equals("Shift", StringComparison.OrdinalIgnoreCase) ||
                  ent.Equals("DriverAssignment", StringComparison.OrdinalIgnoreCase) ||
-                 ent.Equals("PublicHoliday", StringComparison.OrdinalIgnoreCase) ||
                  ent.Equals("VehicleOccurrence", StringComparison.OrdinalIgnoreCase) ||
-                 act.Contains("DayClosed", StringComparison.OrdinalIgnoreCase) ||
-                 act.Contains("Holiday", StringComparison.OrdinalIgnoreCase))
+                 act.Contains("DayClosed", StringComparison.OrdinalIgnoreCase))
         {
             category = "Shifts & Holidays";
         }
@@ -269,7 +294,8 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
                  act.Contains("PasswordReset", StringComparison.OrdinalIgnoreCase) ||
                  act.Contains("RoleUpdated", StringComparison.OrdinalIgnoreCase) ||
                  act.Contains("Reopen", StringComparison.OrdinalIgnoreCase) ||
-                 act.Contains("Cleared", StringComparison.OrdinalIgnoreCase))
+                 act.Contains("Cleared", StringComparison.OrdinalIgnoreCase) ||
+                 act.Contains("Fallback", StringComparison.OrdinalIgnoreCase))
         {
             severity = "Warning";
         }
@@ -316,6 +342,7 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
 
         if (ent.Equals("AccountingPeriod", StringComparison.OrdinalIgnoreCase) ||
             ent.Equals("PublicHoliday", StringComparison.OrdinalIgnoreCase) ||
+            ent.Equals("PublicHolidayPolicy", StringComparison.OrdinalIgnoreCase) ||
             act.Contains("Period", StringComparison.OrdinalIgnoreCase) ||
             act.Contains("Holiday", StringComparison.OrdinalIgnoreCase))
             return "Period";
@@ -395,7 +422,9 @@ public class AuditService(FleetLedgerDbContext dbContext) : IAuditService
         {
             return string.Equals(entry.Entity, "DailyRemittance", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(entry.Entity, "PublicHoliday", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(entry.Entity, "PublicHolidayPolicy", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(entry.Entity, "VehicleOccurrence", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(entry.Category, "Holiday & Target Policy", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(entry.Category, "Shifts & Holidays", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(entry.Category, "Fleet & Compliance", StringComparison.OrdinalIgnoreCase);
         }

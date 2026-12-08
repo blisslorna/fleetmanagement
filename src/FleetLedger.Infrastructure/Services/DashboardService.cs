@@ -30,8 +30,8 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
         bool healedToday = false;
         foreach (var r in todayRemittances)
         {
-            bool allShiftsGrounded = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => s.ScheduleStatus == ScheduleStatus.Cancelled && !string.IsNullOrEmpty(s.OccurrenceReason));
-            bool allShiftsGroundedOrOff = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => s.IsDayOff || (s.ScheduleStatus == ScheduleStatus.Cancelled && !string.IsNullOrEmpty(s.OccurrenceReason)));
+            bool allShiftsGrounded = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => (s.ScheduleStatus == ScheduleStatus.Cancelled || s.ScheduleStatus == ScheduleStatus.VehicleOffRoad) && !string.IsNullOrEmpty(s.OccurrenceReason));
+            bool allShiftsGroundedOrOff = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => s.IsDayOff || ((s.ScheduleStatus == ScheduleStatus.Cancelled || s.ScheduleStatus == ScheduleStatus.VehicleOffRoad) && !string.IsNullOrEmpty(s.OccurrenceReason)));
             if (allShiftsGroundedOrOff && (r.Status != DailyRemittanceStatus.Exempted || r.ExpectedAmount != 0m))
             {
                 r.Status = DailyRemittanceStatus.Exempted;
@@ -56,7 +56,7 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
         int totalMatatus = await _dbContext.Vehicles.CountAsync(v => v.Status != VehicleStatus.Sold && v.Status != VehicleStatus.Decommissioned);
         int activeDrivers = await _dbContext.Drivers.CountAsync(d => d.Status == DriverStatus.Active);
 
-        decimal todayExpected = todayRemittances.Where(r => r.Status != DailyRemittanceStatus.Exempted).Sum(r => r.GetEffectiveTarget());
+        decimal todayExpected = todayRemittances.Where(r => r.Status != DailyRemittanceStatus.Exempted && r.Status != DailyRemittanceStatus.PendingHolidayDecision && !r.IsHolidayDecisionPending).Sum(r => r.GetEffectiveTarget());
         decimal todayReceived = todayRemittances.Sum(r => r.GetAuthoritativeAllocatedAmount());
         decimal todayOutstanding = todayRemittances.Sum(r => r.GetAuthoritativeBalance());
 
@@ -90,15 +90,20 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
 
         var periodRemittances = await periodQuery.ToListAsync();
 
-        decimal periodExpected = periodRemittances.Where(r => r.Status != DailyRemittanceStatus.Exempted).Sum(r => r.GetEffectiveTarget());
+        decimal periodExpected = periodRemittances.Where(r => r.Status != DailyRemittanceStatus.Exempted && r.Status != DailyRemittanceStatus.PendingHolidayDecision && !r.IsHolidayDecisionPending).Sum(r => r.GetEffectiveTarget());
         decimal periodReceived = periodRemittances.Sum(r => r.GetAuthoritativeAllocatedAmount());
         decimal periodOutstanding = periodRemittances.Sum(r => r.GetAuthoritativeBalance());
 
-        // Total Cumulative Arrears across all active unexempted, underpaid remittances up to today
+        // Total Cumulative Arrears across all active unexempted, underpaid remittances up to today (excluding pending holiday decisions)
         var allUnpaidRemittances = await _dbContext.DailyRemittances
             .Include(dr => dr.Allocations)
             .Include(dr => dr.Adjustments)
-            .Where(dr => dr.RemittanceDate <= today && dr.Status != DailyRemittanceStatus.Exempted && dr.Status != DailyRemittanceStatus.FullyPaid && dr.Status != DailyRemittanceStatus.Overpaid)
+            .Where(dr => dr.RemittanceDate <= today
+                      && dr.Status != DailyRemittanceStatus.Exempted
+                      && dr.Status != DailyRemittanceStatus.PendingHolidayDecision
+                      && !dr.IsHolidayDecisionPending
+                      && dr.Status != DailyRemittanceStatus.FullyPaid
+                      && dr.Status != DailyRemittanceStatus.Overpaid)
             .ToListAsync();
 
         decimal totalCumulativeArrears = allUnpaidRemittances.Sum(r => r.GetAuthoritativeBalance());

@@ -65,6 +65,22 @@ public static class RolePermissions
         {
             [Owner] = true, [FinanceOfficer] = false, [FleetManager] = true, [OperationsOfficer] = true, [Auditor] = false, [Admin] = true, [Viewer] = false
         }),
+        ("Shifts.Holiday.View", "Shifts & Remittances", "View Holiday Banners, Decisions & Badges", "View", new(StringComparer.OrdinalIgnoreCase)
+        {
+            [Owner] = true, [FinanceOfficer] = true, [FleetManager] = true, [OperationsOfficer] = true, [Auditor] = true, [Admin] = true, [Viewer] = true
+        }),
+        ("Shifts.Holiday.MarkAttendance", "Shifts & Remittances", "Mark Driver Holiday Work Outcome (Worked / Off)", "Edit", new(StringComparer.OrdinalIgnoreCase)
+        {
+            [Owner] = true, [FinanceOfficer] = false, [FleetManager] = true, [OperationsOfficer] = true, [Auditor] = false, [Admin] = true, [Viewer] = false
+        }),
+        ("Shifts.Holiday.ApproveDecision", "Shifts & Remittances", "Approve Pending Public Holiday Targets", "Edit", new(StringComparer.OrdinalIgnoreCase)
+        {
+            [Owner] = true, [FinanceOfficer] = false, [FleetManager] = false, [OperationsOfficer] = false, [Auditor] = false, [Admin] = true, [Viewer] = false
+        }),
+        ("Shifts.Holiday.OverrideDecision", "Shifts & Remittances", "Override Confirmed / Fallback Holiday Decisions", "Edit", new(StringComparer.OrdinalIgnoreCase)
+        {
+            [Owner] = true, [FinanceOfficer] = false, [FleetManager] = false, [OperationsOfficer] = false, [Auditor] = false, [Admin] = true, [Viewer] = false
+        }),
         ("financial.maintenance_view", "Maintenance", "View Maintenance & Repairs", "View", new(StringComparer.OrdinalIgnoreCase)
         {
             [Owner] = true, [FinanceOfficer] = true, [FleetManager] = true, [OperationsOfficer] = true, [Auditor] = true, [Admin] = true, [Viewer] = true
@@ -150,6 +166,10 @@ public static class RolePermissions
             [Owner] = true, [FinanceOfficer] = true, [FleetManager] = false, [OperationsOfficer] = false, [Auditor] = true, [Admin] = true, [Viewer] = false
         }),
         ("admin.settings", "Administration", "Edit System Settings & Encryption", "Edit", new(StringComparer.OrdinalIgnoreCase)
+        {
+            [Owner] = true, [FinanceOfficer] = false, [FleetManager] = false, [OperationsOfficer] = false, [Auditor] = false, [Admin] = true, [Viewer] = false
+        }),
+        ("Settings.HolidayPolicy.Edit", "Settings", "Edit Public Holiday Notification & Fallback Policy", "Edit", new(StringComparer.OrdinalIgnoreCase)
         {
             [Owner] = true, [FinanceOfficer] = false, [FleetManager] = false, [OperationsOfficer] = false, [Auditor] = false, [Admin] = true, [Viewer] = false
         }),
@@ -356,6 +376,21 @@ public static class RolePermissions
 
     public static bool CanManageSettings(string? role) =>
         HasPermission(role, "admin.settings");
+
+    public static bool CanViewHoliday(string? role) =>
+        HasPermission(role, "Shifts.Holiday.View");
+
+    public static bool CanMarkHolidayAttendance(string? role) =>
+        HasPermission(role, "Shifts.Holiday.MarkAttendance");
+
+    public static bool CanApproveHolidayDecision(string? role) =>
+        HasPermission(role, "Shifts.Holiday.ApproveDecision");
+
+    public static bool CanOverrideHolidayDecision(string? role) =>
+        HasPermission(role, "Shifts.Holiday.OverrideDecision");
+
+    public static bool CanEditHolidayPolicy(string? role) =>
+        HasPermission(role, "Settings.HolidayPolicy.Edit");
 
     /// <summary>
     /// Owner-only server backups, download, and restore operations.

@@ -157,7 +157,9 @@ public record VehicleMaintenanceSummaryDto(
     string Garage,
     DateTime? NextServiceDate,
     string? Notes,
-    string Status
+    string Status,
+    string? ShiftImpactMode = null,
+    decimal? AdjustedExpectedAmount = null
 );
 
 public record VehiclePaymentItemDto(

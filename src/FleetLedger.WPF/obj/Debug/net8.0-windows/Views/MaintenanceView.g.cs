@@ -54,7 +54,7 @@ namespace FleetLedger.WPF.Views {
                 return;
             }
             _contentLoaded = true;
-            System.Uri resourceLocater = new System.Uri("/FleetLedger.WPF;V1.0.0.0;component/views/maintenanceview.xaml", System.UriKind.Relative);
+            System.Uri resourceLocater = new System.Uri("/FleetLedger.WPF;component/views/maintenanceview.xaml", System.UriKind.Relative);
             
             #line 1 "..\..\..\..\Views\MaintenanceView.xaml"
             System.Windows.Application.LoadComponent(this, resourceLocater);

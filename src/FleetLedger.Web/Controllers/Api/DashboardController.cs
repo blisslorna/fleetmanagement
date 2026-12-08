@@ -81,6 +81,8 @@ public class DashboardController(IDashboardService dashboardService, FleetLedger
             .Take(5)
             .Select(r => new
             {
+                id = r.Id,
+                remittanceDate = r.RemittanceDate,
                 vehicleRegistration = r.Vehicle.RegistrationNumber,
                 driverName = r.Driver != null ? r.Driver.FullName : "Unassigned",
                 expectedAmount = r.ExpectedAmount,

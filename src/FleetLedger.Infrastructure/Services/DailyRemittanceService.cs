@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using FleetLedger.Application.Common;
@@ -46,6 +47,11 @@ public class DailyRemittanceService(
             .FirstOrDefaultAsync();
         bool isPublicHoliday = matchedHoliday != null;
         string? holidayName = matchedHoliday?.Name;
+        PublicHolidayOccurrenceDecision? holidayDecision = null;
+        if (matchedHoliday != null)
+        {
+            holidayDecision = await EnsureHolidayOccurrenceDecisionAsync(matchedHoliday.Id, targetDateOnly);
+        }
 
         var allVehicles = await _dbContext.Vehicles
             .Include(v => v.Route)
@@ -81,29 +87,50 @@ public class DailyRemittanceService(
             bool isNonRevenue = string.Equals(vehicle.VehicleType, "Personal / Non-Revenue", StringComparison.OrdinalIgnoreCase);
             decimal baseTarget = isNonRevenue ? 0m : Math.Max(0m, vehicle.ExpectedDailyRemittance);
 
-            bool isExempt = vehicle.Status == VehicleStatus.Inactive
+            bool isVehicleOffRoad = vehicle.Status == VehicleStatus.Inactive
                          || vehicle.Status == VehicleStatus.UnderMaintenance
                          || vehicle.Status == VehicleStatus.Suspended
                          || vehicle.Status == VehicleStatus.Decommissioned
                          || vehicle.Status == VehicleStatus.Sold;
-            string? vehicleOffRoadReason = isExempt ? $"Vehicle {vehicle.RegistrationNumber} Off-Road ({vehicle.Status})" : null;
+            string? vehicleOffRoadReason = isVehicleOffRoad ? $"Vehicle {vehicle.RegistrationNumber} Off-Road ({vehicle.Status})" : null;
 
             bool allDriversRoutineDayOff = activeAssignments.Count > 0 && activeAssignments.All(a => a.Driver?.RoutineDayOff.HasValue == true && a.Driver.RoutineDayOff.Value == targetDate.DayOfWeek);
-            if (allDriversRoutineDayOff || isPublicHoliday)
+            bool isHolidayPending = isPublicHoliday && !isVehicleOffRoad && !isNonRevenue && !allDriversRoutineDayOff
+                && (holidayDecision == null || holidayDecision.DecisionStatus == HolidayDecisionStatus.Pending);
+            bool isHolidayExempt = isPublicHoliday && holidayDecision?.DecisionStatus == HolidayDecisionStatus.Exempted;
+            bool isExempt = isVehicleOffRoad || allDriversRoutineDayOff || isHolidayExempt;
+
+            decimal holidayPct = 100m;
+            if (isPublicHoliday && !isHolidayPending && !isExempt && holidayDecision != null)
             {
-                isExempt = true;
+                holidayPct = holidayDecision.DecisionStatus == HolidayDecisionStatus.Reduced
+                    ? Math.Clamp(holidayDecision.TargetPercentage ?? 100m, 0m, 100m)
+                    : 100m;
             }
+            decimal effectiveInitialTarget = (isExempt || isNonRevenue || isHolidayPending)
+                ? 0m
+                : Math.Round(baseTarget * (holidayPct / 100m), 2, MidpointRounding.AwayFromZero);
 
             var dayStatus = targetDate >= DateTime.UtcNow.Date ? DailyRemittanceDayStatus.Open : DailyRemittanceDayStatus.Closed;
-            var initialStatus = (isExempt || isNonRevenue)
-                ? DailyRemittanceStatus.Exempted
-                : (baseTarget == 0m ? DailyRemittanceStatus.FullyPaid : (dayStatus == DailyRemittanceDayStatus.Open ? DailyRemittanceStatus.Pending : DailyRemittanceStatus.Underpaid));
+            var initialStatus = isHolidayPending
+                ? DailyRemittanceStatus.PendingHolidayDecision
+                : ((isExempt || isNonRevenue || (isPublicHoliday && effectiveInitialTarget == 0m))
+                    ? DailyRemittanceStatus.Exempted
+                    : (effectiveInitialTarget == 0m ? DailyRemittanceStatus.FullyPaid : (dayStatus == DailyRemittanceDayStatus.Open ? DailyRemittanceStatus.Pending : DailyRemittanceStatus.Underpaid)));
 
-            string? remittanceNotes = isPublicHoliday
-                ? $"Exempted: Public Holiday ({holidayName})"
-                : (vehicleOffRoadReason != null
-                    ? $"Exempted: {vehicleOffRoadReason}"
-                    : (allDriversRoutineDayOff ? $"Exempted: Driver routine rest day ({targetDate.DayOfWeek})" : (isNonRevenue ? "Personal / Non-Revenue vehicle (No remittance expected)" : null)));
+            string? remittanceNotes = isHolidayPending
+                ? $"Pending Holiday Decision: {holidayName}"
+                : (isHolidayExempt
+                    ? $"Exempted: Public Holiday ({holidayName})"
+                    : (vehicleOffRoadReason != null
+                        ? $"Exempted: {vehicleOffRoadReason}"
+                        : (allDriversRoutineDayOff
+                            ? $"Exempted: Driver routine rest day ({targetDate.DayOfWeek})"
+                            : (isNonRevenue
+                                ? "Personal / Non-Revenue vehicle (No remittance expected)"
+                                : (isPublicHoliday && holidayDecision?.DecisionStatus == HolidayDecisionStatus.Reduced
+                                    ? $"Holiday Target Reduced {holidayPct:0.##}% ({holidayName})"
+                                    : (isPublicHoliday ? $"Holiday Target Enforced ({holidayName})" : null))))));
 
             if (!existingMap.TryGetValue(vehicle.Id, out var remittance))
             {
@@ -126,12 +153,14 @@ public class DailyRemittanceService(
                     DriverId = activeAssignments.Count > 0 ? activeAssignments[0].DriverId : null,
                     Driver = activeAssignments.Count > 0 ? activeAssignments[0].Driver : null,
                     RemittanceDate = targetDate,
-                    OriginalTarget = isExempt ? 0m : baseTarget,
-                    ExpectedAmount = isExempt ? 0m : baseTarget,
+                    OriginalTarget = (isVehicleOffRoad || isNonRevenue || (allDriversRoutineDayOff && !isPublicHoliday)) ? 0m : baseTarget,
+                    ExpectedAmount = effectiveInitialTarget,
+                    IsHolidayDecisionPending = isHolidayPending,
                     DayStatus = dayStatus,
                     Status = initialStatus,
                     Notes = remittanceNotes,
-                    CachedAllocatedAmount = 0m
+                    CachedAllocatedAmount = 0m,
+                    ActualRemittedAmount = 0m
                 };
 
                 // Populate driver shifts with intelligent routine day off and vehicle occurrence detection
@@ -140,7 +169,18 @@ public class DailyRemittanceService(
                     bool isRoutineDayOff = a.Driver?.RoutineDayOff.HasValue == true && a.Driver.RoutineDayOff.Value == targetDate.DayOfWeek;
                     var shiftStatus = isRoutineDayOff ? ScheduleStatus.DayOff : (vehicleOffRoadReason != null ? ScheduleStatus.Cancelled : ScheduleStatus.Scheduled);
                     var shiftType = isRoutineDayOff ? ShiftType.DayOff : a.ShiftType;
-                    var notes = isRoutineDayOff ? $"Routine rest day ({targetDate.DayOfWeek})" : vehicleOffRoadReason;
+                    var notes = isRoutineDayOff ? $"Routine rest day ({targetDate.DayOfWeek})" : (vehicleOffRoadReason ?? (isPublicHoliday ? $"Public Holiday: {holidayName}" : null));
+                    var workOutcome = HolidayWorkOutcome.NotApplicable;
+                    if (isPublicHoliday)
+                    {
+                        workOutcome = isHolidayPending
+                            ? (isRoutineDayOff ? HolidayWorkOutcome.HolidayOff : HolidayWorkOutcome.Pending)
+                            : (isExempt || isRoutineDayOff
+                                ? HolidayWorkOutcome.HolidayOff
+                                : (holidayDecision?.DecisionStatus == HolidayDecisionStatus.Reduced
+                                    ? HolidayWorkOutcome.PartialShift
+                                    : (a.IsCoDriver ? HolidayWorkOutcome.ReliefWorked : HolidayWorkOutcome.Worked)));
+                    }
 
                     newRemittance.DriverShifts.Add(new DailyRemittanceDriverShift
                     {
@@ -149,12 +189,13 @@ public class DailyRemittanceService(
                         Driver = a.Driver!,
                         ShiftType = shiftType,
                         ScheduleStatus = shiftStatus,
-                        IndicativeTarget = (isRoutineDayOff || isExempt) ? 0m : baseTarget,
+                        IndicativeTarget = (isRoutineDayOff || isExempt || isHolidayPending) ? 0m : effectiveInitialTarget,
                         IsDayOff = isRoutineDayOff,
                         DayOffType = isRoutineDayOff ? "Routine" : null,
                         OccurrenceReason = vehicleOffRoadReason,
                         Notes = notes,
-                        IsReplacementDriver = a.IsCoDriver
+                        IsReplacementDriver = a.IsCoDriver,
+                        HolidayWorkOutcome = workOutcome
                     });
                 }
 
@@ -174,6 +215,16 @@ public class DailyRemittanceService(
                         var shiftType = isRoutineDayOff ? ShiftType.DayOff : a.ShiftType;
                         var notes = isRoutineDayOff ? $"Routine rest day ({targetDate.DayOfWeek})" : (vehicleOffRoadReason ?? (isPublicHoliday ? $"Public Holiday: {holidayName}" : null));
 
+                        var workOutcome = isPublicHoliday
+                            ? (isHolidayPending
+                                ? (isRoutineDayOff ? HolidayWorkOutcome.HolidayOff : HolidayWorkOutcome.Pending)
+                                : (isExempt || isRoutineDayOff
+                                    ? HolidayWorkOutcome.HolidayOff
+                                    : (holidayDecision?.DecisionStatus == HolidayDecisionStatus.Reduced
+                                        ? HolidayWorkOutcome.PartialShift
+                                        : (a.IsCoDriver ? HolidayWorkOutcome.ReliefWorked : HolidayWorkOutcome.Worked))))
+                            : HolidayWorkOutcome.NotApplicable;
+
                         var shift = new DailyRemittanceDriverShift
                         {
                             DailyRemittanceId = remittance.Id,
@@ -181,12 +232,13 @@ public class DailyRemittanceService(
                             Driver = a.Driver!,
                             ShiftType = shiftType,
                             ScheduleStatus = shiftStatus,
-                            IndicativeTarget = (isRoutineDayOff || isExempt) ? 0m : baseTarget,
+                            IndicativeTarget = (isRoutineDayOff || isExempt || isHolidayPending) ? 0m : effectiveInitialTarget,
                             IsDayOff = isRoutineDayOff,
                             DayOffType = isRoutineDayOff ? "Routine" : null,
                             OccurrenceReason = vehicleOffRoadReason,
                             Notes = notes,
-                            IsReplacementDriver = a.IsCoDriver
+                            IsReplacementDriver = a.IsCoDriver,
+                            HolidayWorkOutcome = workOutcome
                         };
                         remittance.DriverShifts.Add(shift);
                         _dbContext.DailyRemittanceDriverShifts.Add(shift);
@@ -194,16 +246,36 @@ public class DailyRemittanceService(
                     hasNew = true;
                 }
 
-                if (isPublicHoliday && (remittance.Status != DailyRemittanceStatus.Exempted || remittance.ExpectedAmount != 0m))
+                if (isPublicHoliday && !isVehicleOffRoad && !isNonRevenue && !allDriversRoutineDayOff)
                 {
-                    remittance.ExpectedAmount = 0m;
-                    remittance.Status = DailyRemittanceStatus.Exempted;
-                    remittance.Notes = $"Exempted: Public Holiday ({holidayName})";
-                    foreach (var sh in remittance.DriverShifts)
+                    if (isHolidayPending && (!remittance.IsHolidayDecisionPending || remittance.Status != DailyRemittanceStatus.PendingHolidayDecision))
                     {
-                        sh.IndicativeTarget = 0m;
+                        if (remittance.OriginalTarget <= 0m) remittance.OriginalTarget = baseTarget;
+                        remittance.IsHolidayDecisionPending = true;
+                        remittance.ExpectedAmount = 0m;
+                        remittance.Status = DailyRemittanceStatus.PendingHolidayDecision;
+                        remittance.Notes = $"Pending Holiday Decision: {holidayName}";
+                        foreach (var sh in remittance.DriverShifts)
+                        {
+                            sh.IndicativeTarget = 0m;
+                            sh.HolidayWorkOutcome = sh.IsDayOff ? HolidayWorkOutcome.HolidayOff : HolidayWorkOutcome.Pending;
+                        }
+                        hasNew = true;
                     }
-                    hasNew = true;
+                    else if (isHolidayExempt && (remittance.Status != DailyRemittanceStatus.Exempted || remittance.ExpectedAmount != 0m || remittance.IsHolidayDecisionPending))
+                    {
+                        remittance.IsHolidayDecisionPending = false;
+                        remittance.ExpectedAmount = 0m;
+                        remittance.Status = DailyRemittanceStatus.Exempted;
+                        remittance.Notes = $"Exempted: Public Holiday ({holidayName})";
+                        foreach (var sh in remittance.DriverShifts)
+                        {
+                            sh.IndicativeTarget = 0m;
+                            if (sh.HolidayWorkOutcome == HolidayWorkOutcome.NotApplicable || sh.HolidayWorkOutcome == HolidayWorkOutcome.Pending)
+                                sh.HolidayWorkOutcome = HolidayWorkOutcome.HolidayOff;
+                        }
+                        hasNew = true;
+                    }
                 }
             }
         }
@@ -242,11 +314,12 @@ public class DailyRemittanceService(
             .ToDictionaryAsync(x => x.VehicleId, x => x.Total);
 
         bool hasStatusChange = false;
+        bool isDateHolidayExempt = isPublicHoliday && holidayDecision?.DecisionStatus == HolidayDecisionStatus.Exempted;
         var todayDate = DateTime.UtcNow.Date;
         foreach (var r in existingRemittances)
         {
             bool allShiftsDayOff = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => s.IsDayOff);
-            bool allShiftsCancelledByOccurrence = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => s.ScheduleStatus == ScheduleStatus.Cancelled && !string.IsNullOrEmpty(s.OccurrenceReason));
+            bool allShiftsCancelledByOccurrence = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => (s.ScheduleStatus == ScheduleStatus.Cancelled || s.ScheduleStatus == ScheduleStatus.VehicleOffRoad) && !string.IsNullOrEmpty(s.OccurrenceReason));
             bool hasVehicleExemptionNote = r.Notes != null && (r.Notes.StartsWith("Exempted:") || r.Notes.Contains("Non-Revenue"));
 
             if ((allShiftsDayOff || allShiftsCancelledByOccurrence) && (r.Status != DailyRemittanceStatus.Exempted || r.ExpectedAmount != 0m))
@@ -261,7 +334,7 @@ public class DailyRemittanceService(
                 }
                 hasStatusChange = true;
             }
-            else if (!allShiftsDayOff && !allShiftsCancelledByOccurrence && !hasVehicleExemptionNote && r.Status == DailyRemittanceStatus.Exempted && r.DriverShifts.Any(s => !s.IsDayOff && s.ScheduleStatus != ScheduleStatus.Cancelled))
+            else if (!allShiftsDayOff && !allShiftsCancelledByOccurrence && !hasVehicleExemptionNote && !r.IsHolidayDecisionPending && !isDateHolidayExempt && r.Status == DailyRemittanceStatus.Exempted && r.DriverShifts.Any(s => !s.IsDayOff && s.ScheduleStatus != ScheduleStatus.Cancelled && s.ScheduleStatus != ScheduleStatus.VehicleOffRoad))
             {
                 r.Status = DailyRemittanceStatus.Pending;
                 r.RecalculateStatus();
@@ -294,8 +367,8 @@ public class DailyRemittanceService(
             string? driverDisplay;
             if (r.DriverShifts.Count > 1)
             {
-                driverDisplay = string.Join(", ", r.DriverShifts.Select(s => s.Driver != null 
-                    ? (s.IsDayOff ? $"{s.Driver.FullName} (Off)" : $"{s.Driver.FullName} ({s.ShiftType})") 
+                driverDisplay = string.Join(", ", r.DriverShifts.Select(s => s.Driver != null
+                    ? (s.IsDayOff ? $"{s.Driver.FullName} (Off)" : $"{s.Driver.FullName} ({s.ShiftType})")
                     : "Driver"));
             }
             else
@@ -314,7 +387,8 @@ public class DailyRemittanceService(
                 IndicativeTarget: s.IndicativeTarget,
                 IsDayOff: s.IsDayOff,
                 IsReplacementDriver: s.IsReplacementDriver,
-                Notes: s.Notes
+                Notes: s.Notes,
+                HolidayWorkOutcome: s.HolidayWorkOutcome
             )).ToList();
 
             return new RemittanceItemDto(
@@ -335,7 +409,12 @@ public class DailyRemittanceService(
                 AllocatedToPriorArrears: priorArrearsSettled,
                 Status: r.Status,
                 Notes: r.Notes,
-                DriverShifts: shiftDtos
+                DriverShifts: shiftDtos,
+                IsHolidayDecisionPending: r.IsHolidayDecisionPending,
+                ActualRemittedAmount: r.ActualRemittedAmount,
+                PublicHolidayName: holidayName,
+                PublicHolidayId: matchedHoliday?.Id,
+                HolidayDecisionStatus: holidayDecision?.DecisionStatus
             );
         }).OrderBy(r => r.VehicleRegistration)];
     }
@@ -352,7 +431,7 @@ public class DailyRemittanceService(
     {
         var items = await GetOrCreateDailyRemittancesForDateAsync(date, respectVehicleInceptionDate);
 
-        var operatingItems = items.Where(i => i.Status != DailyRemittanceStatus.Exempted).ToList();
+        var operatingItems = items.Where(i => i.Status != DailyRemittanceStatus.Exempted && i.Status != DailyRemittanceStatus.PendingHolidayDecision && !i.IsHolidayDecisionPending).ToList();
         decimal totalEffectiveTarget = operatingItems.Sum(i => i.EffectiveTarget);
         decimal totalAllocated = operatingItems.Sum(i => i.AuthoritativeReceivedAmount);
         decimal totalDeficit = operatingItems.Sum(i => i.OutstandingDeficit);
@@ -416,14 +495,15 @@ public class DailyRemittanceService(
             IndicativeTarget: s.IndicativeTarget,
             IsDayOff: s.IsDayOff,
             IsReplacementDriver: s.IsReplacementDriver,
-            Notes: s.Notes
+            Notes: s.Notes,
+            HolidayWorkOutcome: s.HolidayWorkOutcome
         )).ToList();
 
         string? driverDisplay;
         if (remittance.DriverShifts.Count > 1)
         {
-            driverDisplay = string.Join(", ", remittance.DriverShifts.Select(s => s.Driver != null 
-                ? (s.IsDayOff ? $"{s.Driver.FullName} (Off)" : $"{s.Driver.FullName} ({s.ShiftType})") 
+            driverDisplay = string.Join(", ", remittance.DriverShifts.Select(s => s.Driver != null
+                ? (s.IsDayOff ? $"{s.Driver.FullName} (Off)" : $"{s.Driver.FullName} ({s.ShiftType})")
                 : "Driver"));
         }
         else
@@ -449,7 +529,9 @@ public class DailyRemittanceService(
             AllocatedToPriorArrears: 0m,
             Status: remittance.Status,
             Notes: remittance.Notes,
-            DriverShifts: shiftDtos
+            DriverShifts: shiftDtos,
+            IsHolidayDecisionPending: remittance.IsHolidayDecisionPending,
+            ActualRemittedAmount: remittance.ActualRemittedAmount
         );
 
         var allocs = remittance.Allocations
@@ -503,8 +585,8 @@ public class DailyRemittanceService(
             string? driverDisplay;
             if (r.DriverShifts.Count > 1)
             {
-                driverDisplay = string.Join(", ", r.DriverShifts.Select(s => s.Driver != null 
-                    ? (s.IsDayOff ? $"{s.Driver.FullName} (Off)" : $"{s.Driver.FullName} ({s.ShiftType})") 
+                driverDisplay = string.Join(", ", r.DriverShifts.Select(s => s.Driver != null
+                    ? (s.IsDayOff ? $"{s.Driver.FullName} (Off)" : $"{s.Driver.FullName} ({s.ShiftType})")
                     : "Driver"));
             }
             else
@@ -912,7 +994,7 @@ public class DailyRemittanceService(
             .ToListAsync();
 
         decimal totalAllocated = remittances.Sum(r => r.GetAuthoritativeAllocatedAmount());
-        decimal totalExpected = remittances.Where(r => r.Status != DailyRemittanceStatus.Exempted).Sum(r => r.GetEffectiveTarget());
+        decimal totalExpected = remittances.Where(r => r.Status != DailyRemittanceStatus.Exempted && r.Status != DailyRemittanceStatus.PendingHolidayDecision && !r.IsHolidayDecisionPending).Sum(r => r.GetEffectiveTarget());
         decimal cumulativeDeficit = remittances.Sum(r => r.GetAuthoritativeBalance());
 
         // Vehicle-specific active expenses only
@@ -979,4 +1061,736 @@ public class DailyRemittanceService(
             FleetNetOperatingResult: fleetNetResult
         );
     }
+
+    public async Task<PublicHolidayOccurrenceDecision> EnsureHolidayOccurrenceDecisionAsync(int holidayId, DateOnly holidayDate)
+    {
+        var existing = await _dbContext.PublicHolidayOccurrenceDecisions
+            .FirstOrDefaultAsync(d => d.PublicHolidayId == holidayId && d.HolidayDate == holidayDate);
+        if (existing != null)
+            return existing;
+
+        var created = new PublicHolidayOccurrenceDecision
+        {
+            PublicHolidayId = holidayId,
+            HolidayDate = holidayDate,
+            DecisionStatus = HolidayDecisionStatus.Pending
+        };
+        _dbContext.PublicHolidayOccurrenceDecisions.Add(created);
+        try
+        {
+            await _dbContext.SaveChangesAsync();
+            return created;
+        }
+        catch (DbUpdateException)
+        {
+            _dbContext.Entry(created).State = EntityState.Detached;
+            return await _dbContext.PublicHolidayOccurrenceDecisions
+                .FirstAsync(d => d.PublicHolidayId == holidayId && d.HolidayDate == holidayDate);
+        }
+    }
+
+    private async Task<AccountingPeriod?> GetClosedAccountingPeriodAsync(DateOnly date)
+    {
+        var targetDt = date.ToDateTime(TimeOnly.MinValue);
+        return await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .Where(p => p.Status == AccountingPeriodStatus.Closed && targetDt >= p.StartDate.Date && targetDt <= p.EndDate.Date)
+            .OrderByDescending(p => p.EndDate)
+            .FirstOrDefaultAsync();
+    }
+
+    public async Task<Result<PendingHolidayDecisionSummaryDto>> ApplyHolidayDecisionAsync(
+        int holidayId,
+        DateOnly date,
+        HolidayDecisionRequestDto request,
+        string userId)
+        => await ApplyHolidayDecisionInternalAsync(holidayId, date, request, userId, fallbackApplied: false);
+
+    public async Task<Result<PendingHolidayDecisionSummaryDto>> ApplyHolidayDecisionInternalAsync(
+        int holidayId,
+        DateOnly date,
+        HolidayDecisionRequestDto request,
+        string userId,
+        bool fallbackApplied)
+    {
+        var holiday = await _dbContext.PublicHolidays.FirstOrDefaultAsync(h => h.Id == holidayId);
+        if (holiday == null)
+            return Result<PendingHolidayDecisionSummaryDto>.Failure("Public holiday not found.");
+
+        bool dateMatches = holiday.Date == date
+            || (holiday.IsRecurringAnnual && holiday.Date.Month == date.Month && holiday.Date.Day == date.Day);
+        if (!dateMatches)
+            return Result<PendingHolidayDecisionSummaryDto>.Failure($"Date {date:yyyy-MM-dd} does not match public holiday '{holiday.Name}'.");
+
+        var closedPeriod = await GetClosedAccountingPeriodAsync(date);
+        if (closedPeriod != null)
+            return Result<PendingHolidayDecisionSummaryDto>.Failure($"Cannot modify holiday targets or shift outcomes for a closed accounting period ({date:MMM yyyy}).");
+
+        if (request.DecisionStatus == HolidayDecisionStatus.Pending)
+            return Result<PendingHolidayDecisionSummaryDto>.Failure("Select Exempted, Enforced, Reduced, or PerDriver.");
+
+        decimal? normalizedPct = null;
+        if (request.DecisionStatus == HolidayDecisionStatus.Exempted)
+        {
+            normalizedPct = 0m;
+        }
+        else if (request.DecisionStatus == HolidayDecisionStatus.Enforced)
+        {
+            normalizedPct = 100m;
+        }
+        else if (request.DecisionStatus == HolidayDecisionStatus.Reduced)
+        {
+            if (!request.TargetPercentage.HasValue || request.TargetPercentage.Value < 0m || request.TargetPercentage.Value > 100m)
+                return Result<PendingHolidayDecisionSummaryDto>.Failure("Reduced percentage must be between 0 and 100.");
+            normalizedPct = decimal.Round(request.TargetPercentage.Value, 2);
+        }
+
+        var existingDecisionCheck = await _dbContext.PublicHolidayOccurrenceDecisions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(d => d.PublicHolidayId == holidayId && d.HolidayDate == date);
+        bool isOverride = !fallbackApplied
+            && existingDecisionCheck != null
+            && existingDecisionCheck.DecisionStatus != HolidayDecisionStatus.Pending;
+
+        if (isOverride && (string.IsNullOrWhiteSpace(request.OverrideReason) || request.OverrideReason.Trim().Length < 10))
+        {
+            return Result<PendingHolidayDecisionSummaryDto>.Failure("An Override Reason of at least 10 characters is required when modifying a confirmed or fallback-applied holiday decision.");
+        }
+
+        var targetDt = date.ToDateTime(TimeOnly.MinValue);
+        await GetOrCreateDailyRemittancesForDateAsync(targetDt, respectVehicleInceptionDate: true);
+
+        var decision = await EnsureHolidayOccurrenceDecisionAsync(holidayId, date);
+        var decisionStatusBefore = decision.DecisionStatus;
+        decimal? targetPctBefore = decision.TargetPercentage;
+        string oldSummary = $"{decisionStatusBefore}" + (targetPctBefore.HasValue ? $" ({targetPctBefore:0.##}%)" : "");
+
+        var remittances = await _dbContext.DailyRemittances
+            .Include(r => r.Vehicle)
+            .Include(r => r.Allocations)
+            .Include(r => r.Adjustments)
+            .Include(r => r.DriverShifts)
+                .ThenInclude(s => s.Driver)
+            .Where(r => r.RemittanceDate == targetDt)
+            .ToListAsync();
+
+        decimal totalExpectedBefore = remittances.Sum(r =>
+            (r.Status == DailyRemittanceStatus.Exempted || r.Status == DailyRemittanceStatus.PendingHolidayDecision || r.IsHolidayDecisionPending)
+                ? 0m
+                : r.ExpectedAmount);
+
+        decision.DecisionStatus = request.DecisionStatus;
+        decision.TargetPercentage = normalizedPct;
+        decision.FallbackApplied = fallbackApplied;
+        decision.Notes = isOverride
+            ? $"{request.OverrideReason!.Trim()}" + (string.IsNullOrWhiteSpace(request.Notes) ? "" : $" | {request.Notes.Trim()}")
+            : request.Notes?.Trim();
+        decision.DecidedByUserId = fallbackApplied
+            ? "System Worker"
+            : (string.IsNullOrWhiteSpace(userId) ? "Owner" : userId.Trim());
+        decision.DecidedAtUtc = DateTime.UtcNow;
+        decision.UpdatedAt = DateTime.UtcNow;
+
+        var overrideByShiftId = (request.DriverOverrides ?? [])
+            .Where(o => o.ShiftId.HasValue && o.ShiftId.Value > 0)
+            .ToDictionary(o => o.ShiftId!.Value, o => o);
+        var overrideByDriverId = (request.DriverOverrides ?? [])
+            .GroupBy(o => o.DriverId)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var exemptedRemittanceIds = new List<int>();
+        foreach (var rem in remittances)
+        {
+            bool isVehicleOffRoad = rem.Vehicle != null && (
+                rem.Vehicle.Status == VehicleStatus.Inactive ||
+                rem.Vehicle.Status == VehicleStatus.UnderMaintenance ||
+                rem.Vehicle.Status == VehicleStatus.Suspended ||
+                rem.Vehicle.Status == VehicleStatus.Decommissioned ||
+                rem.Vehicle.Status == VehicleStatus.Sold);
+            bool isNonRevenue = rem.Vehicle != null && string.Equals(rem.Vehicle.VehicleType, "Personal / Non-Revenue", StringComparison.OrdinalIgnoreCase);
+
+            if (isVehicleOffRoad || isNonRevenue)
+            {
+                rem.IsHolidayDecisionPending = false;
+                continue;
+            }
+
+            decimal baseOriginal = rem.OriginalTarget > 0m
+                ? rem.OriginalTarget
+                : (rem.Vehicle != null ? Math.Max(0m, rem.Vehicle.ExpectedDailyRemittance) : 0m);
+            rem.OriginalTarget = baseOriginal;
+            rem.IsHolidayDecisionPending = false;
+            rem.UpdatedAt = DateTime.UtcNow;
+
+            if (request.DecisionStatus == HolidayDecisionStatus.Exempted)
+            {
+                rem.Status = DailyRemittanceStatus.Exempted;
+                rem.ExpectedAmount = 0m;
+                rem.Notes = fallbackApplied
+                    ? $"Exempted (Auto-Fallback): Public Holiday ({holiday.Name})"
+                    : $"Exempted: Public Holiday ({holiday.Name})";
+                foreach (var sh in rem.DriverShifts)
+                {
+                    sh.IndicativeTarget = 0m;
+                    sh.HolidayWorkOutcome = HolidayWorkOutcome.HolidayOff;
+                    sh.UpdatedAt = DateTime.UtcNow;
+                }
+                exemptedRemittanceIds.Add(rem.Id);
+            }
+            else if (request.DecisionStatus == HolidayDecisionStatus.Enforced || request.DecisionStatus == HolidayDecisionStatus.Reduced)
+            {
+                bool allRoutineOff = rem.DriverShifts.Count > 0 && rem.DriverShifts.All(s => s.IsDayOff);
+                decimal pct = normalizedPct ?? 100m;
+                decimal newTarget = allRoutineOff ? 0m : Math.Round(baseOriginal * (pct / 100m), 2, MidpointRounding.AwayFromZero);
+
+                if (newTarget <= 0m)
+                {
+                    rem.Status = DailyRemittanceStatus.Exempted;
+                    rem.ExpectedAmount = 0m;
+                    rem.Notes = allRoutineOff
+                        ? $"Exempted: Driver routine rest day on holiday ({holiday.Name})"
+                        : $"Exempted (0%): Public Holiday ({holiday.Name})";
+                    foreach (var sh in rem.DriverShifts)
+                    {
+                        sh.IndicativeTarget = 0m;
+                        sh.HolidayWorkOutcome = HolidayWorkOutcome.HolidayOff;
+                        sh.UpdatedAt = DateTime.UtcNow;
+                    }
+                    exemptedRemittanceIds.Add(rem.Id);
+                }
+                else
+                {
+                    rem.ExpectedAmount = newTarget;
+                    rem.Status = DailyRemittanceStatus.Pending;
+                    rem.Notes = request.DecisionStatus == HolidayDecisionStatus.Enforced
+                        ? $"Holiday Target Enforced 100% ({holiday.Name})"
+                        : $"Holiday Target Reduced {pct:0.##}% ({holiday.Name})";
+                    rem.RecalculateStatus();
+
+                    var activeShifts = rem.DriverShifts
+                        .Where(s => !s.IsDayOff && s.ScheduleStatus != ScheduleStatus.Cancelled)
+                        .ToList();
+                    if (activeShifts.Count > 0)
+                    {
+                        decimal perShift = Math.Round(newTarget / activeShifts.Count, 2, MidpointRounding.AwayFromZero);
+                        decimal assigned = 0m;
+                        for (int idx = 0; idx < activeShifts.Count; idx++)
+                        {
+                            var sh = activeShifts[idx];
+                            decimal portion = idx == activeShifts.Count - 1 ? Math.Max(0m, newTarget - assigned) : perShift;
+                            assigned += portion;
+                            sh.IndicativeTarget = portion;
+                            sh.HolidayWorkOutcome = pct < 100m
+                                ? HolidayWorkOutcome.PartialShift
+                                : (sh.IsReplacementDriver ? HolidayWorkOutcome.ReliefWorked : HolidayWorkOutcome.Worked);
+                            sh.UpdatedAt = DateTime.UtcNow;
+                        }
+                    }
+                    foreach (var offSh in rem.DriverShifts.Where(s => s.IsDayOff || s.ScheduleStatus == ScheduleStatus.Cancelled))
+                    {
+                        offSh.IndicativeTarget = 0m;
+                        offSh.HolidayWorkOutcome = HolidayWorkOutcome.HolidayOff;
+                        offSh.UpdatedAt = DateTime.UtcNow;
+                    }
+                }
+            }
+            else if (request.DecisionStatus == HolidayDecisionStatus.PerDriver)
+            {
+                decimal vehicleWorkingSum = 0m;
+                foreach (var sh in rem.DriverShifts)
+                {
+                    HolidayPerDriverDecisionItemDto? ov = null;
+                    if (!overrideByShiftId.TryGetValue(sh.Id, out ov))
+                        overrideByDriverId.TryGetValue(sh.DriverId, out ov);
+
+                    if (ov != null)
+                    {
+                        if (ov.IsWorking)
+                        {
+                            sh.IsDayOff = false;
+                            sh.ScheduleStatus = ScheduleStatus.Scheduled;
+                            decimal custom = Math.Max(0m, ov.CustomTarget ?? baseOriginal);
+                            sh.IndicativeTarget = custom;
+                            sh.HolidayWorkOutcome = ov.WorkOutcome ?? (custom < baseOriginal
+                                ? HolidayWorkOutcome.PartialShift
+                                : (sh.IsReplacementDriver ? HolidayWorkOutcome.ReliefWorked : HolidayWorkOutcome.Worked));
+                            if (!string.IsNullOrWhiteSpace(ov.Notes))
+                                sh.Notes = ov.Notes.Trim();
+                            vehicleWorkingSum += custom;
+                        }
+                        else
+                        {
+                            sh.IndicativeTarget = 0m;
+                            sh.HolidayWorkOutcome = HolidayWorkOutcome.HolidayOff;
+                            if (!string.IsNullOrWhiteSpace(ov.Notes))
+                                sh.Notes = ov.Notes.Trim();
+                        }
+                    }
+                    else
+                    {
+                        // Drivers not listed in overrides retain current working status or default off on holiday
+                        if (sh.HolidayWorkOutcome == HolidayWorkOutcome.Pending || sh.HolidayWorkOutcome == HolidayWorkOutcome.NotApplicable)
+                        {
+                            sh.IndicativeTarget = 0m;
+                            sh.HolidayWorkOutcome = HolidayWorkOutcome.HolidayOff;
+                        }
+                        else if (sh.HolidayWorkOutcome != HolidayWorkOutcome.HolidayOff && !sh.IsDayOff)
+                        {
+                            vehicleWorkingSum += sh.IndicativeTarget;
+                        }
+                    }
+                    sh.UpdatedAt = DateTime.UtcNow;
+                }
+
+                if (vehicleWorkingSum <= 0m)
+                {
+                    rem.ExpectedAmount = 0m;
+                    rem.Status = DailyRemittanceStatus.Exempted;
+                    rem.Notes = $"Exempted (Per-Driver): Public Holiday ({holiday.Name})";
+                    exemptedRemittanceIds.Add(rem.Id);
+                }
+                else
+                {
+                    rem.ExpectedAmount = vehicleWorkingSum;
+                    rem.Status = DailyRemittanceStatus.Pending;
+                    rem.Notes = $"Holiday Per-Driver Targets ({holiday.Name})";
+                    rem.RecalculateStatus();
+                }
+            }
+        }
+
+        await _dbContext.SaveChangesAsync();
+
+        if (exemptedRemittanceIds.Count > 0)
+        {
+            var prepSvc = new VehiclePrepaymentService(_dbContext, _auditService);
+            foreach (var remId in exemptedRemittanceIds)
+            {
+                await prepSvc.HandleRemittanceExemptionAsync(remId, $"Public Holiday Exempted ({holiday.Name})", decision.DecidedByUserId ?? "Owner");
+            }
+        }
+
+        string dedupKey = BuildHolidayNotificationDedupKey(holidayId, date);
+        var ownerNotif = await _dbContext.OwnerNotifications
+            .FirstOrDefaultAsync(n => n.DeduplicationKey == dedupKey);
+        if (ownerNotif != null && ownerNotif.Status != "Resolved")
+        {
+            ownerNotif.Status = "Resolved";
+            ownerNotif.IsRead = true;
+            ownerNotif.ResolvedByUserId = decision.DecidedByUserId;
+            ownerNotif.ResolvedAtUtc = DateTime.UtcNow;
+            ownerNotif.UpdatedAt = DateTime.UtcNow;
+        }
+
+        var legacyNotifs = await _dbContext.Notifications
+            .Where(n => n.RelatedEntity == "PublicHolidayDecision" && n.RelatedEntityId == holidayId && !n.IsRead)
+            .ToListAsync();
+        foreach (var ln in legacyNotifs)
+        {
+            if (ln.DueDate?.Date == targetDt)
+            {
+                ln.IsRead = true;
+                ln.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+        await _dbContext.SaveChangesAsync();
+
+        string newSummary = $"{decision.DecisionStatus}" + (decision.TargetPercentage.HasValue ? $" ({decision.TargetPercentage:0.##}%)" : "");
+        var activeAffected = remittances.Where(r => !(r.Vehicle != null && (
+            r.Vehicle.Status == VehicleStatus.Inactive ||
+            r.Vehicle.Status == VehicleStatus.UnderMaintenance ||
+            r.Vehicle.Status == VehicleStatus.Suspended ||
+            r.Vehicle.Status == VehicleStatus.Decommissioned ||
+            r.Vehicle.Status == VehicleStatus.Sold ||
+            string.Equals(r.Vehicle.VehicleType, "Personal / Non-Revenue", StringComparison.OrdinalIgnoreCase)))).ToList();
+
+        decimal totalExpectedAfter = remittances.Sum(r =>
+            (r.Status == DailyRemittanceStatus.Exempted || r.Status == DailyRemittanceStatus.PendingHolidayDecision || r.IsHolidayDecisionPending)
+                ? 0m
+                : r.ExpectedAmount);
+
+        var perDriverMetadata = request.DecisionStatus == HolidayDecisionStatus.PerDriver
+            ? activeAffected.SelectMany(r => r.DriverShifts.Select(s => new
+            {
+                ShiftId = s.Id,
+                DriverId = s.DriverId,
+                DriverName = s.Driver?.FullName ?? $"Driver {s.DriverId}",
+                VehicleRegistration = r.Vehicle?.RegistrationNumber ?? $"Vehicle {r.VehicleId}",
+                WorkOutcome = s.HolidayWorkOutcome.ToString(),
+                IsWorking = s.HolidayWorkOutcome is HolidayWorkOutcome.Worked or HolidayWorkOutcome.PartialShift or HolidayWorkOutcome.ReliefWorked,
+                TargetAmount = s.IndicativeTarget
+            })).ToList()
+            : null;
+
+        string auditAction = fallbackApplied
+            ? "HolidayFallbackExecuted"
+            : (isOverride ? "HolidayDecisionOverridden" : "HolidayDecisionApproved");
+        string actorName = fallbackApplied
+            ? "System Worker"
+            : (decision.DecidedByUserId ?? "Owner");
+
+        string metadataJson = JsonSerializer.Serialize(new
+        {
+            PublicHolidayId = holiday.Id,
+            HolidayName = holiday.Name,
+            HolidayDate = date.ToString("yyyy-MM-dd"),
+            holiday.IsRecurringAnnual,
+            DecisionStatusBefore = decisionStatusBefore.ToString(),
+            DecisionStatusAfter = decision.DecisionStatus.ToString(),
+            TargetPercentageBefore = targetPctBefore,
+            TargetPercentageAfter = decision.TargetPercentage,
+            AffectedVehiclesCount = activeAffected.Count,
+            AffectedShiftsCount = activeAffected.Sum(r => r.DriverShifts.Count),
+            TotalExpectedTargetBefore = totalExpectedBefore,
+            TotalExpectedTargetAfter = totalExpectedAfter,
+            PerDriverOverrides = perDriverMetadata,
+            OverrideReason = isOverride ? request.OverrideReason?.Trim() : null,
+            FallbackApplied = fallbackApplied,
+            ClientIpAddress = request.ClientIpAddress
+        });
+
+        string auditDesc = fallbackApplied
+            ? $"Fallback auto-applied {decision.DecisionStatus} for holiday '{holiday.Name}' ({date:yyyy-MM-dd}) across {activeAffected.Count} vehicle(s) (KES {totalExpectedBefore:N0} -> KES {totalExpectedAfter:N0})."
+            : (isOverride
+                ? $"Overrode holiday decision for '{holiday.Name}' ({date:yyyy-MM-dd}) from {oldSummary} to {newSummary} (KES {totalExpectedBefore:N0} -> KES {totalExpectedAfter:N0}). Reason: {request.OverrideReason!.Trim()}"
+                : $"Approved holiday decision '{newSummary}' for '{holiday.Name}' ({date:yyyy-MM-dd}) across {activeAffected.Count} vehicle(s) (KES {totalExpectedBefore:N0} -> KES {totalExpectedAfter:N0}).");
+
+        await _auditService.LogAsync(
+            action: auditAction,
+            entity: "PublicHoliday",
+            entityId: holidayId.ToString(),
+            oldValue: $"{oldSummary} | KES {totalExpectedBefore:N0}",
+            newValue: $"{newSummary} | KES {totalExpectedAfter:N0} | Date={date:yyyy-MM-dd}",
+            description: auditDesc,
+            performedBy: actorName,
+            metadataJson: metadataJson);
+
+        var detail = await GetHolidayDecisionDetailAsync(holidayId, date);
+        return Result<PendingHolidayDecisionSummaryDto>.Success(detail!);
+    }
+
+    public async Task<Result<PendingHolidayShiftItemDto>> UpdateHolidayShiftOutcomeAsync(
+        int shiftId,
+        UpdateHolidayShiftOutcomeDto dto,
+        string userId)
+    {
+        if (dto.WorkOutcome is not (HolidayWorkOutcome.Worked or HolidayWorkOutcome.HolidayOff or HolidayWorkOutcome.PartialShift or HolidayWorkOutcome.ReliefWorked))
+            return Result<PendingHolidayShiftItemDto>.Failure("Select Worked, HolidayOff, PartialShift, or ReliefWorked.");
+
+        var shift = await _dbContext.DailyRemittanceDriverShifts
+            .Include(s => s.Driver)
+            .Include(s => s.DailyRemittance)
+                .ThenInclude(r => r.Vehicle)
+            .FirstOrDefaultAsync(s => s.Id == shiftId);
+
+        if (shift == null || shift.DailyRemittance == null)
+            return Result<PendingHolidayShiftItemDto>.Failure("Driver shift record not found.");
+
+        var rem = shift.DailyRemittance;
+        var shiftDate = DateOnly.FromDateTime(rem.RemittanceDate.Date);
+
+        var closedPeriod = await GetClosedAccountingPeriodAsync(shiftDate);
+        if (closedPeriod != null)
+            return Result<PendingHolidayShiftItemDto>.Failure($"Cannot modify holiday targets or shift outcomes for a closed accounting period ({shiftDate:MMM yyyy}).");
+
+        var holidays = await _dbContext.PublicHolidays.AsNoTracking().ToListAsync();
+        var holiday = holidays.FirstOrDefault(h =>
+            h.Date == shiftDate || (h.IsRecurringAnnual && h.Date.Month == shiftDate.Month && h.Date.Day == shiftDate.Day));
+        if (holiday == null)
+            return Result<PendingHolidayShiftItemDto>.Failure($"Date {shiftDate:yyyy-MM-dd} is not configured as a public holiday.");
+
+        var prevOutcome = shift.HolidayWorkOutcome;
+        decimal preservedRemittanceExpected = rem.ExpectedAmount;
+
+        shift.HolidayWorkOutcome = dto.WorkOutcome;
+        if (!string.IsNullOrWhiteSpace(dto.Notes))
+            shift.Notes = dto.Notes.Trim();
+        shift.UpdatedAt = DateTime.UtcNow;
+
+        await _dbContext.SaveChangesAsync();
+
+        string actor = string.IsNullOrWhiteSpace(userId) ? "Owner" : userId.Trim();
+        string metadataJson = JsonSerializer.Serialize(new
+        {
+            PublicHolidayId = holiday.Id,
+            HolidayName = holiday.Name,
+            HolidayDate = shiftDate.ToString("yyyy-MM-dd"),
+            holiday.IsRecurringAnnual,
+            ShiftId = shift.Id,
+            DriverId = shift.DriverId,
+            DriverName = shift.Driver?.FullName ?? $"Driver {shift.DriverId}",
+            VehicleRegistration = rem.Vehicle?.RegistrationNumber ?? $"Vehicle {rem.VehicleId}",
+            WorkOutcomeBefore = prevOutcome.ToString(),
+            WorkOutcomeAfter = shift.HolidayWorkOutcome.ToString(),
+            RemittanceExpectedAmount = preservedRemittanceExpected,
+            ClientIpAddress = dto.ClientIpAddress
+        });
+
+        await _auditService.LogAsync(
+            action: "HolidayShiftOutcomeUpdated",
+            entity: "Shift",
+            entityId: shift.Id.ToString(),
+            oldValue: prevOutcome.ToString(),
+            newValue: shift.HolidayWorkOutcome.ToString(),
+            description: $"Updated holiday attendance outcome for {shift.Driver?.FullName ?? $"Driver #{shift.DriverId}"} ({rem.Vehicle?.RegistrationNumber}) on '{holiday.Name}' ({shiftDate:yyyy-MM-dd}): {prevOutcome} -> {shift.HolidayWorkOutcome} (Expected target preserved at KES {preservedRemittanceExpected:N0}).",
+            performedBy: actor,
+            metadataJson: metadataJson);
+
+        bool working = shift.HolidayWorkOutcome is HolidayWorkOutcome.Worked or HolidayWorkOutcome.PartialShift or HolidayWorkOutcome.ReliefWorked;
+        decimal stdTarget = rem.OriginalTarget > 0m ? rem.OriginalTarget : (rem.Vehicle?.ExpectedDailyRemittance ?? 0m);
+
+        return Result<PendingHolidayShiftItemDto>.Success(new PendingHolidayShiftItemDto(
+            ShiftId: shift.Id,
+            RemittanceId: rem.Id,
+            VehicleId: rem.VehicleId,
+            VehicleRegistration: rem.Vehicle?.RegistrationNumber ?? $"Vehicle {rem.VehicleId}",
+            DriverId: shift.DriverId,
+            DriverName: shift.Driver?.FullName ?? $"Driver {shift.DriverId}",
+            ShiftType: shift.ShiftType,
+            IsDayOff: shift.IsDayOff,
+            StandardTarget: stdTarget,
+            CurrentTarget: shift.IndicativeTarget,
+            WorkOutcome: shift.HolidayWorkOutcome,
+            IsWorking: working
+        ));
+    }
+
+    private async Task<int> GetHolidayLeadNotificationDaysAsync()
+    {
+        var setting = await _dbContext.SystemSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.SettingKey == "HolidayLeadNotificationDays");
+        return int.TryParse(setting?.SettingValue, out int parsed) ? Math.Clamp(parsed, 0, 30) : 1;
+    }
+
+    public async Task<IReadOnlyList<PendingHolidayDecisionSummaryDto>> GetPendingHolidayDecisionsAsync(
+        bool includeDecided = false,
+        bool withinLeadWindowOnly = false)
+    {
+        var todayEat = DateOnly.FromDateTime(BusinessTime.GetCurrentBusinessDateEat());
+        int leadDays = await GetHolidayLeadNotificationDaysAsync();
+        var leadCutoff = todayEat.AddDays(leadDays);
+        var holidays = await _dbContext.PublicHolidays.AsNoTracking().OrderBy(h => h.Date).ToListAsync();
+        var decisions = await _dbContext.PublicHolidayOccurrenceDecisions
+            .Include(d => d.PublicHoliday)
+            .AsNoTracking()
+            .ToListAsync();
+
+        var existingKeys = decisions.Select(d => (d.PublicHolidayId, d.HolidayDate)).ToHashSet();
+        var lookaheadEnd = withinLeadWindowOnly ? leadCutoff : todayEat.AddDays(365);
+
+        // Include today's and upcoming holiday occurrences (e.g., recurring annual holidays for current/next year)
+        foreach (var hol in holidays)
+        {
+            if (!hol.IsRecurringAnnual)
+            {
+                if (hol.Date <= lookaheadEnd && hol.Date >= todayEat.AddDays(-30) && !existingKeys.Contains((hol.Id, hol.Date)))
+                {
+                    var ensured = await EnsureHolidayOccurrenceDecisionAsync(hol.Id, hol.Date);
+                    decisions.Add(ensured);
+                    existingKeys.Add((hol.Id, hol.Date));
+                }
+            }
+            else
+            {
+                foreach (int year in new[] { todayEat.Year - 1, todayEat.Year, todayEat.Year + 1 }.Distinct())
+                {
+                    if (DateTime.DaysInMonth(year, hol.Date.Month) < hol.Date.Day) continue;
+                    var occDate = new DateOnly(year, hol.Date.Month, hol.Date.Day);
+                    if (occDate >= todayEat.AddDays(-30) && occDate <= lookaheadEnd && !existingKeys.Contains((hol.Id, occDate)))
+                    {
+                        var ensured = await EnsureHolidayOccurrenceDecisionAsync(hol.Id, occDate);
+                        decisions.Add(ensured);
+                        existingKeys.Add((hol.Id, occDate));
+                    }
+                }
+            }
+        }
+
+        var filtered = includeDecided
+            ? decisions.AsEnumerable()
+            : decisions.Where(d => d.DecisionStatus == HolidayDecisionStatus.Pending);
+
+        if (withinLeadWindowOnly)
+        {
+            filtered = filtered.Where(d => d.HolidayDate <= leadCutoff);
+        }
+
+        var results = new List<PendingHolidayDecisionSummaryDto>();
+        foreach (var d in filtered.OrderBy(x => x.HolidayDate))
+        {
+            var item = await GetHolidayDecisionDetailAsync(d.PublicHolidayId, d.HolidayDate);
+            if (item != null) results.Add(item);
+        }
+
+        return results;
+    }
+
+    public async Task<PendingHolidayDecisionSummaryDto?> GetHolidayDecisionDetailAsync(int holidayId, DateOnly date)
+    {
+        var holiday = await _dbContext.PublicHolidays.AsNoTracking().FirstOrDefaultAsync(h => h.Id == holidayId);
+        if (holiday == null) return null;
+
+        var decision = await _dbContext.PublicHolidayOccurrenceDecisions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(d => d.PublicHolidayId == holidayId && d.HolidayDate == date);
+
+        var targetDt = date.ToDateTime(TimeOnly.MinValue);
+        await GetOrCreateDailyRemittancesForDateAsync(targetDt, respectVehicleInceptionDate: true);
+
+        var remittances = await _dbContext.DailyRemittances
+            .AsNoTracking()
+            .Include(r => r.Vehicle)
+            .Include(r => r.Driver)
+            .Include(r => r.DriverShifts)
+                .ThenInclude(s => s.Driver)
+            .Where(r => r.RemittanceDate == targetDt)
+            .OrderBy(r => r.Vehicle.RegistrationNumber)
+            .ToListAsync();
+
+        var shiftItems = new List<PendingHolidayShiftItemDto>();
+        decimal totalStd = 0m;
+        decimal totalCurrent = 0m;
+        foreach (var rem in remittances)
+        {
+            decimal stdVehTarget = rem.OriginalTarget > 0m ? rem.OriginalTarget : (rem.Vehicle?.ExpectedDailyRemittance ?? 0m);
+            bool offRoad = rem.Vehicle != null && rem.Vehicle.Status != VehicleStatus.Active;
+            if (!offRoad)
+            {
+                totalStd += stdVehTarget;
+                totalCurrent += rem.Status == DailyRemittanceStatus.Exempted || rem.IsHolidayDecisionPending ? 0m : rem.ExpectedAmount;
+            }
+
+            if (rem.DriverShifts.Count > 0)
+            {
+                foreach (var sh in rem.DriverShifts)
+                {
+                    bool working = sh.HolidayWorkOutcome is HolidayWorkOutcome.Worked or HolidayWorkOutcome.PartialShift or HolidayWorkOutcome.ReliefWorked
+                        || (sh.HolidayWorkOutcome == HolidayWorkOutcome.NotApplicable && !sh.IsDayOff && !rem.IsHolidayDecisionPending && rem.Status != DailyRemittanceStatus.Exempted);
+                    shiftItems.Add(new PendingHolidayShiftItemDto(
+                        ShiftId: sh.Id,
+                        RemittanceId: rem.Id,
+                        VehicleId: rem.VehicleId,
+                        VehicleRegistration: rem.Vehicle?.RegistrationNumber ?? $"Vehicle {rem.VehicleId}",
+                        DriverId: sh.DriverId,
+                        DriverName: sh.Driver?.FullName ?? $"Driver {sh.DriverId}",
+                        ShiftType: sh.ShiftType,
+                        IsDayOff: sh.IsDayOff,
+                        StandardTarget: offRoad ? 0m : stdVehTarget,
+                        CurrentTarget: sh.IndicativeTarget,
+                        WorkOutcome: sh.HolidayWorkOutcome,
+                        IsWorking: working
+                    ));
+                }
+            }
+            else if (rem.DriverId.HasValue)
+            {
+                shiftItems.Add(new PendingHolidayShiftItemDto(
+                    ShiftId: null,
+                    RemittanceId: rem.Id,
+                    VehicleId: rem.VehicleId,
+                    VehicleRegistration: rem.Vehicle?.RegistrationNumber ?? $"Vehicle {rem.VehicleId}",
+                    DriverId: rem.DriverId.Value,
+                    DriverName: rem.Driver?.FullName ?? $"Driver {rem.DriverId}",
+                    ShiftType: ShiftType.FullDay,
+                    IsDayOff: false,
+                    StandardTarget: offRoad ? 0m : stdVehTarget,
+                    CurrentTarget: rem.ExpectedAmount,
+                    WorkOutcome: rem.IsHolidayDecisionPending ? HolidayWorkOutcome.Pending : HolidayWorkOutcome.HolidayOff,
+                    IsWorking: false
+                ));
+            }
+        }
+
+        var closedPeriod = await GetClosedAccountingPeriodAsync(date);
+        bool isPeriodLocked = closedPeriod != null;
+        string? lockedMsg = isPeriodLocked
+            ? $"Cannot modify holiday targets or shift outcomes for a closed accounting period ({date:MMM yyyy})."
+            : null;
+        var todayEat = DateOnly.FromDateTime(BusinessTime.GetCurrentBusinessDateEat());
+        int leadDays = await GetHolidayLeadNotificationDaysAsync();
+        int daysUntil = date.DayNumber - todayEat.DayNumber;
+        bool isWithinLeadWindow = date <= todayEat.AddDays(leadDays);
+
+        return new PendingHolidayDecisionSummaryDto(
+            PublicHolidayId: holiday.Id,
+            HolidayName: holiday.Name,
+            HolidayDate: date,
+            IsRecurringAnnual: holiday.IsRecurringAnnual,
+            DecisionStatus: decision?.DecisionStatus ?? HolidayDecisionStatus.Pending,
+            TargetPercentage: decision?.TargetPercentage,
+            FallbackApplied: decision?.FallbackApplied ?? false,
+            TotalRemittancesCount: remittances.Count,
+            TotalShiftsCount: shiftItems.Count,
+            TotalStandardExpectedTarget: totalStd,
+            TotalCurrentTarget: totalCurrent,
+            Notes: decision?.Notes ?? holiday.Notes,
+            DecidedByUserId: decision?.DecidedByUserId,
+            DecidedAtUtc: decision?.DecidedAtUtc,
+            Shifts: shiftItems,
+            IsPeriodLocked: isPeriodLocked,
+            LockedPeriodMessage: lockedMsg,
+            DaysUntilHoliday: daysUntil,
+            IsWithinLeadWindow: isWithinLeadWindow,
+            LeadNotificationDays: leadDays
+        );
+    }
+
+    public async Task<Result<RemittanceItemDto>> RecordVoluntaryHolidayCollectionAsync(int remittanceId, decimal amount, string? notes, string recordedBy)
+    {
+        if (amount <= 0m)
+            return Result<RemittanceItemDto>.Failure("Collection amount must be greater than zero.");
+
+        var rem = await _dbContext.DailyRemittances
+            .Include(r => r.Vehicle)
+                .ThenInclude(v => v.Route)
+            .Include(r => r.Driver)
+            .Include(r => r.Adjustments)
+            .Include(r => r.Allocations)
+            .Include(r => r.DriverShifts)
+                .ThenInclude(s => s.Driver)
+            .FirstOrDefaultAsync(r => r.Id == remittanceId);
+
+        if (rem == null)
+            return Result<RemittanceItemDto>.Failure("Daily remittance record not found.");
+
+        decimal oldActual = rem.ActualRemittedAmount;
+        rem.ActualRemittedAmount += amount;
+        rem.CachedAllocatedAmount = Math.Max(rem.CachedAllocatedAmount, rem.ActualRemittedAmount);
+        rem.UpdatedAt = DateTime.UtcNow;
+
+        if (!string.IsNullOrWhiteSpace(notes))
+        {
+            rem.Notes = string.IsNullOrWhiteSpace(rem.Notes) ? notes.Trim() : $"{rem.Notes} | {notes.Trim()}";
+        }
+
+        if (rem.Status != DailyRemittanceStatus.Exempted && rem.Status != DailyRemittanceStatus.PendingHolidayDecision && !rem.IsHolidayDecisionPending)
+        {
+            rem.RecalculateStatus();
+        }
+        else if (rem.Status == DailyRemittanceStatus.Exempted)
+        {
+            // Explicitly ensure ExpectedAmount remains 0 and status remains Exempted without corrupting arrears or overpayment balance
+            rem.ExpectedAmount = 0m;
+        }
+
+        await _dbContext.SaveChangesAsync();
+
+        await _auditService.LogAsync(
+            action: "VoluntaryHolidayCollectionRecorded",
+            entity: "DailyRemittance",
+            entityId: rem.Id.ToString(),
+            oldValue: $"KES {oldActual:N2}",
+            newValue: $"KES {rem.ActualRemittedAmount:N2}",
+            description: $"Recorded voluntary holiday collection of KES {amount:N2} on {rem.Vehicle?.RegistrationNumber} ({rem.RemittanceDate:yyyy-MM-dd}, Status={rem.Status}).",
+            performedBy: recordedBy);
+
+        var detail = await GetRemittanceDetailAsync(rem.Id);
+        return detail.IsSuccess
+            ? Result<RemittanceItemDto>.Success(detail.Value!.Remittance)
+            : Result<RemittanceItemDto>.Failure(detail.ErrorMessage ?? "Failed to load updated remittance.");
+    }
+
+    public static string BuildHolidayNotificationDedupKey(int holidayId, DateOnly date)
+        => $"HOL_DECISION:{holidayId}:{date:yyyy-MM-dd}";
 }

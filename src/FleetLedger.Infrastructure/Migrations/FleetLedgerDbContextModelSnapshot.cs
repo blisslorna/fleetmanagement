@@ -116,6 +116,9 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("varchar(50)");
 
+                    b.Property<string>("MetadataJson")
+                        .HasColumnType("longtext");
+
                     b.Property<string>("NewValue")
                         .HasColumnType("longtext");
 
@@ -607,6 +610,12 @@ namespace FleetLedger.Infrastructure.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal>("ActualRemittedAmount")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasDefaultValue(0m);
+
                     b.Property<decimal>("CachedAllocatedAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -625,6 +634,11 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.Property<decimal>("ExpectedAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("IsHolidayDecisionPending")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Notes")
                         .HasColumnType("longtext");
@@ -721,6 +735,13 @@ namespace FleetLedger.Infrastructure.Migrations
 
                     b.Property<TimeSpan?>("EndTime")
                         .HasColumnType("time(6)");
+
+                    b.Property<string>("HolidayWorkOutcome")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)")
+                        .HasDefaultValue("NotApplicable");
 
                     b.Property<decimal>("IndicativeTarget")
                         .HasPrecision(18, 2)
@@ -1831,6 +1852,10 @@ namespace FleetLedger.Infrastructure.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal?>("AdjustedExpectedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateTime?>("CompletedDate")
                         .HasColumnType("datetime(6)");
 
@@ -1852,9 +1877,18 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)");
 
+                    b.Property<DateTime?>("ImpactEndDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime?>("ImpactStartDate")
+                        .HasColumnType("date");
+
                     b.Property<string>("InvoiceNumber")
                         .HasMaxLength(50)
                         .HasColumnType("varchar(50)");
+
+                    b.Property<int?>("LinkedDowntimeId")
+                        .HasColumnType("int");
 
                     b.Property<string>("MaintenanceType")
                         .IsRequired()
@@ -1875,6 +1909,13 @@ namespace FleetLedger.Infrastructure.Migrations
 
                     b.Property<DateTime>("ServiceDate")
                         .HasColumnType("datetime(6)");
+
+                    b.Property<string>("ShiftImpactMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)")
+                        .HasDefaultValue("NoShiftImpact");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -2009,6 +2050,84 @@ namespace FleetLedger.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("owners", (string)null);
+                });
+
+            modelBuilder.Entity("FleetLedger.Domain.Entities.OwnerNotification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ActionUrl")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("DeduplicationKey")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<DateOnly?>("HolidayDate")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("IsRead")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)");
+
+                    b.Property<string>("NotificationType")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.Property<int?>("PublicHolidayId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ResolvedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("ResolvedByUserId")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeduplicationKey")
+                        .IsUnique();
+
+                    b.HasIndex("PublicHolidayId");
+
+                    b.HasIndex("Status", "HolidayDate");
+
+                    b.ToTable("owner_notifications", (string)null);
                 });
 
             modelBuilder.Entity("FleetLedger.Domain.Entities.Payment", b =>
@@ -2358,6 +2477,59 @@ namespace FleetLedger.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("public_holidays", (string)null);
+                });
+
+            modelBuilder.Entity("FleetLedger.Domain.Entities.PublicHolidayOccurrenceDecision", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("DecidedByUserId")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("DecisionStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<bool>("FallbackApplied")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateOnly>("HolidayDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<int>("PublicHolidayId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("TargetPercentage")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PublicHolidayId", "HolidayDate")
+                        .IsUnique();
+
+                    b.ToTable("public_holiday_occurrence_decisions", (string)null);
                 });
 
             modelBuilder.Entity("FleetLedger.Domain.Entities.Route", b =>
@@ -3241,6 +3413,16 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.Navigation("Vehicle");
                 });
 
+            modelBuilder.Entity("FleetLedger.Domain.Entities.OwnerNotification", b =>
+                {
+                    b.HasOne("FleetLedger.Domain.Entities.PublicHoliday", "PublicHoliday")
+                        .WithMany()
+                        .HasForeignKey("PublicHolidayId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("PublicHoliday");
+                });
+
             modelBuilder.Entity("FleetLedger.Domain.Entities.Payment", b =>
                 {
                     b.HasOne("FleetLedger.Domain.Entities.BankTransaction", "BankTransaction")
@@ -3369,6 +3551,17 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.Navigation("RelatedReversal");
 
                     b.Navigation("VehiclePrepayment");
+                });
+
+            modelBuilder.Entity("FleetLedger.Domain.Entities.PublicHolidayOccurrenceDecision", b =>
+                {
+                    b.HasOne("FleetLedger.Domain.Entities.PublicHoliday", "PublicHoliday")
+                        .WithMany("OccurrenceDecisions")
+                        .HasForeignKey("PublicHolidayId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("PublicHoliday");
                 });
 
             modelBuilder.Entity("FleetLedger.Domain.Entities.Vehicle", b =>
@@ -3517,6 +3710,11 @@ namespace FleetLedger.Infrastructure.Migrations
             modelBuilder.Entity("FleetLedger.Domain.Entities.Payment", b =>
                 {
                     b.Navigation("Allocations");
+                });
+
+            modelBuilder.Entity("FleetLedger.Domain.Entities.PublicHoliday", b =>
+                {
+                    b.Navigation("OccurrenceDecisions");
                 });
 
             modelBuilder.Entity("FleetLedger.Domain.Entities.Route", b =>

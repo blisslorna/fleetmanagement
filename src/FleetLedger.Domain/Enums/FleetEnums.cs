@@ -147,7 +147,8 @@ public enum DailyRemittanceStatus
     FullyPaid = 2,
     Underpaid = 3,
     Overpaid = 4,
-    Exempted = 5
+    Exempted = 5,
+    PendingHolidayDecision = 6
 }
 
 public enum DailyRemittanceDayStatus
@@ -233,7 +234,8 @@ public enum NotificationType
     MaintenanceDue = 3,
     UnmatchedTransaction = 4,
     System = 5,
-    PaymentAlert = 6
+    PaymentAlert = 6,
+    PublicHolidayDecision = 7
 }
 
 public enum ImportSourceType
@@ -332,7 +334,16 @@ public enum ScheduleStatus
     Scheduled = 1,
     Completed = 2,
     Cancelled = 3,
-    DayOff = 4
+    DayOff = 4,
+    VehicleOffRoad = 5,
+    PartialShift = 6
+}
+
+public enum ShiftImpactMode
+{
+    NoShiftImpact = 0,
+    FullShiftExempt = 1,
+    PartialShiftReducedTarget = 2
 }
 
 public enum ReversalEntityType
@@ -407,6 +418,31 @@ public enum DriverIncidentAction
     FineDeduction = 3,
     Retraining = 4,
     Cleared = 5
+}
+
+public enum HolidayDecisionStatus
+{
+    Pending = 1,
+    Exempted = 2,
+    Enforced = 3,
+    Reduced = 4,
+    PerDriver = 5
+}
+
+public enum HolidayWorkOutcome
+{
+    NotApplicable = 0,
+    Pending = 1,
+    HolidayOff = 2,
+    Worked = 3,
+    PartialShift = 4,
+    ReliefWorked = 5
+}
+
+public enum HolidayUnansweredFallbackMode
+{
+    AutoExempt = 1,
+    HoldPending = 2
 }
 
 

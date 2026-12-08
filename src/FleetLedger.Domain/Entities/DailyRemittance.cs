@@ -26,6 +26,13 @@ public class DailyRemittance : BaseEntity
     /// </summary>
     public decimal CachedAllocatedAmount { get; set; }
 
+    /// <summary>
+    /// Actual collections remitted for this date, including voluntary collections on Exempted (KES 0 target) holiday shifts.
+    /// </summary>
+    public decimal ActualRemittedAmount { get; set; }
+
+    public bool IsHolidayDecisionPending { get; set; }
+
     public DailyRemittanceStatus Status { get; set; } = DailyRemittanceStatus.Pending;
     public string? Notes { get; set; }
 
@@ -43,11 +50,11 @@ public class DailyRemittance : BaseEntity
 
     /// <summary>
     /// Computes the non-negative effective target: OriginalTarget + sum(Adjustments).
-    /// If Status is Exempted, the effective target is 0m.
+    /// Returns 0m when Status is Exempted or when a Public Holiday decision is still pending.
     /// </summary>
     public decimal GetEffectiveTarget()
     {
-        if (Status == DailyRemittanceStatus.Exempted)
+        if (Status == DailyRemittanceStatus.Exempted || Status == DailyRemittanceStatus.PendingHolidayDecision || IsHolidayDecisionPending)
             return 0m;
 
         var adjustmentsSum = Adjustments?.Sum(a => a.AmountAdjustment) ?? 0m;
@@ -60,20 +67,31 @@ public class DailyRemittance : BaseEntity
     }
 
     /// <summary>
-    /// Authoritative total amount received, dynamically calculated from active payment allocations.
+    /// Authoritative total amount received, dynamically calculated from active payment allocations
+    /// or voluntary remitted amounts when no standard target allocations apply.
     /// </summary>
     public decimal GetAuthoritativeAllocatedAmount()
     {
-        return Allocations?.Where(a => a.Status == PaymentAllocationStatus.Active).Sum(a => a.AllocatedAmount) ?? CachedAllocatedAmount;
+        if (Allocations != null && Allocations.Count > 0)
+        {
+            var activeSum = Allocations.Where(a => a.Status == PaymentAllocationStatus.Active).Sum(a => a.AllocatedAmount);
+            return Status == DailyRemittanceStatus.Exempted
+                ? Math.Max(activeSum, ActualRemittedAmount)
+                : activeSum;
+        }
+
+        return Status == DailyRemittanceStatus.Exempted
+            ? Math.Max(CachedAllocatedAmount, ActualRemittedAmount)
+            : CachedAllocatedAmount;
     }
 
     /// <summary>
     /// Authoritative balance (outstanding deficit) if effective target > allocated received.
-    /// If Status is Exempted, there is no outstanding deficit.
+    /// If Status is Exempted or a holiday decision is pending, there is no outstanding deficit.
     /// </summary>
     public decimal GetAuthoritativeBalance()
     {
-        if (Status == DailyRemittanceStatus.Exempted)
+        if (Status == DailyRemittanceStatus.Exempted || Status == DailyRemittanceStatus.PendingHolidayDecision || IsHolidayDecisionPending)
             return 0m;
 
         var target = GetEffectiveTarget();
@@ -83,9 +101,13 @@ public class DailyRemittance : BaseEntity
 
     /// <summary>
     /// Authoritative surplus if allocated received > effective target.
+    /// Voluntary collections on Exempted (KES 0) or pending holiday shifts do not inflate overpayment balances.
     /// </summary>
     public decimal GetAuthoritativeSurplus()
     {
+        if (Status == DailyRemittanceStatus.Exempted || Status == DailyRemittanceStatus.PendingHolidayDecision || IsHolidayDecisionPending)
+            return 0m;
+
         var target = GetEffectiveTarget();
         var allocated = GetAuthoritativeAllocatedAmount();
         return allocated > target ? allocated - target : 0m;
@@ -97,11 +119,26 @@ public class DailyRemittance : BaseEntity
     public void RecalculateStatus()
     {
         if (Status == DailyRemittanceStatus.Exempted)
+        {
+            var collected = GetAuthoritativeAllocatedAmount();
+            if (collected > ActualRemittedAmount)
+                ActualRemittedAmount = collected;
+            ExpectedAmount = 0m;
             return;
+        }
+
+        if (Status == DailyRemittanceStatus.PendingHolidayDecision || IsHolidayDecisionPending)
+        {
+            Status = DailyRemittanceStatus.PendingHolidayDecision;
+            IsHolidayDecisionPending = true;
+            ExpectedAmount = 0m;
+            return;
+        }
 
         var target = GetEffectiveTarget();
         ExpectedAmount = target;
         var allocated = GetAuthoritativeAllocatedAmount();
+        ActualRemittedAmount = allocated;
 
         if (DayStatus == DailyRemittanceDayStatus.Open)
         {

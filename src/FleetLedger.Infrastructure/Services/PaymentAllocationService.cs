@@ -104,10 +104,14 @@ public class PaymentAllocationService(
                     $"Cannot allocate payment to a different vehicle. Payment belongs to {payment.Vehicle?.RegistrationNumber ?? $"ID {payment.VehicleId}"}, but remittance is for {remittance.Vehicle?.RegistrationNumber ?? $"ID {remittance.VehicleId}"}.");
             }
 
-            // 5. Exemption check
+            // 5. Exemption / Pending holiday check
             if (remittance.Status == DailyRemittanceStatus.Exempted)
             {
                 return Result<PaymentAllocationResultDto>.Failure("Cannot allocate payment to an exempted remittance.");
+            }
+            if (remittance.Status == DailyRemittanceStatus.PendingHolidayDecision || remittance.IsHolidayDecisionPending)
+            {
+                return Result<PaymentAllocationResultDto>.Failure("Holiday target decision is pending for this date.");
             }
 
             // 6. Create payment_allocations record
@@ -570,6 +574,8 @@ public class PaymentAllocationService(
 
             if (targetRemittance.Status == DailyRemittanceStatus.Exempted)
                 return Result<PaymentAllocationResultDto>.Failure($"Target date {tDate:dd/MM/yyyy} is exempted and cannot accept payments.");
+            if (targetRemittance.Status == DailyRemittanceStatus.PendingHolidayDecision || targetRemittance.IsHolidayDecisionPending)
+                return Result<PaymentAllocationResultDto>.Failure($"Target date {tDate:dd/MM/yyyy} is pending owner holiday target decision.");
 
             // 2. Reverse existing allocation
             allocation.Status = PaymentAllocationStatus.Reversed;
@@ -831,6 +837,8 @@ public class PaymentAllocationService(
             .Include(r => r.Adjustments)
             .Where(r => r.VehicleId == request.VehicleId
                      && r.Status != DailyRemittanceStatus.Exempted
+                     && r.Status != DailyRemittanceStatus.PendingHolidayDecision
+                     && !r.IsHolidayDecisionPending
                      && r.Status != DailyRemittanceStatus.FullyPaid
                      && r.Status != DailyRemittanceStatus.Overpaid)
             .OrderBy(r => r.RemittanceDate)
@@ -970,6 +978,8 @@ public class PaymentAllocationService(
                 .Where(r => r.VehicleId == request.VehicleId
                          && r.RemittanceDate < tDate
                          && r.Status != DailyRemittanceStatus.Exempted
+                         && r.Status != DailyRemittanceStatus.PendingHolidayDecision
+                         && !r.IsHolidayDecisionPending
                          && r.Status != DailyRemittanceStatus.FullyPaid
                          && r.Status != DailyRemittanceStatus.Overpaid)
                 .AnyAsync();
@@ -986,6 +996,10 @@ public class PaymentAllocationService(
         if (targetRemittance.Status == DailyRemittanceStatus.Exempted)
         {
             return Result<PaymentAllocationResultDto>.Failure($"Remittance on {tDate:dd/MM/yyyy} is exempted and cannot accept payments.");
+        }
+        if (targetRemittance.Status == DailyRemittanceStatus.PendingHolidayDecision || targetRemittance.IsHolidayDecisionPending)
+        {
+            return Result<PaymentAllocationResultDto>.Failure($"Remittance on {tDate:dd/MM/yyyy} is pending owner holiday target decision.");
         }
 
         return await AllocatePaymentAsync(request.PaymentId, targetRemittance.Id, request.Amount, request.Notes ?? $"Specific date allocation to {tDate:yyyy-MM-dd}");
@@ -1040,7 +1054,9 @@ public class PaymentAllocationService(
                 .Include(dr => dr.Vehicle)
                 .Where(dr => dr.VehicleId == request.VehicleId
                           && dr.RemittanceDate <= maxEligibleDate
-                          && dr.Status != DailyRemittanceStatus.Exempted)
+                          && dr.Status != DailyRemittanceStatus.Exempted
+                          && dr.Status != DailyRemittanceStatus.PendingHolidayDecision
+                          && !dr.IsHolidayDecisionPending)
                 .OrderBy(dr => dr.RemittanceDate)
                 .ThenBy(dr => dr.Id)
                 .ToListAsync();
@@ -1194,6 +1210,8 @@ public class PaymentAllocationService(
             var obligations = new List<DailyRemittance>(openArrears);
             if (targetRemittance != null
                 && targetRemittance.Status != DailyRemittanceStatus.Exempted
+                && targetRemittance.Status != DailyRemittanceStatus.PendingHolidayDecision
+                && !targetRemittance.IsHolidayDecisionPending
                 && targetRemittance.GetEffectiveTarget() > 0m)
             {
                 obligations.Add(targetRemittance);
@@ -1312,7 +1330,7 @@ public class PaymentAllocationService(
         foreach (var rem in orderedObligations)
         {
             if (remainingFunds <= 0m) break;
-            if (rem.Status == DailyRemittanceStatus.Exempted) continue;
+            if (rem.Status == DailyRemittanceStatus.Exempted || rem.Status == DailyRemittanceStatus.PendingHolidayDecision || rem.IsHolidayDecisionPending) continue;
 
             decimal deficit = rem.GetAuthoritativeBalance();
             if (deficit <= 0m) continue;

@@ -48,5 +48,7 @@ public class DailyRemittanceDriverShift : BaseEntity
     /// </summary>
     public bool IsReplacementDriver { get; set; } = false;
 
+    public HolidayWorkOutcome HolidayWorkOutcome { get; set; } = HolidayWorkOutcome.NotApplicable;
+
     public string? Notes { get; set; }
 }

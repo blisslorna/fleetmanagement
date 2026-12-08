@@ -46,7 +46,9 @@ public static class DependencyInjection
         services.AddScoped<IPaymentMatchingService, PaymentMatchingService>();
         services.AddScoped<IDashboardService, DashboardService>();
         services.AddScoped<IBankTransactionSource, CsvBankTransactionSource>();
-        services.AddScoped<IDailyRemittanceService, DailyRemittanceService>();
+        services.AddScoped<DailyRemittanceService>();
+        services.AddScoped<IDailyRemittanceService>(sp => sp.GetRequiredService<DailyRemittanceService>());
+        services.AddScoped<HolidayDecisionProcessor>();
         services.AddScoped<IExpenseService, ExpenseService>();
         services.AddScoped<IMaintenanceService, MaintenanceService>();
         services.AddScoped<IReportService, ReportService>();
@@ -61,6 +63,7 @@ public static class DependencyInjection
         services.AddScoped<IBackupService, FleetLedger.Infrastructure.Backup.BackupService>();
         services.AddScoped<ISettingsService, SettingsService>();
         services.AddScoped<INotificationService, NotificationService>();
+        services.AddScoped<IActionCenterService, ActionCenterService>();
         services.AddScoped<ISystemDiagnosticService, SystemDiagnosticService>();
 
         // Bank Ingestion, Parsers & Reconciliation

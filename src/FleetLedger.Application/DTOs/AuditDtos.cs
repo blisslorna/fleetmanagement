@@ -37,6 +37,7 @@ public class AuditLogEntryDto
     public string? Description { get; set; }
     public string? PreviousValue { get; set; }
     public string? NewValue { get; set; }
+    public string? MetadataJson { get; set; }
     public string Outcome { get; set; } = "Success";
     public bool HasDiff => !string.IsNullOrWhiteSpace(PreviousValue) || !string.IsNullOrWhiteSpace(NewValue);
 }

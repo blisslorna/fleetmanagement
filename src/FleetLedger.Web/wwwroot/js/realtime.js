@@ -46,11 +46,17 @@
       badge.textContent = count;
       badge.style.display = count > 0 ? 'inline-flex' : 'none';
     }
+    if (window.FleetLedger?.loadHolidayNotifications) {
+      window.FleetLedger.loadHolidayNotifications({ allowToast: true });
+    }
   });
 
   connection.on('notificationItem', (data) => {
     // Show a toast notification
     showToast(data.title, data.message, data.severity);
+    if (window.FleetLedger?.loadHolidayNotifications) {
+      window.FleetLedger.loadHolidayNotifications({ allowToast: true });
+    }
   });
 
   // Connect and subscribe to groups based on active view

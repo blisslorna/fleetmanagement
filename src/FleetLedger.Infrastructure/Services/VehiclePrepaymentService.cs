@@ -423,7 +423,9 @@ public class VehiclePrepaymentService(
                 .Include(dr => dr.Adjustments)
                 .Where(dr => dr.VehicleId == vId
                           && dr.RemittanceDate <= asOfDate
-                          && dr.Status != DailyRemittanceStatus.Exempted)
+                          && dr.Status != DailyRemittanceStatus.Exempted
+                          && dr.Status != DailyRemittanceStatus.PendingHolidayDecision
+                          && !dr.IsHolidayDecisionPending)
                 .OrderBy(dr => dr.RemittanceDate)
                 .ThenBy(dr => dr.Id)
                 .ToListAsync();

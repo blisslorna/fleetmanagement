@@ -590,7 +590,9 @@ public class VehicleService(FleetLedgerDbContext dbContext, IAuditService auditS
                 m.Garage ?? "-",
                 m.NextServiceDate,
                 m.Notes,
-                m.Status.ToString()
+                m.Status.ToString(),
+                m.ShiftImpactMode.ToString(),
+                m.AdjustedExpectedAmount
             ))
             .ToListAsync();
 

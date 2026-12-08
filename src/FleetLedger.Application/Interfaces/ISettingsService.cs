@@ -8,6 +8,8 @@ public interface ISettingsService
     Task<SystemSettingsGroupDto> GetAllSettingsAsync();
     Task<string> GetSettingValueAsync(string key, string defaultValue = "");
     Task SaveSettingsAsync(SystemSettingsGroupDto settings, string updatedBy = "Owner");
+    Task SaveSettingsAsync(SystemSettingsGroupDto settings, string updatedBy, string? clientIpAddress)
+        => SaveSettingsAsync(settings, updatedBy);
     Task<bool> ChangeOwnerPasswordAsync(string currentPassword, string newPassword);
     Task<bool> SetLocalBackupPasswordAsync(string password);
     Task<bool> ClearLocalBackupPasswordAsync();

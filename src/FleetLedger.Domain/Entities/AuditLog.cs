@@ -13,4 +13,5 @@ public class AuditLog : BaseEntity
     public string PerformedBy { get; set; } = "Owner";
     public DateTime Timestamp { get; set; } = DateTime.UtcNow;
     public string? Description { get; set; }
+    public string? MetadataJson { get; set; }
 }

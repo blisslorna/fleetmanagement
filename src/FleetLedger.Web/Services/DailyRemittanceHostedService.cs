@@ -115,7 +115,10 @@ public class DailyRemittanceHostedService(IServiceProvider serviceProvider, IApp
             .Where(r => r.RemittanceDate == dt)
             .ToListAsync();
 
-        var operating = remittances.Where(r => r.Status != FleetLedger.Domain.Enums.DailyRemittanceStatus.Exempted).ToList();
+        var operating = remittances.Where(r =>
+            r.Status != FleetLedger.Domain.Enums.DailyRemittanceStatus.Exempted &&
+            r.Status != FleetLedger.Domain.Enums.DailyRemittanceStatus.PendingHolidayDecision &&
+            !r.IsHolidayDecisionPending).ToList();
         decimal totalExpected = operating.Sum(r => r.GetEffectiveTarget());
         decimal totalCollected = operating.Sum(r => r.CachedAllocatedAmount);
         decimal ratePct = totalExpected > 0m ? Math.Round((totalCollected / totalExpected) * 100m, 1) : 100m;

@@ -94,15 +94,27 @@
       window.fetch = function (input, init) {
         const url = typeof input === 'string' ? input : (input && input.url) || '';
         const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-        if (url.includes('/api/') && (method === 'POST' || method === 'PUT' || method === 'DELETE')) {
+        if (url.includes('/api/')) {
           init = init ? { ...init } : {};
           const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined) || {});
-          if (!headers.has('X-Idempotency-Key')) {
+          if (!headers.has('Accept')) {
+            headers.set('Accept', 'application/json');
+          }
+          if ((method === 'POST' || method === 'PUT' || method === 'DELETE') && !headers.has('X-Idempotency-Key')) {
             headers.set('X-Idempotency-Key', self._activeIdempotencyKey || self.generateIdempotencyKey());
           }
           init.headers = headers;
         }
-        return origFetch(input, init);
+        return origFetch(input, init).then(res => {
+          if (url.includes('/api/') && !url.includes('/api/auth/') && (res.status === 401 || (res.redirected && res.url && res.url.includes('/login')))) {
+            if (!self._authRedirectPending) {
+              self._authRedirectPending = true;
+              self.showToast('Your session has expired. Redirecting to login...', 'warning');
+              setTimeout(() => { window.location.href = '/login'; }, 900);
+            }
+          }
+          return res;
+        });
       };
 
       // Global form double-submit guard
@@ -270,6 +282,10 @@
 
       if (sectionId === 'documents') {
         displayPanelId = 'vehicles';
+      } else if (sectionId === 'vehicle-downtime') {
+        this._unifiedFilterCategory = 'downtime';
+        displayPanelId = 'maintenance';
+        sectionId = 'maintenance';
       } else if (sectionId === 'driver-assignments') {
         displayPanelId = 'shifts';
       } else if (sectionId === 'backups') {
@@ -412,7 +428,7 @@
           'allocations': 'Payment Allocations & Corrections',
           'expenses': 'Expenses',
           'refunds': 'Financial Reversals',
-          'maintenance': 'Maintenance & Repairs',
+          'maintenance': 'Maintenance & Vehicle Downtime',
           'documents': 'Vehicle Documents & Compliance',
           'reports': 'Financial Reports',
           'notifications': 'System Alerts',
@@ -480,6 +496,8 @@
 
             this.navigateTo(section, false);
             this.loadNotificationsCount();
+            this._initHolidayNotifGlobals();
+            this.loadHolidayNotifications({ allowToast: true });
             this.preloadDashboard();
             if (window.FleetRealTime && typeof window.FleetRealTime.start === 'function') {
               window.FleetRealTime.start();
@@ -640,8 +658,8 @@
         case 'dashboard': this.loadDashboard(); break;
         case 'vehicles': this.loadVehicles(); break;
         case 'vehicle-downtime':
-          this.backToVehicleDowntimeList(true);
-          this.loadVehicleDowntimePage();
+          this._unifiedFilterCategory = 'downtime';
+          this.loadMaintenance();
           break;
         case 'drivers':
           this.loadDrivers();
@@ -961,6 +979,23 @@
         const diffHtml = hasDiff
           ? `<code>${this.escapeHtml(a.previousValue || '—')}</code> &rarr; <code>${this.escapeHtml(a.newValue || '—')}</code>`
           : '<span style="color:var(--text-muted);">No field diff recorded</span>';
+        const catBadge = cat === 'Holiday & Target Policy'
+          ? `<span class="badge" style="font-size:0.72rem; background:rgba(245,158,11,0.16); color:#D97706; border:1px solid rgba(245,158,11,0.35);">${this.escapeHtml(cat)}</span>`
+          : `<span style="font-size:0.73rem; color:var(--text-muted);">${this.escapeHtml(cat)}</span>`;
+
+        let metaHtml = '';
+        if (a.metadataJson) {
+          let prettyMeta = a.metadataJson;
+          try { prettyMeta = JSON.stringify(JSON.parse(a.metadataJson), null, 2); } catch (_) {}
+          metaHtml = `
+            <div style="grid-column:1 / -1; margin-top:4px;">
+              <details onclick="event.stopPropagation()">
+                <summary style="cursor:pointer; font-size:0.76rem; font-weight:700; color:var(--color-primary);">Inspect Structured Holiday / Policy JSON Metadata</summary>
+                <pre style="margin:6px 0 0; padding:10px; border-radius:6px; background:var(--bg-card); border:1px solid var(--border-color); font-size:0.74rem; overflow-x:auto; max-height:220px;">${this.escapeHtml(prettyMeta)}</pre>
+              </details>
+            </div>
+          `;
+        }
 
         return `
           <tr class="audit-main-row" onclick="FleetLedger.toggleAuditRowDetails('${this.escapeHtml(String(rowId))}', event)">
@@ -968,7 +1003,7 @@
             <td>
               <div style="display:flex; flex-direction:column; gap:3px; align-items:flex-start;">
                 <span class="badge ${sevClass}">${this.escapeHtml(sev)}</span>
-                <span style="font-size:0.73rem; color:var(--text-muted);">${this.escapeHtml(cat)}</span>
+                ${catBadge}
               </div>
             </td>
             <td>
@@ -1006,6 +1041,7 @@
                   <div class="audit-detail-label">Entity &amp; Reference ID</div>
                   <div><code>${this.escapeHtml(a.entity || a.entityType || '-')} (${this.escapeHtml(a.entityId || '-')})</code> &bull; <code>${this.escapeHtml(corrId)}</code></div>
                 </div>
+                ${metaHtml}
               </div>
             </td>
           </tr>
@@ -1084,7 +1120,7 @@
       period = period || this.currentDashboardPeriod || 'all';
       this.currentDashboardPeriod = period;
       this.startDashboardAutoRefresh();
-      this.loadComplianceAlerts('dashboard-compliance-alerts-banner');
+      this.loadHolidayNotifications({ allowToast: false });
 
       // Update active toggle in UI
       const buttons = document.querySelectorAll('#dash-period-selector .btn-period');
@@ -1117,9 +1153,14 @@
       this._dashboardInFlight[period] = true;
 
       try {
-        const res = await fetch(`/api/dashboard/stats?period=${encodeURIComponent(period)}&_t=${Date.now()}`);
+        const [res, statutoryRes] = await Promise.all([
+          fetch(`/api/dashboard/stats?period=${encodeURIComponent(period)}&_t=${Date.now()}`),
+          fetch('/api/vehicles/compliance-alerts?withinDays=30').catch(() => null)
+        ]);
         if (!res.ok) return;
         const d = await res.json();
+        const statutory = (statutoryRes && statutoryRes.ok) ? await statutoryRes.json().catch(() => []) : [];
+        d._mergedComplianceAlerts = this._mergeDashboardComplianceAlerts(d.documentExpiryAlerts || [], statutory || []);
 
         this._dashboardCache[period] = { data: d, timestamp: Date.now() };
 
@@ -1134,12 +1175,64 @@
       }
     },
 
+    _mergeDashboardComplianceAlerts: function (docAlerts, statutoryAlerts) {
+      const merged = [];
+      const seen = new Set();
+      const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+      const pushUnique = (item) => {
+        const exp = (item.expiryDate || '').slice(0, 10);
+        const subj = item.entityType === 'Driver' ? (item.driverId || norm(item.driverName)) : (item.vehicleId || norm(item.vehicleRegistration));
+        const key = `${item.entityType}:${subj}:${norm(item.documentType || item.documentName)}:${exp}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        merged.push(item);
+      };
+
+      (docAlerts || []).forEach(a => pushUnique({
+        ...a,
+        entityType: a.entityType || (a.driverId && !a.vehicleId ? 'Driver' : 'Vehicle')
+      }));
+
+      (statutoryAlerts || []).forEach(s => {
+        const days = typeof s.daysRemaining === 'number' ? s.daysRemaining : 30;
+        const status = days < 0 ? 'Expired' : (days === 0 ? 'Today' : (days <= 2 ? 'TwoDays' : (days <= 7 ? 'OneWeek' : 'Notice30')));
+        pushUnique({
+          id: `stat-${s.vehicleId}-${s.documentType}`,
+          entityType: 'Vehicle',
+          vehicleId: s.vehicleId,
+          driverId: null,
+          vehicleRegistration: s.registrationNumber,
+          driverName: null,
+          documentName: s.documentType,
+          documentType: s.documentType,
+          documentNumber: '',
+          expiryDate: s.expiryDate,
+          daysRemaining: days,
+          status
+        });
+      });
+
+      return merged.sort((a, b) => (a.daysRemaining ?? 999) - (b.daysRemaining ?? 999));
+    },
+
+    toggleDashboardAlerts: function (forceState) {
+      const list = document.getElementById('dash-doc-alerts-list');
+      const btn = document.getElementById('dash-doc-alerts-toggle');
+      if (!list || !btn) return;
+      const open = typeof forceState === 'boolean' ? forceState : (list.style.display === 'none');
+      this._dashAlertsExpanded = open;
+      list.style.display = open ? 'grid' : 'none';
+      btn.textContent = open ? 'Hide' : 'Show';
+    },
+
     _lastRenderedSignatures: {},
 
     renderDashboardData: function (d, period) {
       if (!d) return;
 
       const pKey = period || this.currentDashboardPeriod || 'all';
+      const mergedAlerts = d._mergedComplianceAlerts || d.documentExpiryAlerts || [];
       const sig = JSON.stringify({
         p: pKey,
         c: d.collectedAmount ?? d.todayCollectedAmount,
@@ -1150,8 +1243,8 @@
         pr: d.pendingReconciliationsCount,
         wt: d.weeklyTrend,
         vc: d.vehicleStatusCounts,
-        rr: (d.recentRemittances || []).map(r => r.id + '-' + r.status + '-' + r.allocatedAmount),
-        da: (d.documentExpiryAlerts || []).map(a => `${a.entityType || 'Vehicle'}-${a.id}-${a.expiryDate}-${a.status}-${a.documentName}-${a.documentNumber}`)
+        rr: (d.recentRemittances || []).map(r => `${r.id || ''}-${r.remittanceDate || ''}-${r.status}-${r.allocatedAmount}`),
+        da: mergedAlerts.map(a => `${a.entityType || 'Vehicle'}-${a.id}-${a.expiryDate}-${a.status}-${a.documentName}-${a.documentNumber}`)
       });
 
       if (this._lastRenderedSignatures[pKey] === sig) {
@@ -1176,21 +1269,17 @@
       }
       if (descEl) {
         descEl.textContent = period === 'all'
-          ? 'Fleet financial performance across the whole period'
-          : `Fleet financial performance and metrics for ${periodName.toLowerCase()}`;
+          ? 'All recorded fleet activity'
+          : `Showing activity for ${periodName.toLowerCase()}`;
       }
       if (chartTitleEl) {
-        chartTitleEl.textContent = period === 'all' ? 'Remittance Performance (Whole Period)' : `Remittance Performance (${periodName})`;
+        chartTitleEl.textContent = 'Remittance Performance';
       }
       if (chartSubEl) {
-        chartSubEl.textContent = period === 'all'
-          ? 'Daily remittance totals over the recorded period'
-          : `Daily remittance totals for ${periodName.toLowerCase()}`;
+        chartSubEl.textContent = 'Daily collected totals';
       }
       if (arrearsSubEl) {
-        arrearsSubEl.textContent = period === 'all'
-          ? 'Cumulative deficit'
-          : `Uncollected deficit (${periodName})`;
+        arrearsSubEl.textContent = period === 'all' ? 'Cumulative deficit' : 'Uncollected deficit';
       }
 
       const collected = d.collectedAmount !== undefined ? d.collectedAmount : d.todayCollectedAmount;
@@ -1214,20 +1303,24 @@
       if (elPendingRecon) elPendingRecon.textContent = d.pendingReconciliationsCount ?? 0;
       if (elArrears) elArrears.textContent = this.fmtMoney(arrears);
 
-      const stripBank = document.getElementById('ops-strip-pending-bank');
-      const stripUnpaid = document.getElementById('ops-strip-unpaid-targets');
-      if (stripBank) stripBank.textContent = d.pendingReconciliationsCount ?? 0;
-      if (stripUnpaid) stripUnpaid.textContent = this.fmtMoney(arrears);
-
-      // Statutory Document Expiry Alerts (1 week, 2 days, today, expired)
+      // Unified Statutory Document Expiry Alerts (1 card, deduplicated, collapsible)
       const docAlertsContainer = document.getElementById('dash-document-alerts-container');
       const docAlertsList = document.getElementById('dash-doc-alerts-list');
       const docAlertsBadge = document.getElementById('dash-doc-alerts-count-badge');
+      const docAlertsSummary = document.getElementById('dash-doc-alerts-summary');
 
       if (docAlertsContainer && docAlertsList) {
-        const alerts = d.documentExpiryAlerts || [];
+        const alerts = mergedAlerts;
         if (alerts.length > 0) {
           docAlertsContainer.style.display = 'block';
+          const expiredCount = alerts.filter(a => a.status === 'Expired' || (typeof a.daysRemaining === 'number' && a.daysRemaining < 0)).length;
+          const soonCount = alerts.length - expiredCount;
+          if (docAlertsSummary) {
+            const parts = [];
+            if (expiredCount > 0) parts.push(`${expiredCount} expired`);
+            if (soonCount > 0) parts.push(`${soonCount} expiring within 30 days`);
+            docAlertsSummary.textContent = parts.join(' • ');
+          }
           if (docAlertsBadge) {
             const hasCritical = alerts.some(a => a.status === 'Expired' || a.status === 'Today');
             docAlertsBadge.textContent = `${alerts.length} Action${alerts.length === 1 ? '' : 's'} Required`;
@@ -1251,6 +1344,10 @@
               icon = '⚠️';
               badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:700; background:#ea580c; color:white;">2 DAYS LEFT</span>`;
               cardBorder = '#ea580c';
+            } else if (a.status === 'Notice30') {
+              icon = 'ℹ️';
+              badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:600;">${a.daysRemaining} DAYS LEFT</span>`;
+              cardBorder = 'var(--color-warning, #f59e0b)';
             } else { // OneWeek
               icon = '⚠️';
               badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:600;">1 WEEK LEFT</span>`;
@@ -1289,7 +1386,7 @@
                     ${this.escapeHtml(a.documentName || a.documentType || '')}
                   </div>
                   <div style="font-size:0.74rem; color:var(--text-muted); display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
-                    <span>Ref: <code>${this.escapeHtml(a.documentNumber || 'N/A')}</code></span>
+                    <span>${a.documentNumber ? `Ref: <code>${this.escapeHtml(a.documentNumber)}</code>` : 'Statutory field'}</span>
                     <span>Due: <strong>${expiryFormatted}</strong></span>
                   </div>
                 </div>
@@ -1300,6 +1397,8 @@
               </div>
             `;
           }).join('');
+          const shouldExpand = typeof this._dashAlertsExpanded === 'boolean' ? this._dashAlertsExpanded : (alerts.length <= 3);
+          this.toggleDashboardAlerts(shouldExpand);
         } else {
           docAlertsContainer.style.display = 'none';
         }
@@ -1309,15 +1408,16 @@
       const tbody = document.getElementById('dash-recent-remittances');
       if (tbody && d.recentRemittances) {
         if (d.recentRemittances.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:18px; color:var(--text-muted);">No recent remittances recorded yet.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--text-muted);">No recent remittances recorded yet.</td></tr>';
         } else {
           tbody.innerHTML = d.recentRemittances.map(r => `
             <tr>
-              <td><strong>${r.vehicleRegistration || 'N/A'}</strong></td>
-              <td>${r.driverName || 'Unassigned'}</td>
+              <td>${this.escapeHtml((r.remittanceDate || '').slice(0, 10) || '-')}</td>
+              <td><strong>${this.escapeHtml(r.vehicleRegistration || 'N/A')}</strong></td>
+              <td>${this.escapeHtml(r.driverName || 'Unassigned')}</td>
               <td class="num">${this.fmtMoney(r.expectedAmount)}</td>
               <td class="num"><strong>${this.fmtMoney(r.allocatedAmount)}</strong></td>
-              <td><span class="badge ${this.getRemittanceBadgeClass(r.status)}">${r.status}</span></td>
+              <td><span class="badge ${this.getRemittanceBadgeClass(r.status)}">${this.escapeHtml(r.status)}</span></td>
             </tr>
           `).join('');
         }
@@ -2106,17 +2206,28 @@
             driverHtml = `<span>${this.escapeHtml(r.driverName)}</span>`;
           }
 
+          const isPendingHol = r.status === 'PendingHolidayDecision' || !!r.isHolidayDecisionPending;
           const isExempt = r.status === 'Exempted';
-          const receivedTargetHtml = isExempt
-            ? `<strong>${this.fmtMoney(allocated)}</strong> <span style="font-size:0.8rem; color:var(--text-muted); font-weight:normal;">/ KES 0 <em style="font-size:0.75rem;">(Exempted)</em></span>`
-            : `<strong>${this.fmtMoney(allocated)}</strong> <span style="font-size:0.8rem; color:var(--text-muted); font-weight:normal;">/ ${this.fmtMoney(expected)}</span>`;
-          const shortfallHtml = isExempt
-            ? `<span style="color:var(--text-muted); font-weight:500;">KES 0 (Off Duty)</span>`
-            : (shortfall > 0
-              ? `<span style="color:#EF4444; font-weight:700;">&minus; ${this.fmtMoney(shortfall)}</span>`
-              : (shortfall < 0
-                ? `<span style="color:#10B981; font-weight:600;">+ ${this.fmtMoney(Math.abs(shortfall))}</span>`
-                : `<span style="color:#10B981; font-weight:600;">&check; Settled</span>`));
+          const holTag = r.publicHolidayName ? ` (${this.escapeHtml(r.publicHolidayName)})` : '';
+          const receivedTargetHtml = isPendingHol
+            ? `<strong>${this.fmtMoney(allocated)}</strong> <span style="font-size:0.8rem; color:#D97706; font-weight:600;">/ Target Held${holTag}</span>`
+            : (isExempt
+              ? `<strong>${this.fmtMoney(allocated)}</strong> <span style="font-size:0.8rem; color:var(--text-muted); font-weight:normal;">/ KES 0 <em style="font-size:0.75rem;">(Exempted${holTag})</em></span>`
+              : `<strong>${this.fmtMoney(allocated)}</strong> <span style="font-size:0.8rem; color:var(--text-muted); font-weight:normal;">/ ${this.fmtMoney(expected)}</span>`);
+          const shortfallHtml = isPendingHol
+            ? `<span style="color:#D97706; font-weight:600;">Pending Decision</span>`
+            : (isExempt
+              ? `<span style="color:var(--text-muted); font-weight:500;">${allocated > 0 ? `Voluntary: ${this.fmtMoney(allocated)}` : 'KES 0 (Off Duty)'}</span>`
+              : (shortfall > 0
+                ? `<span style="color:#EF4444; font-weight:700;">&minus; ${this.fmtMoney(shortfall)}</span>`
+                : (shortfall < 0
+                  ? `<span style="color:#10B981; font-weight:600;">+ ${this.fmtMoney(Math.abs(shortfall))}</span>`
+                  : `<span style="color:#10B981; font-weight:600;">&check; Settled</span>`)));
+          const statusLabel = isPendingHol ? 'Pending Decision' : (r.holidayDecisionStatus && r.publicHolidayId ? `${r.status} • Holiday (${r.holidayDecisionStatus})` : r.status);
+          const canDecideHol = !!r.publicHolidayId && this.hasAnyPermission(['fleet.shifts', 'fleet.manage', 'admin.settings']);
+          const holBtn = canDecideHol
+            ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:0.74rem; min-height:32px;" onclick="FleetLedger.openHolidayDecisionModal(${r.publicHolidayId}, '${dateStr}')">${isPendingHol ? 'Decide Targets' : 'Change Decision'}</button>`
+            : '';
 
           return `
           <tr data-remittance-id="${r.id}" style="cursor:pointer;" onclick="FleetLedger.viewAllocationsModal(${r.id})" title="Click to view drivers, shifts, and allocated payments">
@@ -2125,9 +2236,10 @@
             <td>${driverHtml}</td>
             <td class="num">${receivedTargetHtml}</td>
             <td class="num">${shortfallHtml}</td>
-            <td><span class="badge ${this.getRemittanceBadgeClass(r.status)}">${r.status}</span></td>
+            <td><span class="badge ${this.getRemittanceBadgeClass(r.status)}">${this.escapeHtml(statusLabel)}</span></td>
             <td>
               <div style="display:inline-flex; gap:6px; align-items:center;" onclick="event.stopPropagation()">
+                ${holBtn}
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:36px; line-height:1; display:inline-flex; align-items:center; justify-content:center;" onclick="FleetLedger.viewAllocationsModal(${r.id})" title="View Details">${UI_ICONS.view}</button>
               </div>
             </td>
@@ -2705,40 +2817,199 @@
     },
 
     // 11. Maintenance
+    _cachedMaintenanceRecords: [],
+
+    _formatMaintenanceImpactBadge: function (m) {
+      const mode = m?.shiftImpactMode || 'NoShiftImpact';
+      if (mode === 'FullShiftExempt') {
+        return `<span class="badge badge-warning">${this.escapeHtml(m?.shiftImpactSummary || 'Full Shift Exempt (KES 0)')}</span>`;
+      }
+      if (mode === 'PartialShiftReducedTarget') {
+        const amt = m?.adjustedExpectedAmount != null ? ` (${this.fmtMoney(m.adjustedExpectedAmount)})` : '';
+        return `<span class="badge badge-info">Partial Shift${amt}</span>`;
+      }
+      return '<span class="badge badge-secondary">No Shift Impact</span>';
+    },
+
+    _formatMaintenanceStatusBadge: function (status) {
+      const st = status || 'Completed';
+      const cls = (st === 'Completed' || st === 'Resolved') ? 'badge-success'
+        : ((st === 'InProgress' || st === 'Active') ? 'badge-warning'
+          : (st === 'Cancelled' ? 'badge-danger' : 'badge-info'));
+      return `<span class="badge ${cls}">${this.escapeHtml(st)}</span>`;
+    },
+
+    _unifiedFilterCategory: 'all',
+    _cachedUnifiedItems: [],
+
+    setUnifiedCategoryFilter: function (category, btnEl) {
+      this._unifiedFilterCategory = category || 'all';
+      document.querySelectorAll('#unified-filter-pills .btn-filter-chip').forEach(b => {
+        b.classList.toggle('active', b.dataset.unifiedCat === this._unifiedFilterCategory);
+      });
+      if (btnEl) btnEl.classList.add('active');
+      this.renderUnifiedServiceDowntimeTable();
+    },
+
     loadMaintenance: async function () {
+      const tbody = document.getElementById('maintenance-table-body');
+      const vehFilter = document.getElementById('unified-vehicle-filter');
+      if (vehFilter && vehFilter.options.length <= 1) {
+        try {
+          const vRes = await fetch('/api/vehicles');
+          if (vRes.ok) {
+            const vehicles = await vRes.json();
+            const prev = vehFilter.value;
+            vehFilter.innerHTML = '<option value="">All Vehicles</option>' +
+              (vehicles || []).map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber)} (${this.escapeHtml(v.make || '')} ${this.escapeHtml(v.model || '')})</option>`).join('');
+            vehFilter.value = prev;
+          }
+        } catch (_) { }
+      }
+
+      document.querySelectorAll('#unified-filter-pills .btn-filter-chip').forEach(b => {
+        b.classList.toggle('active', b.dataset.unifiedCat === (this._unifiedFilterCategory || 'all'));
+      });
+
+      const params = new URLSearchParams();
+      if (vehFilter && vehFilter.value) params.set('vehicleId', vehFilter.value);
+
       try {
-        const res = await fetch('/api/maintenance');
+        const res = await fetch(`/api/maintenance/unified${params.toString() ? '?' + params.toString() : ''}`);
         if (!res.ok) return;
         const list = await res.json();
-        const tbody = document.getElementById('maintenance-table-body');
-        if (!tbody) return;
+        this._cachedUnifiedItems = Array.isArray(list) ? list : [];
+        this._cachedMaintenanceRecords = this._cachedUnifiedItems.filter(x => x.recordType === 'Maintenance');
 
-        if (!list || list.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">No maintenance records logged yet.</td></tr>';
-          return;
+        const activeGroundings = this._cachedUnifiedItems.filter(x => x.isActiveGrounding).length;
+        const maintItems = this._cachedUnifiedItems.filter(x => x.recordType === 'Maintenance');
+        const dtItems = this._cachedUnifiedItems.filter(x => x.recordType === 'Downtime');
+        const totalCost = maintItems
+          .filter(x => x.status !== 'Cancelled')
+          .reduce((acc, x) => acc + Number(x.costAmount || 0), 0);
+
+        const elG = document.getElementById('unified-kpi-groundings');
+        const elM = document.getElementById('unified-kpi-maint-count');
+        const elC = document.getElementById('unified-kpi-total-cost');
+        const elD = document.getElementById('unified-kpi-downtime-count');
+        if (elG) elG.textContent = activeGroundings.toLocaleString();
+        if (elM) elM.textContent = maintItems.length.toLocaleString();
+        if (elC) elC.textContent = this.fmtMoney(totalCost);
+        if (elD) elD.textContent = dtItems.length.toLocaleString();
+
+        this.renderUnifiedServiceDowntimeTable();
+      } catch (err) {
+        console.error('Failed to load unified maintenance & downtime feed:', err);
+        if (tbody) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:var(--color-danger);">Failed to load service &amp; downtime logs.</td></tr>';
         }
+      }
+    },
 
-        tbody.innerHTML = list.map(m => {
-          const svcType = m.maintenanceType || m.serviceType || 'Service';
-          const desc = m.description ? ` <span style="color:var(--text-muted); font-size:0.8rem;">— ${this.escapeHtml(m.description)}</span>` : '';
-          const odo = m.mileage ?? m.odometerAtService ?? 0;
-          const garage = m.garage || m.garageOrVendor || '-';
-          const totalCost = m.cost ?? m.totalCost ?? 0;
-          return `
+    renderUnifiedServiceDowntimeTable: function () {
+      const tbody = document.getElementById('maintenance-table-body');
+      if (!tbody) return;
+
+      const cat = this._unifiedFilterCategory || 'all';
+      const search = (document.getElementById('unified-search-filter')?.value || '').trim().toLowerCase();
+
+      let rows = this._cachedUnifiedItems || [];
+      if (cat === 'maintenance') {
+        rows = rows.filter(x => x.recordType === 'Maintenance');
+      } else if (cat === 'downtime') {
+        rows = rows.filter(x => x.recordType === 'Downtime' || x.linkedDowntimeId != null);
+      } else if (cat === 'active-groundings') {
+        rows = rows.filter(x => !!x.isActiveGrounding);
+      }
+
+      if (search) {
+        rows = rows.filter(x =>
+          (x.vehicleRegistration || '').toLowerCase().includes(search) ||
+          (x.categoryLabel || '').toLowerCase().includes(search) ||
+          (x.description || '').toLowerCase().includes(search) ||
+          (x.garage || '').toLowerCase().includes(search) ||
+          (x.shiftImpactSummary || '').toLowerCase().includes(search) ||
+          (x.status || '').toLowerCase().includes(search)
+        );
+      }
+
+      if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:28px; color:var(--text-muted);">No matching service or vehicle downtime records found. Click <strong>+ Log Service / Downtime</strong> to add one.</td></tr>';
+        return;
+      }
+
+      const canEditMaint = this.hasPermission('financial.maintenance');
+      const canEditDowntime = canEditMaint || this.hasAnyPermission(['fleet.shifts', 'fleet.manage']);
+
+      tbody.innerHTML = rows.map(item => {
+        const isMaint = item.recordType === 'Maintenance';
+        const st = item.status || 'Completed';
+        const startStr = item.date ? item.date.substring(0, 10) : '';
+        const endStr = item.endDate ? item.endDate.substring(0, 10) : '';
+        const dateHtml = (endStr && endStr !== startStr)
+          ? `<div><strong>${startStr}</strong></div><div style="font-size:0.74rem; color:var(--text-muted);">&rarr; ${endStr}</div>`
+          : `<div><strong>${startStr}</strong></div>`;
+
+        const typePill = isMaint
+          ? '<span class="badge badge-info" style="font-size:0.68rem;">Maintenance</span>'
+          : '<span class="badge badge-warning" style="font-size:0.68rem;">Downtime</span>';
+        const crossLink = (isMaint && item.linkedDowntimeId)
+          ? ' <span class="badge badge-secondary" style="font-size:0.66rem;" title="Linked to Vehicle Downtime #' + item.linkedDowntimeId + '">Linked Downtime</span>'
+          : ((!isMaint && item.linkedMaintenanceId)
+            ? ' <span class="badge badge-secondary" style="font-size:0.66rem;">Linked Service</span>'
+            : '');
+
+        const subParts = [];
+        if (item.description) subParts.push(this.escapeHtml(item.description));
+        if (item.garage) subParts.push(`Garage: ${this.escapeHtml(item.garage)}`);
+        if (item.mileage != null && item.mileage > 0) subParts.push(`${this.fmtNum(item.mileage)} km`);
+        const subtitleHtml = subParts.length
+          ? `<div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">${subParts.join(' &bull; ')}</div>`
+          : '';
+
+        const costHtml = item.costAmount != null
+          ? `<strong>${this.fmtMoney(item.costAmount)}</strong>${item.expensePosted ? '<div style="font-size:0.7rem; color:#10B981;">GL 5020</div>' : ''}`
+          : '<span style="color:var(--text-muted);">-</span>';
+
+        const canEditRow = isMaint ? canEditMaint : canEditDowntime;
+        const isEditable = st !== 'Cancelled';
+        const canStart = isMaint && st === 'Scheduled';
+        const canComplete = isMaint && (st === 'Scheduled' || st === 'InProgress');
+        const canResolve = !isMaint && st === 'Active';
+        const canCancel = isMaint ? (st === 'Scheduled' || st === 'InProgress') : (st === 'Active');
+
+        const actionBtns = canEditRow
+          ? `<div style="display:inline-flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
+              ${isEditable ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.openUnifiedServiceModal(${item.vehicleId}, ${item.id}, '${item.recordType}')">Edit</button>` : ''}
+              ${canStart ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, 'Maintenance', 'InProgress')">Start</button>` : ''}
+              ${canComplete ? `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, 'Maintenance', 'Completed')">Complete</button>` : ''}
+              ${canResolve ? `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, 'Downtime', 'Resolved')">Resolve</button>` : ''}
+              ${canCancel ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem; color:#EF4444;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, '${item.recordType}', 'Cancelled')">Cancel</button>` : ''}
+            </div>`
+          : '<span style="color:var(--text-muted); font-size:0.78rem;">View Only</span>';
+
+        return `
           <tr>
-            <td>${m.serviceDate ? m.serviceDate.substring(0, 10) : ''}</td>
-            <td><strong>${this.escapeHtml(m.vehicleRegistration || 'N/A')}</strong></td>
-            <td><strong>${this.escapeHtml(svcType)}</strong>${desc}</td>
-            <td class="num">${this.fmtNum(odo)} km</td>
-            <td>${this.escapeHtml(garage)}</td>
-            <td class="num"><strong>${this.fmtMoney(totalCost)}</strong></td>
-            <td><span class="badge badge-success">${this.escapeHtml(m.status || 'Completed')}</span></td>
+            <td data-label="Date">${dateHtml}</td>
+            <td data-label="Vehicle">
+              <button type="button" class="btn-link" onclick="FleetLedger.viewVehicleDetails(${item.vehicleId})" style="padding:0; background:none; border:none; color:var(--text-primary); font-weight:700; cursor:pointer; text-decoration:underline;">
+                ${this.escapeHtml(item.vehicleRegistration || 'N/A')}
+              </button>
+            </td>
+            <td data-label="Type / Reason" style="max-width:300px;">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <strong>${this.escapeHtml(item.categoryLabel || 'Service')}</strong>
+                ${typePill}${crossLink}
+              </div>
+              ${subtitleHtml}
+            </td>
+            <td data-label="Shift / Target Impact">${this._formatMaintenanceImpactBadge(item)}</td>
+            <td data-label="Cost (KES)" class="num">${costHtml}</td>
+            <td data-label="Status">${this._formatMaintenanceStatusBadge(st)}</td>
+            <td data-label="Actions" style="text-align:right;">${actionBtns}</td>
           </tr>
         `;
-        }).join('');
-      } catch (err) {
-        console.error('Failed to load maintenance:', err);
-      }
+      }).join('');
     },
 
     // 12. Documents
@@ -3112,12 +3383,18 @@
         const wfAutoConf = document.getElementById('wf-auto-confirm-conf');
         const wfLockMin = document.getElementById('wf-session-lock-min');
         const wfRet = document.getElementById('wf-backup-retention');
+        const wfHolLead = document.getElementById('wf-holiday-lead-days');
+        const wfHolCut = document.getElementById('wf-holiday-cutoff-hour');
+        const wfHolMode = document.getElementById('wf-holiday-fallback-mode');
         if (wfDocExp) wfDocExp.value = s.documentExpiryWarningDays ?? 30;
         if (wfMaintBuf) wfMaintBuf.value = s.maintenanceOverdueMileageBuffer ?? 500;
         if (wfSacco) wfSacco.value = s.saccoMonthlyFee ?? 2500;
         if (wfAutoConf) wfAutoConf.value = s.autoConfirmConfidenceThreshold ?? 90;
         if (wfLockMin) wfLockMin.value = s.sessionAutoLockMinutes ?? 15;
         if (wfRet) wfRet.value = s.backupRetentionCount ?? 30;
+        if (wfHolLead) wfHolLead.value = s.holidayLeadNotificationDays ?? 1;
+        if (wfHolCut) wfHolCut.value = s.holidayFallbackCutoffHour ?? 20;
+        if (wfHolMode) wfHolMode.value = s.holidayUnansweredFallbackMode || 'AutoExempt';
         this.updateWorkflowBadges();
 
         // Load Backup History only for Owner accounts
@@ -3125,8 +3402,14 @@
           this.loadBackupHistory();
         }
         const canEditSettings = this.hasPermission('admin.settings');
+        const canEditHolidayPolicy = this.hasPermission('Settings.HolidayPolicy.Edit');
         document.querySelectorAll('#view-settings input:not([readonly]), #view-settings select').forEach(el => {
-          if (el.id !== 'set-backup-password') el.disabled = !canEditSettings;
+          if (el.id === 'set-backup-password') return;
+          if (el.id === 'wf-holiday-lead-days' || el.id === 'wf-holiday-cutoff-hour' || el.id === 'wf-holiday-fallback-mode') {
+            el.disabled = !canEditHolidayPolicy;
+          } else {
+            el.disabled = !canEditSettings;
+          }
         });
       } catch (err) {
         console.error('Failed to load settings:', err);
@@ -3171,7 +3454,10 @@
         autoGenerateDailyTargets: !!document.getElementById('wf-auto-targets')?.checked,
         dailyTargetBackfillDays: parseInt(document.getElementById('wf-backfill-days')?.value || '90', 10) || 90,
         requireManualDepositRouting: !!document.getElementById('wf-manual-routing')?.checked,
-        autoApplyVehiclePrepayments: !!document.getElementById('wf-auto-prepayments')?.checked
+        autoApplyVehiclePrepayments: !!document.getElementById('wf-auto-prepayments')?.checked,
+        holidayLeadNotificationDays: parseInt(document.getElementById('wf-holiday-lead-days')?.value ?? base.holidayLeadNotificationDays ?? 1, 10),
+        holidayFallbackCutoffHour: parseInt(document.getElementById('wf-holiday-cutoff-hour')?.value ?? base.holidayFallbackCutoffHour ?? 20, 10),
+        holidayUnansweredFallbackMode: document.getElementById('wf-holiday-fallback-mode')?.value || base.holidayUnansweredFallbackMode || 'AutoExempt'
       });
 
       const runSave = async (idempKey = null) => {
@@ -3732,7 +4018,8 @@
       switch (status) {
         case 'FullyPaid': return 'badge-success';
         case 'Underpaid': return 'badge-danger';
-        case 'Pending': return 'badge-warning';
+        case 'Pending':
+        case 'PendingHolidayDecision': return 'badge-warning';
         case 'Overpaid': return 'badge-info';
         default: return 'badge-secondary';
       }
@@ -5097,122 +5384,480 @@
       }
     },
 
-    // 7. Maintenance Handlers
-    openMaintenanceModal: async function (preselectedVehicleId = null) {
+    // 7. Unified Maintenance & Downtime Modal Handlers
+    openUnifiedServiceModal: async function (preselectedVehicleId = null, editRecordId = null, recordType = 'maintenance') {
+      const normalizedType = String(recordType || 'maintenance').toLowerCase() === 'downtime' ? 'downtime' : 'maintenance';
       try {
-        const [vehRes, typeRes] = await Promise.all([
+        const requests = [
           fetch('/api/vehicles'),
           fetch('/api/lookups/MaintenanceType?activeOnly=true')
-        ]);
+        ];
+        if (editRecordId) {
+          requests.push(fetch(normalizedType === 'downtime'
+            ? `/api/maintenance/downtime/${editRecordId}`
+            : `/api/maintenance/${editRecordId}`));
+        }
+        const [vehRes, typeRes, recRes] = await Promise.all(requests);
         const vehicles = await vehRes.json();
         this._cachedMaintenanceVehicles = vehicles || [];
         const sel = document.getElementById('maint-veh-select');
-        sel.innerHTML = vehicles.map(v => `<option value="${v.id}">${v.registrationNumber} (Current Odo: ${(v.currentMileage || 0).toLocaleString()} km)</option>`).join('');
+        sel.innerHTML = vehicles.map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber)} (Odo: ${(v.currentMileage || 0).toLocaleString()} km)</option>`).join('');
 
         const typeSelect = document.getElementById('maint-type');
-        if (typeSelect && typeRes.ok) {
+        const dtMaintTypeSelect = document.getElementById('dt-maint-type');
+        if (typeRes.ok) {
           const mTypes = await typeRes.json();
           this._cachedMaintenanceTypes = mTypes || [];
           if (mTypes && mTypes.length > 0) {
-            typeSelect.innerHTML = '<option value="" disabled selected>-- Select Service Type --</option>' +
-              mTypes.map(t => `<option value="${t.code}">${t.displayName}</option>`).join('');
+            const optsHtml = mTypes.map(t => `<option value="${this.escapeHtml(t.code)}">${this.escapeHtml(t.displayName)}</option>`).join('');
+            if (typeSelect) typeSelect.innerHTML = '<option value="" disabled selected>-- Select Service Type --</option>' + optsHtml;
+            if (dtMaintTypeSelect) dtMaintTypeSelect.innerHTML = optsHtml;
           }
         }
 
         const form = document.getElementById('form-maintenance');
         if (form) form.reset();
-        if (preselectedVehicleId && sel) {
-          sel.value = String(preselectedVehicleId);
+
+        const editRec = (editRecordId && recRes && recRes.ok) ? await recRes.json() : null;
+        const idEl = document.getElementById('maint-id');
+        const titleEl = document.getElementById('maint-modal-title');
+        const submitBtn = document.getElementById('maint-submit-btn');
+        const editExpNote = document.getElementById('maint-edit-expense-note');
+        const modeTabs = document.getElementById('unified-mode-tabs');
+
+        if (editRec) {
+          const isDtEdit = normalizedType === 'downtime' && String(editRec.recordType || '').toLowerCase() === 'downtime';
+          if (modeTabs) modeTabs.style.display = isDtEdit ? 'none' : 'grid';
+          if (idEl) idEl.value = String(editRec.id);
+          if (sel) { sel.value = String(editRec.vehicleId); sel.disabled = true; }
+
+          if (isDtEdit) {
+            this.switchUnifiedModalMode('downtime');
+            if (titleEl) titleEl.textContent = `Edit Vehicle Downtime #${editRec.id} — ${editRec.vehicleRegistration}`;
+            if (submitBtn) submitBtn.textContent = 'Save Downtime Changes';
+            const dtTypeEl = document.getElementById('dt-type');
+            if (dtTypeEl) {
+              const cat = editRec.rawCategory || editRec.categoryLabel || 'Breakdown';
+              if (!Array.from(dtTypeEl.options).some(o => o.value === cat)) {
+                const opt = document.createElement('option');
+                opt.value = cat;
+                opt.textContent = cat;
+                dtTypeEl.appendChild(opt);
+              }
+              dtTypeEl.value = cat;
+            }
+            document.getElementById('dt-status').value = editRec.status || 'Active';
+            document.getElementById('dt-start-date').value = (editRec.date || '').substring(0, 10);
+            document.getElementById('dt-end-date').value = (editRec.endDate || editRec.date || '').substring(0, 10);
+            document.getElementById('dt-reason').value = editRec.description || '';
+            document.getElementById('dt-notes').value = editRec.notes || '';
+
+            const dtImpact = editRec.shiftImpactMode === 'PartialShiftReducedTarget' ? 'PartialShiftReducedTarget' : 'FullShiftExempt';
+            document.querySelectorAll('input[name="dt-shift-impact"]').forEach(r => { r.checked = (r.value === dtImpact); });
+            document.getElementById('dt-adjusted-target').value = editRec.adjustedExpectedAmount != null ? String(editRec.adjustedExpectedAmount) : '';
+            document.getElementById('dt-attach-cost').checked = false;
+            this.onDowntimeAttachCostToggle(false);
+            this.onDowntimeShiftImpactChange(dtImpact);
+            this.onMaintenanceVehicleChange(false);
+          } else {
+            this.switchUnifiedModalMode('maintenance');
+            if (titleEl) titleEl.textContent = `Edit Maintenance #${editRec.id} — ${editRec.vehicleRegistration}`;
+            if (submitBtn) submitBtn.textContent = 'Save Maintenance Changes';
+            if (editExpNote) editExpNote.style.display = editRec.expenseId ? 'block' : 'none';
+            if (typeSelect) {
+              const mTypeVal = editRec.maintenanceType || editRec.rawCategory || 'Other';
+              if (!Array.from(typeSelect.options).some(o => o.value === mTypeVal)) {
+                const opt = document.createElement('option');
+                opt.value = mTypeVal;
+                opt.textContent = mTypeVal;
+                typeSelect.appendChild(opt);
+              }
+              typeSelect.value = mTypeVal;
+            }
+            document.getElementById('maint-date').value = (editRec.serviceDate || editRec.date || '').substring(0, 10);
+            document.getElementById('maint-mileage').value = String(editRec.mileage ?? 0);
+            document.getElementById('maint-cost').value = String(editRec.cost ?? editRec.costAmount ?? 0);
+            document.getElementById('maint-garage').value = editRec.garage || '';
+            document.getElementById('maint-status').value = editRec.status || 'Completed';
+            document.getElementById('maint-invoice').value = editRec.invoiceNumber || '';
+            document.getElementById('maint-next-date').value = editRec.nextServiceDate ? editRec.nextServiceDate.substring(0, 10) : '';
+            document.getElementById('maint-next-mileage').value = editRec.nextServiceMileage != null ? String(editRec.nextServiceMileage) : '';
+            document.getElementById('maint-desc').value = editRec.description || '';
+            document.getElementById('maint-notes').value = editRec.notes || '';
+            document.getElementById('maint-also-expense').checked = !!(editRec.expenseId || editRec.expensePosted);
+
+            const impactMode = editRec.shiftImpactMode || 'NoShiftImpact';
+            document.querySelectorAll('input[name="maint-shift-impact"]').forEach(r => { r.checked = (r.value === impactMode); });
+            document.getElementById('maint-impact-start').value = (editRec.impactStartDate || editRec.serviceDate || editRec.date || '').substring(0, 10);
+            document.getElementById('maint-impact-end').value = (editRec.impactEndDate || editRec.impactStartDate || editRec.serviceDate || editRec.date || '').substring(0, 10);
+            document.getElementById('maint-adjusted-target').value = editRec.adjustedExpectedAmount != null ? String(editRec.adjustedExpectedAmount) : '';
+            this.onMaintenanceVehicleChange(false);
+            this.onMaintenanceShiftImpactChange(impactMode, true);
+          }
+        } else {
+          if (modeTabs) modeTabs.style.display = 'grid';
+          if (idEl) idEl.value = '';
+          if (titleEl) titleEl.textContent = 'Log Service / Vehicle Downtime';
+          if (submitBtn) submitBtn.textContent = 'Save Service / Downtime';
+          if (editExpNote) editExpNote.style.display = 'none';
+          if (sel) {
+            sel.disabled = false;
+            if (preselectedVehicleId) sel.value = String(preselectedVehicleId);
+          }
+          if (typeSelect) typeSelect.value = '';
+          const todayStr = new Date().toISOString().substring(0, 10);
+          document.getElementById('maint-date').value = todayStr;
+          document.getElementById('maint-status').value = 'Completed';
+          document.getElementById('maint-also-expense').checked = true;
+          document.querySelectorAll('input[name="maint-shift-impact"]').forEach(r => { r.checked = (r.value === 'NoShiftImpact'); });
+          document.getElementById('maint-impact-start').value = todayStr;
+          document.getElementById('maint-impact-end').value = todayStr;
+
+          document.getElementById('dt-type').value = 'Breakdown';
+          document.getElementById('dt-status').value = 'Active';
+          document.getElementById('dt-start-date').value = todayStr;
+          document.getElementById('dt-end-date').value = todayStr;
+          document.querySelectorAll('input[name="dt-shift-impact"]').forEach(r => { r.checked = (r.value === 'FullShiftExempt'); });
+          document.getElementById('dt-attach-cost').checked = false;
+          document.getElementById('dt-also-expense').checked = true;
+
+          this.switchUnifiedModalMode(normalizedType);
+          this.onMaintenanceVehicleChange(true);
+          this.onMaintenanceShiftImpactChange('NoShiftImpact', true);
+          this.onDowntimeShiftImpactChange('FullShiftExempt');
+          this.onDowntimeAttachCostToggle(false);
         }
-        if (typeSelect) typeSelect.value = '';
-        document.getElementById('maint-date').value = new Date().toISOString().substring(0, 10);
-        document.getElementById('maint-also-expense').checked = true;
-        this.onMaintenanceVehicleChange();
+
         this.openModal('modal-maintenance');
       } catch (err) {
-        alert('Could not open maintenance form: ' + err.message);
+        this.showToast('Could not open service / downtime form: ' + err.message, 'error');
       }
     },
 
-    onMaintenanceVehicleChange: function () {
+    openMaintenanceModal: function (preselectedVehicleId = null, editRecordId = null) {
+      return this.openUnifiedServiceModal(preselectedVehicleId, editRecordId, 'maintenance');
+    },
+
+    switchUnifiedModalMode: function (mode) {
+      const m = String(mode || 'maintenance').toLowerCase() === 'downtime' ? 'downtime' : 'maintenance';
+      const recTypeEl = document.getElementById('unified-record-type');
+      const panelMaint = document.getElementById('panel-mode-maintenance');
+      const panelDt = document.getElementById('panel-mode-downtime');
+      const tabMaint = document.getElementById('tab-mode-maintenance');
+      const tabDt = document.getElementById('tab-mode-downtime');
+
+      if (recTypeEl) recTypeEl.value = m;
+      if (panelMaint) panelMaint.style.display = m === 'maintenance' ? 'grid' : 'none';
+      if (panelDt) panelDt.style.display = m === 'downtime' ? 'grid' : 'none';
+      if (tabMaint) tabMaint.className = m === 'maintenance' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+      if (tabDt) tabDt.className = m === 'downtime' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+
+      const maintReqIds = ['maint-type', 'maint-date', 'maint-mileage', 'maint-garage', 'maint-status', 'maint-desc', 'maint-cost'];
+      maintReqIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.required = (m === 'maintenance');
+      });
+
+      const dtReqIds = ['dt-type', 'dt-status', 'dt-start-date', 'dt-reason'];
+      dtReqIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.required = (m === 'downtime');
+      });
+
+      if (m === 'maintenance') {
+        const modeVal = document.querySelector('input[name="maint-shift-impact"]:checked')?.value || 'NoShiftImpact';
+        this.onMaintenanceShiftImpactChange(modeVal, true);
+      } else {
+        const dtImpact = document.querySelector('input[name="dt-shift-impact"]:checked')?.value || 'FullShiftExempt';
+        this.onDowntimeShiftImpactChange(dtImpact);
+        this.onDowntimeAttachCostToggle(!!document.getElementById('dt-attach-cost')?.checked);
+      }
+    },
+
+    onDowntimeShiftImpactChange: function (mode) {
+      const isActiveMode = (document.getElementById('unified-record-type')?.value || 'maintenance') === 'downtime';
+      const adjWrap = document.getElementById('dt-adjusted-target-wrap');
+      const adjEl = document.getElementById('dt-adjusted-target');
+      const showAdj = mode === 'PartialShiftReducedTarget';
+      if (adjWrap) adjWrap.style.display = showAdj ? 'block' : 'none';
+      if (adjEl) adjEl.required = isActiveMode && showAdj;
+    },
+
+    onDowntimeAttachCostToggle: function (checked) {
+      const isActiveMode = (document.getElementById('unified-record-type')?.value || 'maintenance') === 'downtime';
+      const box = document.getElementById('dt-cost-fields');
+      const costEl = document.getElementById('dt-cost');
+      if (box) box.style.display = checked ? 'grid' : 'none';
+      if (costEl) costEl.required = isActiveMode && !!checked;
+      if (checked) {
+        const dtMil = document.getElementById('dt-mileage');
+        const maintMil = document.getElementById('maint-mileage');
+        if (dtMil && !dtMil.value && maintMil?.value) dtMil.value = maintMil.value;
+      }
+    },
+
+    onMaintenanceVehicleChange: function (overwriteMileage = true) {
       const vehId = parseInt(document.getElementById('maint-veh-select')?.value);
       const mileageInput = document.getElementById('maint-mileage');
-      if (!vehId || !mileageInput || !Array.isArray(this._cachedMaintenanceVehicles)) return;
+      const dtMileageInput = document.getElementById('dt-mileage');
+      const previewEl = document.getElementById('maint-impact-driver-preview');
+      const hintEl = document.getElementById('maint-std-target-hint');
+      if (!vehId || !Array.isArray(this._cachedMaintenanceVehicles)) return;
       const veh = this._cachedMaintenanceVehicles.find(v => v.id === vehId);
-      if (veh && veh.currentMileage !== undefined && veh.currentMileage !== null) {
-        mileageInput.value = veh.currentMileage;
+      if (!veh) return;
+
+      if (overwriteMileage && veh.currentMileage !== undefined && veh.currentMileage !== null) {
+        if (mileageInput) mileageInput.value = veh.currentMileage;
+        if (dtMileageInput) dtMileageInput.value = veh.currentMileage;
+      }
+      const stdTarget = veh.expectedDailyRemittance || 0;
+      const drvName = veh.currentDriverName || 'Unassigned';
+      if (previewEl) {
+        previewEl.textContent = `Driver: ${drvName} • Standard Daily Target: ${this.fmtMoney(stdTarget)} (${veh.status || 'Active'})`;
+      }
+      if (hintEl) {
+        hintEl.textContent = `Standard Target: ${this.fmtMoney(stdTarget)}`;
+      }
+      const adjEl = document.getElementById('maint-adjusted-target');
+      if (adjEl && !adjEl.value && stdTarget > 0) {
+        adjEl.placeholder = `e.g. ${Math.round(stdTarget * 0.5)}`;
+      }
+      const dtAdjEl = document.getElementById('dt-adjusted-target');
+      if (dtAdjEl && !dtAdjEl.value && stdTarget > 0) {
+        dtAdjEl.placeholder = `e.g. ${Math.round(stdTarget * 0.5)}`;
       }
     },
 
-    openMaintenanceModalForIncident: async function (incidentId) {
-      const inc = (this._cachedVehicleDowntimeIncidents || []).find(i => i.incidentId === incidentId);
-      if (!inc) return;
-      await this.openMaintenanceModal(inc.vehicleId);
-      const dateEl = document.getElementById('maint-date');
-      if (dateEl && inc.startDate) dateEl.value = inc.startDate;
-      const descEl = document.getElementById('maint-desc');
-      if (descEl) {
-        descEl.value = `${inc.occurrenceType || 'Breakdown'}: ${inc.occurrenceReason || ''}`.trim();
+    syncMaintenanceDefaultImpactDates: function () {
+      const svcDate = document.getElementById('maint-date')?.value;
+      const sEl = document.getElementById('maint-impact-start');
+      const eEl = document.getElementById('maint-impact-end');
+      if (svcDate && sEl && !sEl.value) sEl.value = svcDate;
+      if (svcDate && eEl && !eEl.value) eEl.value = svcDate;
+    },
+
+    onMaintenanceShiftImpactChange: function (mode, skipStatusAutoAdjust = false) {
+      const isMaintMode = (document.getElementById('unified-record-type')?.value || 'maintenance') === 'maintenance';
+      const datesWrap = document.getElementById('maint-impact-dates-wrap');
+      const adjWrap = document.getElementById('maint-adjusted-target-wrap');
+      const sEl = document.getElementById('maint-impact-start');
+      const eEl = document.getElementById('maint-impact-end');
+      const adjEl = document.getElementById('maint-adjusted-target');
+      const showDates = mode !== 'NoShiftImpact';
+      const showAdj = mode === 'PartialShiftReducedTarget';
+
+      if (datesWrap) datesWrap.style.display = showDates ? 'grid' : 'none';
+      if (adjWrap) adjWrap.style.display = showAdj ? 'block' : 'none';
+      if (sEl) sEl.required = isMaintMode && showDates;
+      if (eEl) eEl.required = isMaintMode && showDates;
+      if (adjEl) adjEl.required = isMaintMode && showAdj;
+      if (showDates) this.syncMaintenanceDefaultImpactDates();
+
+      const isCreating = !document.getElementById('maint-id')?.value;
+      const statusEl = document.getElementById('maint-status');
+      if (!skipStatusAutoAdjust && isCreating && statusEl) {
+        if (mode === 'FullShiftExempt' && statusEl.value === 'Completed') {
+          statusEl.value = 'InProgress';
+        }
       }
     },
 
-    saveMaintenance: async function (e) {
+    openMaintenanceModalForIncident: function (incidentId) {
+      const inc = (this._cachedUnifiedItems || []).find(i => i.id === incidentId);
+      return this.openUnifiedServiceModal(inc ? inc.vehicleId : null, inc ? inc.id : null, inc ? inc.recordType : 'maintenance');
+    },
+
+    saveMaintenance: function (e) {
+      return this.saveUnifiedServiceDowntime(e);
+    },
+
+    saveUnifiedServiceDowntime: async function (e) {
       e.preventDefault();
-      const vehId = parseInt(document.getElementById('maint-veh-select').value);
-      const type = document.getElementById('maint-type').value;
-      if (!type) {
-        alert('Please select a service type.');
-        document.getElementById('maint-type')?.focus();
-        return;
-      }
-      const matchedType = (this._cachedMaintenanceTypes || []).find(t => t.code === type);
-      const typeDisplayName = matchedType?.displayName || type;
-      const date = document.getElementById('maint-date').value;
-      const mileage = parseInt(document.getElementById('maint-mileage').value);
-      const cost = parseFloat(document.getElementById('maint-cost').value);
-      const garage = document.getElementById('maint-garage').value.trim();
-      const rawDesc = document.getElementById('maint-desc').value.trim();
-      const standardMaintEnums = ['OilChange', 'Tyres', 'Brakes', 'Gearbox', 'Engine', 'Suspension', 'Electrical', 'Bodywork', 'Other'];
-      const isCustomMaint = !standardMaintEnums.includes(type);
-      const desc = isCustomMaint ? `[${typeDisplayName}] ${rawDesc}` : rawDesc;
-      const alsoExpense = document.getElementById('maint-also-expense').checked;
-
-      const payload = {
-        vehicleId: vehId,
-        serviceDate: new Date(date).toISOString(),
-        maintenanceType: type,
-        mileage: mileage,
-        cost: cost,
-        garage: garage,
-        description: desc,
-        alsoRecordExpense: alsoExpense
-      };
+      const recordType = (document.getElementById('unified-record-type')?.value || 'maintenance').toLowerCase();
+      const editIdRaw = document.getElementById('maint-id')?.value?.trim();
+      const editId = editIdRaw ? parseInt(editIdRaw, 10) : null;
+      const vehId = parseInt(document.getElementById('maint-veh-select').value, 10);
 
       try {
-        const res = await fetch('/api/maintenance', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.message || 'Failed to log maintenance');
+        if (recordType === 'downtime') {
+          const downtimeType = document.getElementById('dt-type')?.value || 'Breakdown';
+          const dtStatus = document.getElementById('dt-status')?.value || 'Active';
+          const startDate = document.getElementById('dt-start-date')?.value;
+          const endDate = document.getElementById('dt-end-date')?.value || startDate;
+          const reason = document.getElementById('dt-reason')?.value?.trim() || '';
+          const notes = document.getElementById('dt-notes')?.value?.trim() || null;
+          const shiftImpactMode = document.querySelector('input[name="dt-shift-impact"]:checked')?.value || 'FullShiftExempt';
+          const adjustedExpectedAmount = shiftImpactMode === 'PartialShiftReducedTarget'
+            ? parseFloat(document.getElementById('dt-adjusted-target')?.value || '0')
+            : null;
+          const attachCost = !!document.getElementById('dt-attach-cost')?.checked;
+          const dtMaintType = document.getElementById('dt-maint-type')?.value || 'Other';
+          const standardMaintEnums = ['EngineService', 'OilChange', 'BrakeService', 'Tyres', 'Electrical', 'BodyWork', 'Suspension', 'Other'];
+          const cost = attachCost ? parseFloat(document.getElementById('dt-cost')?.value || '0') : null;
+          const mileageRaw = document.getElementById('dt-mileage')?.value;
+          const mileage = attachCost && mileageRaw !== '' ? parseInt(mileageRaw, 10) : null;
+          const garage = attachCost ? (document.getElementById('dt-garage')?.value?.trim() || null) : null;
+          const invoiceNumber = attachCost ? (document.getElementById('dt-invoice')?.value?.trim() || null) : null;
+          const alsoRecordExpense = attachCost && !!document.getElementById('dt-also-expense')?.checked;
+
+          const dtPayload = {
+            id: editId || undefined,
+            vehicleId: vehId,
+            downtimeType,
+            reason,
+            startDate: new Date(startDate).toISOString(),
+            endDate: endDate ? new Date(endDate).toISOString() : null,
+            shiftImpactMode,
+            adjustedExpectedAmount,
+            notes,
+            status: dtStatus,
+            alsoLogMaintenanceCost: attachCost,
+            maintenanceType: attachCost ? (standardMaintEnums.includes(dtMaintType) ? dtMaintType : 'Other') : null,
+            cost,
+            mileage,
+            garage,
+            invoiceNumber,
+            alsoRecordExpense
+          };
+
+          const url = editId ? `/api/maintenance/downtime/${editId}` : '/api/maintenance/downtime';
+          const res = await fetch(url, {
+            method: editId ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(dtPayload)
+          });
+          await this._parseApiResponseSafe(res, editId ? 'Failed to update downtime' : 'Failed to log downtime');
+          this.showToast(
+            editId ? 'Downtime Updated' : 'Downtime Logged',
+            attachCost
+              ? 'Downtime linked to Maintenance & GL 5020 expense cleanly.'
+              : `${downtimeType} recorded (${shiftImpactMode}).`,
+            'success'
+          );
+        } else {
+          const type = document.getElementById('maint-type').value;
+          if (!type) {
+            this.showToast('Please select a service type.', 'warning');
+            document.getElementById('maint-type')?.focus();
+            return;
+          }
+          const matchedType = (this._cachedMaintenanceTypes || []).find(t => t.code === type);
+          const typeDisplayName = matchedType?.displayName || type;
+          const date = document.getElementById('maint-date').value;
+          const mileage = parseInt(document.getElementById('maint-mileage').value, 10);
+          const cost = parseFloat(document.getElementById('maint-cost').value || '0');
+          const garage = document.getElementById('maint-garage').value.trim();
+          const rawDesc = document.getElementById('maint-desc').value.trim();
+          const standardMaintEnums = ['EngineService', 'OilChange', 'BrakeService', 'Tyres', 'Electrical', 'BodyWork', 'Suspension', 'Other'];
+          const isCustomMaint = !standardMaintEnums.includes(type);
+          const desc = (isCustomMaint && !rawDesc.startsWith(`[${typeDisplayName}]`)) ? `[${typeDisplayName}] ${rawDesc}` : rawDesc;
+          const alsoExpense = document.getElementById('maint-also-expense').checked;
+          const status = document.getElementById('maint-status')?.value || 'Completed';
+          const invoiceNumber = document.getElementById('maint-invoice')?.value?.trim() || null;
+          const nextServiceDateRaw = document.getElementById('maint-next-date')?.value?.trim() || null;
+          const nextServiceMileageRaw = document.getElementById('maint-next-mileage')?.value?.trim() || null;
+          const notes = document.getElementById('maint-notes')?.value?.trim() || null;
+          const shiftImpactMode = document.querySelector('input[name="maint-shift-impact"]:checked')?.value || 'NoShiftImpact';
+          const impactStartDate = shiftImpactMode !== 'NoShiftImpact' ? (document.getElementById('maint-impact-start')?.value || date) : null;
+          const impactEndDate = shiftImpactMode !== 'NoShiftImpact' ? (document.getElementById('maint-impact-end')?.value || impactStartDate) : null;
+          const adjustedExpectedAmount = shiftImpactMode === 'PartialShiftReducedTarget'
+            ? parseFloat(document.getElementById('maint-adjusted-target')?.value || '0')
+            : null;
+
+          const payload = {
+            id: editId || undefined,
+            vehicleId: vehId,
+            serviceDate: new Date(date).toISOString(),
+            maintenanceType: isCustomMaint ? 'Other' : type,
+            mileage: mileage,
+            cost: cost,
+            garage: garage,
+            description: desc,
+            nextServiceDate: nextServiceDateRaw ? new Date(nextServiceDateRaw).toISOString() : null,
+            nextServiceMileage: nextServiceMileageRaw ? parseInt(nextServiceMileageRaw, 10) : null,
+            invoiceNumber: invoiceNumber,
+            notes: notes,
+            alsoRecordExpense: alsoExpense,
+            initialStatus: status,
+            status: status,
+            shiftImpactMode: shiftImpactMode,
+            impactStartDate: impactStartDate ? new Date(impactStartDate).toISOString() : null,
+            impactEndDate: impactEndDate ? new Date(impactEndDate).toISOString() : null,
+            adjustedExpectedAmount: adjustedExpectedAmount
+          };
+
+          const url = editId ? `/api/maintenance/${editId}` : '/api/maintenance';
+          const res = await fetch(url, {
+            method: editId ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          await this._parseApiResponseSafe(res, editId ? 'Failed to update maintenance' : 'Failed to log maintenance');
+          this.showToast(
+            editId ? 'Maintenance Updated' : 'Maintenance Recorded',
+            `${alsoExpense ? 'GL 5020 expense & ' : ''}${shiftImpactMode} shift impact saved.`,
+            'success'
+          );
         }
+
         this.closeModals();
         this._dashboardCache = { all: null, today: null, week: null, month: null, custom: null };
-        this.loadMaintenance();
-        this.loadExpenses();
+        await Promise.all([
+          this.loadMaintenance(),
+          this.loadExpenses(),
+          this.loadVehicles(),
+          this.loadActionCenter({ allowToast: false })
+        ]);
+        if (this.activeSection === 'shifts') await this.loadShifts();
+        if (this.activeSection === 'remittances' || this.activeSection === 'financial-hub') await this.loadRemittances();
         const vdView = document.getElementById('view-vehicle-details');
         if (this.currentVehicleDetailId && vdView && vdView.style.display !== 'none') {
           this.viewVehicleDetails(this.currentVehicleDetailId, this.currentVehicleActiveTab || 'maintenance');
         }
-        if (this.activeSection === 'vehicle-downtime' && this._currentViewedIncidentId) {
-          const inc = (this._cachedVehicleDowntimeIncidents || []).find(i => i.incidentId === this._currentViewedIncidentId);
-          if (inc) this.loadIncidentMaintenanceRecords(inc);
-        }
-        this.showToast('Maintenance Recorded', alsoExpense ? 'Workshop repair logged and recorded in Expenses.' : 'Workshop repair logged.', 'success');
       } catch (err) {
-        alert(err.message);
+        this.showToast(err.message, 'error');
+      }
+    },
+
+    transitionMaintenanceStatus: function (id, newStatus) {
+      return this.transitionUnifiedStatus(id, 'Maintenance', newStatus);
+    },
+
+    transitionUnifiedStatus: async function (id, recordType, newStatus) {
+      const isDowntime = String(recordType || '').toLowerCase() === 'downtime';
+      let reason = null;
+      if (newStatus === 'Cancelled') {
+        reason = prompt(isDowntime
+          ? 'Enter reason for cancelling downtime (shift targets & vehicle status will be restored):'
+          : 'Enter reason for cancelling maintenance (linked GL 5020 expense & shift exemptions will be reversed):',
+          'Cancelled by user');
+        if (reason === null) return;
+      } else if (isDowntime && newStatus === 'Resolved') {
+        reason = prompt('Resolution notes (vehicle will return to Active if no other groundings exist):', 'Returned to active service');
+        if (reason === null) return;
+      }
+
+      try {
+        const endpoint = isDowntime
+          ? `/api/maintenance/downtime/${id}/status`
+          : `/api/maintenance/${id}/status`;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ newStatus, reason })
+        });
+        await this._parseApiResponseSafe(res, 'Failed to update status');
+        this._dashboardCache = { all: null, today: null, week: null, month: null, custom: null };
+        await Promise.all([
+          this.loadMaintenance(),
+          this.loadExpenses(),
+          this.loadVehicles(),
+          this.loadActionCenter({ allowToast: false })
+        ]);
+        if (this.activeSection === 'shifts') await this.loadShifts();
+        this.showToast(`${isDowntime ? 'Downtime' : 'Maintenance'} #${id} marked '${newStatus}'.`, 'success');
+      } catch (err) {
+        this.showToast(err.message, 'error');
       }
     },
 
@@ -6438,44 +7083,8 @@
       }
     },
 
-    openVehicleOccurrenceModal: async function (vehicleId = null) {
-      const select = document.getElementById('occurrence-vehicle-select');
-      if (select) {
-        try {
-          const res = await fetch('/api/vehicles');
-          if (res.ok) {
-            const vehicles = await res.json();
-            select.innerHTML = '<option value="">Select Vehicle...</option>' +
-              vehicles.map(v => `<option value="${v.id}">${v.registrationNumber} (${v.make} ${v.model})</option>`).join('');
-          }
-        } catch (e) {
-          console.error(e);
-        }
-        if (vehicleId) select.value = vehicleId.toString();
-      }
-
-      const typeSelect = document.getElementById('occurrence-type-select');
-      if (typeSelect) {
-        try {
-          const lRes = await fetch('/api/lookups/VehicleOccurrenceType?activeOnly=true');
-          if (lRes.ok) {
-            const types = await lRes.json();
-            this._cachedOccurrenceTypeLookups = types || [];
-            if (Array.isArray(types) && types.length > 0) {
-              typeSelect.innerHTML = types.map(t => `<option value="${this.escapeHtml(t.code || t.displayName)}">${this.escapeHtml(t.displayName)}</option>`).join('');
-            }
-          }
-        } catch (_) { }
-      }
-
-      document.getElementById('occurrence-start-date').value = new Date().toISOString().substring(0, 10);
-      document.getElementById('occurrence-end-date').value = '';
-      document.getElementById('occurrence-reason').value = '';
-      const customTargetEl = document.getElementById('occurrence-custom-target');
-      if (customTargetEl) customTargetEl.value = '';
-
-      this.onOccurrenceTypeSelectChange();
-      this.openModal('modal-vehicle-occurrence');
+    openVehicleOccurrenceModal: function (vehicleId = null) {
+      return this.openUnifiedServiceModal(vehicleId, null, 'downtime');
     },
 
     onOccurrenceTypeSelectChange: function () {
@@ -6653,69 +7262,9 @@
       });
     },
 
-    loadVehicleDowntimePage: async function () {
-      const tbody = document.getElementById('downtime-table-body');
-      const vehFilter = document.getElementById('downtime-vehicle-filter');
-      const typeFilter = document.getElementById('downtime-type-filter');
-      if (!tbody) return;
-
-      // Populate vehicle filter dropdown once or refresh options
-      if (vehFilter && vehFilter.options.length <= 1) {
-        try {
-          const vRes = await fetch('/api/vehicles');
-          if (vRes.ok) {
-            const vehicles = await vRes.json();
-            const currentVal = vehFilter.value;
-            vehFilter.innerHTML = '<option value="">All Vehicles</option>' +
-              vehicles.map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber)} (${this.escapeHtml(v.make || '')} ${this.escapeHtml(v.model || '')})</option>`).join('');
-            vehFilter.value = currentVal;
-          }
-        } catch (_) { }
-      }
-
-      if (typeFilter) {
-        try {
-          const tRes = await fetch('/api/lookups/VehicleOccurrenceType?activeOnly=true');
-          if (tRes.ok) {
-            const types = await tRes.json();
-            if (Array.isArray(types) && types.length > 0) {
-              const currentType = typeFilter.value;
-              typeFilter.innerHTML = '<option value="">All Occurrence Types</option>' +
-                types.map(t => `<option value="${this.escapeHtml(t.code || t.displayName)}">${this.escapeHtml(t.displayName)}</option>`).join('');
-              typeFilter.value = currentType;
-            }
-          }
-        } catch (_) { }
-      }
-
-      const selectedVehicleId = vehFilter?.value || '';
-      const selectedType = typeFilter?.value || '';
-      const params = new URLSearchParams();
-      if (selectedVehicleId) params.set('vehicleId', selectedVehicleId);
-      if (selectedType) params.set('occurrenceType', selectedType);
-
-      try {
-        const res = await fetch(`/api/shifts/vehicle-occurrences?${params.toString()}`);
-        if (!res.ok) throw new Error('Failed to load vehicle downtime records');
-        const data = await res.json();
-
-        const elToday = document.getElementById('downtime-kpi-today');
-        const elDays = document.getElementById('downtime-kpi-days');
-        const elExempted = document.getElementById('downtime-kpi-exempted');
-        const elShifts = document.getElementById('downtime-kpi-shifts');
-
-        if (elToday) elToday.textContent = (data.groundedTodayCount || 0).toLocaleString();
-        if (elDays) elDays.textContent = (data.totalDowntimeDays || 0).toLocaleString();
-        if (elExempted) elExempted.textContent = this.fmtMoney(data.totalTargetExempted || 0);
-        if (elShifts) elShifts.textContent = (data.affectedDriverShiftsCount || 0).toLocaleString();
-
-        this._cachedVehicleDowntimeItems = data.items || [];
-        this._cachedVehicleDowntimeIncidents = this.groupVehicleDowntimeIncidents(this._cachedVehicleDowntimeItems);
-        this.renderVehicleDowntimeTable();
-      } catch (err) {
-        console.error('Error loading vehicle downtime page:', err);
-        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:24px; color:var(--color-danger);">Failed to load vehicle downtime records.</td></tr>';
-      }
+    loadVehicleDowntimePage: function () {
+      this._unifiedFilterCategory = 'downtime';
+      return this.loadMaintenance();
     },
 
     renderVehicleDowntimeTable: function () {
@@ -7759,7 +8308,16 @@
                   dayOffType: s.dayOffType || (s.isDayOff ? 'Rest Day' : null),
                   isReplacementDriver: s.isReplacementDriver,
                   notes: s.notes,
-                  operatingDate: s.operatingDate || date
+                  operatingDate: s.operatingDate || date,
+                  isPublicHoliday: !!(s.isPublicHoliday || veh.isPublicHoliday),
+                  publicHolidayName: s.publicHolidayName || veh.publicHolidayName || null,
+                  publicHolidayId: veh.publicHolidayId || null,
+                  holidayDecisionStatus: s.holidayDecisionStatus || veh.holidayDecisionStatus || null,
+                  isHolidayDecisionPending: !!(s.isHolidayDecisionPending || veh.isHolidayDecisionPending),
+                  holidayTargetPercentage: veh.holidayTargetPercentage ?? null,
+                  holidayFallbackApplied: !!veh.holidayFallbackApplied,
+                  holidayWorkOutcome: s.holidayWorkOutcome || 'NotApplicable',
+                  indicativeTarget: s.indicativeTarget ?? 0
                 });
               }
             }
@@ -7806,7 +8364,13 @@
               notes: isRoutineDayOff ? 'Routine weekly rest day' : null,
               operatingDate: date,
               isPublicHoliday: (vehSchedules || []).some(v => v.isPublicHoliday),
-              publicHolidayName: ((vehSchedules || []).find(v => v.isPublicHoliday) || {}).publicHolidayName || null
+              publicHolidayName: ((vehSchedules || []).find(v => v.isPublicHoliday) || {}).publicHolidayName || null,
+              publicHolidayId: ((vehSchedules || []).find(v => v.isPublicHoliday) || {}).publicHolidayId || null,
+              holidayDecisionStatus: ((vehSchedules || []).find(v => v.isPublicHoliday) || {}).holidayDecisionStatus || null,
+              isHolidayDecisionPending: (vehSchedules || []).some(v => v.isHolidayDecisionPending),
+              holidayTargetPercentage: ((vehSchedules || []).find(v => v.isPublicHoliday) || {}).holidayTargetPercentage ?? null,
+              holidayWorkOutcome: 'NotApplicable',
+              indicativeTarget: 0
             });
           }
         }
@@ -7923,7 +8487,11 @@
               <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">
                 <span>⏰ ${timesStr}</span>
               </div>
-              ${item.isPublicHoliday ? `<div style="font-size:0.74rem; color:#D97706; font-weight:700; margin-top:2px;">KES 0 (Holiday Exempt)</div>` : ''}
+              ${item.isPublicHoliday ? (item.isHolidayDecisionPending
+                ? `<div style="font-size:0.74rem; color:#D97706; font-weight:700; margin-top:2px;">Target Held (Pending Decision)</div>`
+                : (item.holidayDecisionStatus === 'Exempted' || (item.indicativeTarget || 0) === 0
+                  ? `<div style="font-size:0.74rem; color:#D97706; font-weight:700; margin-top:2px;">KES 0 (Holiday Exempt)</div>`
+                  : `<div style="font-size:0.74rem; color:#10B981; font-weight:700; margin-top:2px;">Target: ${this.fmtMoney(item.indicativeTarget)} (${this.escapeHtml(item.holidayWorkOutcome || 'Worked')})</div>`)) : ''}
               ${item.notes ? `<div style="font-size:0.73rem; color:var(--text-muted); font-style:italic; margin-top:2px;">"${this.escapeHtml(item.notes)}"</div>` : ''}
             </div>
           `;
@@ -7932,13 +8500,38 @@
           let statusCol = '';
           if (item.isPublicHoliday) {
             const holLabel = item.publicHolidayName ? `Holiday — ${this.escapeHtml(item.publicHolidayName)}` : 'Public Holiday';
-            const subWorking = (!item.isDayOff && item.shiftType !== 'Unscheduled' && item.scheduleStatus !== 'Cancelled')
-              ? '<span style="font-size:0.72rem; color:#10B981; font-weight:600; margin-left:6px;">• Working</span>'
+            const decStatus = item.isHolidayDecisionPending ? 'Pending' : (item.holidayDecisionStatus || 'Pending');
+            let decBadge = '<span class="badge badge-warning" style="font-size:0.7rem; margin-left:6px;">Pending Decision</span>';
+            if (decStatus === 'Exempted') decBadge = '<span class="badge badge-secondary" style="font-size:0.7rem; margin-left:6px;">Exempted (0%)</span>';
+            else if (decStatus === 'Enforced') decBadge = '<span class="badge badge-success" style="font-size:0.7rem; margin-left:6px;">Enforced (100%)</span>';
+            else if (decStatus === 'Reduced') decBadge = `<span class="badge badge-info" style="font-size:0.7rem; margin-left:6px;">Reduced (${item.holidayTargetPercentage ?? 0}%)</span>`;
+            else if (decStatus === 'PerDriver') decBadge = '<span class="badge badge-info" style="font-size:0.7rem; margin-left:6px;">Per-Driver</span>';
+
+            const currentOutcome = item.holidayWorkOutcome && item.holidayWorkOutcome !== 'NotApplicable' && item.holidayWorkOutcome !== 'Pending'
+              ? item.holidayWorkOutcome
+              : (item.isDayOff ? 'HolidayOff' : 'Worked');
+            const canMarkAttendance = this.hasPermission('Shifts.Holiday.MarkAttendance');
+            const outcomeControl = item.shiftId
+              ? `<select class="form-control" data-prev-outcome="${this.escapeHtml(currentOutcome)}" style="padding:2px 6px; font-size:0.74rem; width:auto; display:inline-block; margin-left:4px;" ${canMarkAttendance ? '' : 'disabled'} onchange="FleetLedger.updateHolidayShiftOutcome(${item.shiftId}, this)">
+                  <option value="Worked" ${currentOutcome === 'Worked' ? 'selected' : ''}>Worked</option>
+                  <option value="HolidayOff" ${currentOutcome === 'HolidayOff' ? 'selected' : ''}>Holiday Off</option>
+                  <option value="PartialShift" ${currentOutcome === 'PartialShift' ? 'selected' : ''}>Partial Shift</option>
+                  <option value="ReliefWorked" ${currentOutcome === 'ReliefWorked' ? 'selected' : ''}>Relief Worked</option>
+                </select>`
+              : `<span style="font-size:0.72rem; color:var(--text-muted); font-weight:600; margin-left:6px;">• ${this.escapeHtml(item.holidayWorkOutcome || 'Holiday')}</span>`;
+
+            const canActOnDecision = item.isHolidayDecisionPending
+              ? this.hasPermission('Shifts.Holiday.ApproveDecision')
+              : this.hasPermission('Shifts.Holiday.OverrideDecision');
+            const changeBtn = (item.publicHolidayId && canActOnDecision)
+              ? `<button type="button" class="btn btn-secondary btn-sm" style="font-size:0.7rem; padding:2px 7px; margin-left:6px;" onclick="FleetLedger.openHolidayDecisionModal(${item.publicHolidayId}, '${date}')">${item.isHolidayDecisionPending ? 'Decide Targets' : 'Change Decision'}</button>`
               : '';
             statusCol = `
-              <span class="badge badge-holiday" style="display:inline-flex; align-items:center; gap:5px;">
-                🟡 ${holLabel}
-              </span>${subWorking}
+              <div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;">
+                <span class="badge badge-holiday" style="display:inline-flex; align-items:center; gap:5px;">
+                  🟡 ${holLabel}
+                </span>${decBadge}${outcomeControl}${changeBtn}
+              </div>
             `;
           } else if (item.isDayOff) {
             const dayOffLabel = item.dayOffType === 'Routine'
@@ -7949,6 +8542,10 @@
                 ☕ ${dayOffLabel}
               </span>
             `;
+          } else if (item.scheduleStatus === 'VehicleOffRoad') {
+            statusCol = `<span class="badge badge-danger" style="font-size:0.75rem;">Off-Road (Maintenance)</span>`;
+          } else if (item.scheduleStatus === 'PartialShift') {
+            statusCol = `<span class="badge badge-warning" style="font-size:0.75rem;">Partial Shift (Maintenance)</span>`;
           } else if (item.scheduleStatus === 'Cancelled') {
             statusCol = `<span class="badge badge-secondary" style="font-size:0.75rem;">Cancelled</span>`;
           } else if (item.shiftType === 'Unscheduled') {
@@ -7989,6 +8586,8 @@
       } catch (err) {
         console.error('Error loading daily shifts:', err);
         tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:30px; color:var(--color-danger);">Failed to load daily schedule: ${err.message}</td></tr>`;
+      } finally {
+        this.loadHolidayDecisionBanner('shifts-holiday-decision-banner');
       }
     },
 
@@ -8007,17 +8606,620 @@
       this.loadDailyShifts();
     },
 
+    _actionCenterExtendedHorizon: false,
+    _actionCenterCategory: 'All',
+    _actionCenterItems: [],
+    _actionCenterData: null,
+    _holidayNotifOpen: false,
+    _holidayNotifGlobalsInit: false,
+
+    _initHolidayNotifGlobals: function () {
+      if (this._holidayNotifGlobalsInit) return;
+      this._holidayNotifGlobalsInit = true;
+      document.addEventListener('click', (evt) => {
+        if (!this._holidayNotifOpen) return;
+        const wrap = document.getElementById('holiday-notif-wrapper');
+        if (wrap && !wrap.contains(evt.target)) {
+          this.closeHolidayNotifPopover();
+        }
+      });
+      document.addEventListener('keydown', (evt) => {
+        if (evt.key === 'Escape' && this._holidayNotifOpen) {
+          this.closeHolidayNotifPopover();
+        }
+      });
+    },
+
+    toggleHolidayNotifPopover: function (evt) {
+      if (evt) evt.stopPropagation();
+      this._initHolidayNotifGlobals();
+      if (this._holidayNotifOpen) {
+        this.closeHolidayNotifPopover();
+      } else {
+        this.openHolidayNotifPopover();
+      }
+    },
+
+    openHolidayNotifPopover: async function () {
+      const pop = document.getElementById('holiday-notif-popover');
+      const bell = document.getElementById('holiday-notif-bell-btn');
+      if (!pop) return;
+      pop.style.display = 'flex';
+      this._holidayNotifOpen = true;
+      if (bell) bell.setAttribute('aria-expanded', 'true');
+      await this.loadActionCenter({ allowToast: false });
+    },
+
+    closeHolidayNotifPopover: function () {
+      const pop = document.getElementById('holiday-notif-popover');
+      const bell = document.getElementById('holiday-notif-bell-btn');
+      if (pop) pop.style.display = 'none';
+      this._holidayNotifOpen = false;
+      if (bell) bell.setAttribute('aria-expanded', 'false');
+    },
+
+    setActionCenterCategory: function (category, evt) {
+      if (evt) evt.stopPropagation();
+      this._actionCenterCategory = category || 'All';
+      document.querySelectorAll('#action-center-tabs .action-center-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.acCat === this._actionCenterCategory);
+      });
+      this._renderActionCenterPopover();
+    },
+
+    toggleActionCenterHorizon: async function (checked, evt) {
+      if (evt) evt.stopPropagation();
+      this._actionCenterExtendedHorizon = !!checked;
+      await this.loadActionCenter({ allowToast: false });
+    },
+
+    loadHolidayNotifications: function (opts = {}) {
+      return this.loadActionCenter(opts);
+    },
+
+    loadActionCenter: async function ({ allowToast = false } = {}) {
+      const wrap = document.getElementById('holiday-notif-wrapper');
+      const hasAnyScope = this.hasAnyPermission([
+        'dashboard.view', 'Shifts.Holiday.View', 'Shifts.Holiday.ApproveDecision',
+        'financial.reconcile', 'accounting.view', 'accounting.manage',
+        'fleet.view', 'drivers.view'
+      ]);
+      if (!hasAnyScope) {
+        if (wrap) wrap.style.display = 'none';
+        return;
+      }
+      if (wrap) wrap.style.display = '';
+      try {
+        const res = await fetch(`/api/notifications/action-center?includeExtendedHorizon=${this._actionCenterExtendedHorizon ? 'true' : 'false'}`);
+        if (!res.ok) return;
+        const data = await this._parseApiResponseSafe(res, 'Failed to load Action Center').catch(() => null);
+        if (!data) return;
+
+        this._actionCenterData = data;
+        this._actionCenterItems = Array.isArray(data.items) ? data.items : [];
+        this._renderActionCenterPopover();
+
+        if (allowToast && this._actionCenterItems.length > 0) {
+          this._triggerActionCenterSessionToast(this._actionCenterItems);
+        }
+      } catch (_) {
+        // Keep silent if offline or transient error
+      }
+    },
+
+    _renderActionCenterPopover: function () {
+      const data = this._actionCenterData || { totalActionableCount: 0, urgentTodayCount: 0, countsByCategory: {}, items: [] };
+      const items = this._actionCenterItems || [];
+      const totalCount = data.totalActionableCount ?? items.length;
+      const urgentCount = data.urgentTodayCount ?? items.filter(i => i.urgency === 'UrgentToday').length;
+      const counts = data.countsByCategory || {};
+
+      const badge = document.getElementById('holiday-notif-badge');
+      const dot = document.getElementById('holiday-notif-urgent-dot');
+      const bell = document.getElementById('holiday-notif-bell-btn');
+      const headerBadge = document.getElementById('holiday-popover-count-badge');
+      const dismissAllBtn = document.getElementById('action-center-dismiss-info-btn');
+      const listEl = document.getElementById('holiday-notif-list');
+
+      if (badge) {
+        badge.textContent = String(totalCount);
+        badge.style.display = totalCount > 0 ? 'inline-block' : 'none';
+        badge.classList.toggle('badge-urgent', urgentCount > 0);
+        badge.classList.toggle('badge-upcoming', urgentCount === 0 && totalCount > 0);
+      }
+      if (dot) dot.style.display = urgentCount > 0 ? 'block' : 'none';
+      if (bell) {
+        bell.classList.toggle('has-urgent', urgentCount > 0);
+        bell.classList.toggle('has-upcoming', urgentCount === 0 && totalCount > 0);
+      }
+      if (headerBadge) {
+        headerBadge.textContent = String(totalCount);
+        headerBadge.className = `badge ${urgentCount > 0 ? 'badge-danger' : (totalCount > 0 ? 'badge-success' : 'badge-secondary')}`;
+      }
+
+      const hasDismissibleInfo = items.some(i => i.isPersistent === false);
+      if (dismissAllBtn) dismissAllBtn.style.display = hasDismissibleInfo ? 'inline-block' : 'none';
+
+      const cAll = document.getElementById('ac-tab-count-all');
+      const cHol = document.getElementById('ac-tab-count-holidays');
+      const cAcc = document.getElementById('ac-tab-count-accounting');
+      const cFlt = document.getElementById('ac-tab-count-fleet');
+      if (cAll) cAll.textContent = String(totalCount);
+      if (cHol) cHol.textContent = String(counts.HolidayTargets ?? counts.holidayTargets ?? 0);
+      if (cAcc) cAcc.textContent = String(counts.Accounting ?? counts.accounting ?? 0);
+      if (cFlt) cFlt.textContent = String(counts.FleetOps ?? counts.fleetOps ?? 0);
+
+      if (!listEl) return;
+      const activeCat = this._actionCenterCategory || 'All';
+      const filtered = activeCat === 'All' ? items : items.filter(i => i.category === activeCat);
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = '<div class="holiday-popover-empty">All caught up! No pending actions in this category.</div>';
+        return;
+      }
+
+      const metaByCat = {
+        HolidayTargets: { label: 'Holidays & Targets', icon: '📅' },
+        Accounting: { label: 'Accounting & Reconciliations', icon: '🏦' },
+        FleetOps: { label: 'Fleet & Driver Operations', icon: '🚗' },
+        System: { label: 'System Notices', icon: 'ℹ️' }
+      };
+
+      const renderCard = (item) => {
+        const meta = metaByCat[item.category] || metaByCat.System;
+        const urgCls = item.urgency === 'UrgentToday' ? 'urgent' : (item.urgency === 'Upcoming' ? 'upcoming' : 'info');
+        const pillCls = item.urgency === 'UrgentToday' ? 'today' : (item.urgency === 'Upcoming' ? 'urgent' : '');
+        const btnCls = item.urgency === 'UrgentToday' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+        const dismissBtn = item.isPersistent === false
+          ? `<button type="button" class="btn-icon-subtle" title="Dismiss notice" style="padding:2px 6px; min-width:auto; min-height:auto; font-size:0.78rem;" onclick="FleetLedger.dismissActionCenterItem('${this.escapeHtml(item.id)}', event)">✕</button>`
+          : '';
+        return `
+          <div class="holiday-popover-item ${urgCls}">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+              <div style="font-weight:700; font-size:0.84rem; color:var(--text-primary); line-height:1.3;">
+                ${meta.icon} ${this.escapeHtml(item.title)}
+              </div>
+              <div style="display:inline-flex; align-items:center; gap:4px; flex-shrink:0;">
+                <span class="holiday-timing-pill ${pillCls}">${this.escapeHtml(item.timingLabel || '')}</span>
+                ${dismissBtn}
+              </div>
+            </div>
+            <div style="font-size:0.77rem; color:var(--text-secondary); line-height:1.35;">
+              ${this.escapeHtml(item.subtitle || '')}
+            </div>
+            <div style="display:flex; justify-content:flex-end; align-items:center; margin-top:2px;">
+              <button type="button" class="${btnCls}" style="padding:4px 10px; font-size:0.75rem; white-space:nowrap;" onclick="FleetLedger.handleActionCenterItem('${this.escapeHtml(item.id)}', event)">${this.escapeHtml(item.actionLabel || 'Open')}</button>
+            </div>
+          </div>
+        `;
+      };
+
+      if (activeCat === 'All') {
+        const groupOrder = ['HolidayTargets', 'Accounting', 'FleetOps', 'System'];
+        const sections = [];
+        for (const catKey of groupOrder) {
+          const grp = filtered.filter(i => i.category === catKey);
+          if (grp.length === 0) continue;
+          const label = metaByCat[catKey]?.label || catKey;
+          sections.push(`<div class="action-center-group-label">${this.escapeHtml(label)} (${grp.length})</div>`);
+          sections.push(grp.map(renderCard).join(''));
+        }
+        listEl.innerHTML = sections.join('');
+      } else {
+        listEl.innerHTML = filtered.map(renderCard).join('');
+      }
+    },
+
+    handleActionCenterItem: function (itemId, evt) {
+      if (evt) evt.stopPropagation();
+      const item = (this._actionCenterItems || []).find(i => i.id === itemId);
+      if (!item) return;
+      this.closeHolidayNotifPopover();
+
+      if (item.actionType === 'OpenModal') {
+        const parts = String(item.actionTarget || '').split(':');
+        if (parts[0] === 'HolidayDecisionModal' && parts.length >= 3) {
+          this.openHolidayDecisionModal(parseInt(parts[1], 10), parts[2]);
+          return;
+        }
+        if (parts[0] === 'VehicleMileageModal' && parts.length >= 4) {
+          this.openVehicleMileageModal(parseInt(parts[1], 10), parts[2], parseFloat(parts[3] || '0'));
+          return;
+        }
+      }
+
+      this.handleActionCenterNavigate(item.actionTarget || '/dashboard');
+    },
+
+    handleActionCenterNavigate: function (targetUrl) {
+      const [rawPath, rawQuery] = String(targetUrl || '/dashboard').split('?');
+      const params = new URLSearchParams(rawQuery || '');
+      const cleanPath = rawPath.replace(/^\//, '').toLowerCase();
+
+      if (cleanPath === 'bank-recon' || cleanPath === 'accounting/reconciliations') {
+        this._initialHubTab = 'bank-transactions';
+        this.navigateTo('bank-recon');
+        return;
+      }
+      if (cleanPath === 'accounting-periods' || cleanPath === 'accounting/periods') {
+        this.navigateTo('accounting-periods');
+        const pid = parseInt(params.get('periodId') || '0', 10);
+        if (pid > 0 && typeof this.openMonthEndChecklistModal === 'function') {
+          setTimeout(() => this.openMonthEndChecklistModal(pid), 200);
+        }
+        return;
+      }
+      if (cleanPath === 'drivers') {
+        this.navigateTo('drivers');
+        const drvId = parseInt(params.get('driverId') || '0', 10);
+        if (drvId > 0) {
+          setTimeout(() => this.viewDriverDetails(drvId, 'incidents'), 150);
+        }
+        return;
+      }
+      if (cleanPath === 'vehicles') {
+        this.navigateTo('vehicles');
+        const vehId = parseInt(params.get('highlight') || '0', 10);
+        if (vehId > 0) {
+          setTimeout(() => this.viewVehicleDetails(vehId, 'overview'), 150);
+        }
+        return;
+      }
+      this.navigateTo(cleanPath || 'dashboard');
+    },
+
+    dismissActionCenterItem: async function (id, evt) {
+      if (evt) evt.stopPropagation();
+      try {
+        const res = await fetch(`/api/notifications/${encodeURIComponent(id)}/dismiss`, { method: 'POST' });
+        await this._parseApiResponseSafe(res, 'Unable to dismiss notification');
+        await this.loadActionCenter({ allowToast: false });
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    },
+
+    dismissAllActionCenterInfo: async function (evt) {
+      if (evt) evt.stopPropagation();
+      try {
+        const res = await fetch('/api/notifications/dismiss-info', { method: 'POST' });
+        await this._parseApiResponseSafe(res, 'Unable to dismiss notices');
+        await this.loadActionCenter({ allowToast: false });
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    },
+
+    _triggerActionCenterSessionToast: function (items) {
+      let seen = [];
+      try {
+        seen = JSON.parse(sessionStorage.getItem('fl_seen_action_center_v1') || '[]');
+        if (!Array.isArray(seen)) seen = [];
+      } catch (_) { seen = []; }
+      const seenSet = new Set(seen);
+
+      const unseenUrgent = items.filter(item => item.urgency === 'UrgentToday' && item.id && !seenSet.has(item.id));
+      if (unseenUrgent.length === 0) return;
+
+      unseenUrgent.forEach(item => seenSet.add(item.id));
+      try {
+        sessionStorage.setItem('fl_seen_action_center_v1', JSON.stringify(Array.from(seenSet)));
+      } catch (_) {}
+
+      const first = unseenUrgent[0];
+      const extraMsg = unseenUrgent.length > 1 ? ` (+${unseenUrgent.length - 1} more urgent)` : '';
+      this.showActionToast({
+        title: `${first.title}`,
+        message: `${first.subtitle}${extraMsg}`,
+        type: 'warning',
+        durationMs: 6000,
+        actionLabel: first.actionLabel || 'Open',
+        onAction: () => this.handleActionCenterItem(first.id)
+      });
+    },
+
+    loadHolidayDecisionBanner: async function (containerId) {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      if (!this.hasPermission('Shifts.Holiday.View')) {
+        container.style.display = 'none';
+        container.innerHTML = '';
+        return;
+      }
+      try {
+        const res = await fetch('/api/shifts/holidays/pending-decisions?withinLeadWindowOnly=true');
+        if (!res.ok) { container.style.display = 'none'; return; }
+        const list = await this._parseApiResponseSafe(res, 'Failed to check pending holiday decisions').catch(() => []);
+        if (!Array.isArray(list) || list.length === 0) {
+          container.style.display = 'none';
+          container.innerHTML = '';
+          return;
+        }
+        const canDecide = this.hasPermission('Shifts.Holiday.ApproveDecision');
+        container.style.display = 'block';
+        container.innerHTML = list.map(item => `
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; padding:12px 16px; border-radius:10px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.10); margin-bottom:8px;">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span style="font-size:1.25rem;">📅</span>
+              <div>
+                <div style="font-weight:700; font-size:0.92rem; color:var(--text-primary);">
+                  Holiday Target Decision Needed: ${this.escapeHtml(item.holidayName)} (${this.escapeHtml(item.holidayDate)})
+                </div>
+                <div style="font-size:0.8rem; color:var(--text-muted);">
+                  ${item.totalRemittancesCount} vehicle(s) &bull; ${item.totalShiftsCount} shift(s) &bull; Standard target ${this.fmtMoney(item.totalStandardExpectedTarget)} (currently held at KES 0 to protect arrears)
+                </div>
+              </div>
+            </div>
+            ${canDecide ? `<button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openHolidayDecisionModal(${item.publicHolidayId}, '${this.escapeHtml(item.holidayDate)}')">Decide Targets</button>` : '<span class="badge badge-warning">Pending Owner Decision</span>'}
+          </div>
+        `).join('');
+      } catch (_) {
+        container.style.display = 'none';
+      }
+    },
+
+    updateHolidayShiftOutcome: async function (shiftId, selectEl) {
+      const nextOutcome = selectEl?.value;
+      const prevOutcome = selectEl?.dataset?.prevOutcome || nextOutcome;
+      if (!shiftId || !nextOutcome) return;
+      try {
+        const res = await fetch(`/api/shifts/${shiftId}/holiday-outcome`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ workOutcome: nextOutcome })
+        });
+        await this._parseApiResponseSafe(res, 'Failed to update holiday work outcome');
+        if (selectEl) selectEl.dataset.prevOutcome = nextOutcome;
+        this.showToast(`Driver holiday work outcome updated to '${nextOutcome}' (vehicle target unchanged).`, 'success');
+      } catch (err) {
+        if (selectEl) selectEl.value = prevOutcome;
+        this.showToast(err.message, 'error');
+      }
+    },
+
+    _setHolidayModalError: function (msg) {
+      const errEl = document.getElementById('hd-inline-error');
+      if (!errEl) return;
+      if (msg) {
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+      } else {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+      }
+    },
+
+    openHolidayDecisionModal: async function (holidayId, holidayDate) {
+      try {
+        const qs = holidayDate ? `?date=${encodeURIComponent(holidayDate)}` : '';
+        const res = await fetch(`/api/shifts/holidays/${holidayId}/decision${qs}`);
+        const detail = await this._parseApiResponseSafe(res, 'Failed to load holiday decision details');
+        if (!detail) return;
+        this._activeHolidayDecision = detail;
+        this._setHolidayModalError('');
+
+        document.getElementById('hd-holiday-id').value = String(detail.publicHolidayId);
+        document.getElementById('hd-holiday-date').value = detail.holidayDate;
+        document.getElementById('hd-modal-title').textContent = `Holiday Decision — ${detail.holidayName}`;
+        document.getElementById('hd-modal-subtitle').textContent = `${detail.isRecurringAnnual ? 'Recurring Annual Holiday' : 'One-Time Holiday'} • ${detail.holidayDate}`;
+        document.getElementById('hd-sum-date').textContent = detail.holidayDate;
+        document.getElementById('hd-sum-shifts').textContent = `${detail.totalShiftsCount} shift(s) (${detail.totalRemittancesCount} vehicles)`;
+        document.getElementById('hd-sum-standard').textContent = this.fmtMoney(detail.totalStandardExpectedTarget);
+
+        const stEl = document.getElementById('hd-sum-status');
+        if (stEl) {
+          stEl.textContent = detail.decisionStatus + (detail.fallbackApplied ? ' (Auto-Fallback)' : '');
+          stEl.className = `badge ${detail.decisionStatus === 'Pending' ? 'badge-warning' : (detail.decisionStatus === 'Exempted' ? 'badge-secondary' : 'badge-success')}`;
+        }
+
+        const isOverride = !!(detail.decisionStatus && detail.decisionStatus !== 'Pending');
+        const ovWrap = document.getElementById('hd-override-wrap');
+        const ovReasonEl = document.getElementById('hd-override-reason');
+        if (ovWrap) ovWrap.style.display = isOverride ? 'block' : 'none';
+        if (ovReasonEl) {
+          ovReasonEl.value = '';
+          ovReasonEl.required = isOverride;
+        }
+
+        const pctEl = document.getElementById('hd-percentage');
+        if (pctEl) pctEl.value = detail.targetPercentage != null && detail.decisionStatus === 'Reduced' ? String(detail.targetPercentage) : '50';
+        const notesEl = document.getElementById('hd-notes');
+        if (notesEl) notesEl.value = detail.notes || '';
+
+        const initialMode = (detail.decisionStatus && detail.decisionStatus !== 'Pending') ? detail.decisionStatus : 'Exempted';
+        document.querySelectorAll('input[name="hd-mode"]').forEach(r => { r.checked = (r.value === initialMode); });
+
+        this._renderHolidayDriverRows(detail.shifts || []);
+        this.onHolidayDecisionModeChange(initialMode);
+        this.updateHolidayReducedPreview();
+
+        const submitBtn = document.getElementById('hd-submit-btn');
+        const canSubmit = isOverride
+          ? this.hasPermission('Shifts.Holiday.OverrideDecision')
+          : this.hasPermission('Shifts.Holiday.ApproveDecision');
+        if (submitBtn) {
+          submitBtn.textContent = isOverride ? 'Override Holiday Decision' : 'Apply Holiday Decision';
+          submitBtn.disabled = !!detail.isPeriodLocked || !canSubmit;
+        }
+        if (detail.isPeriodLocked) {
+          this._setHolidayModalError(detail.lockedPeriodMessage || 'Cannot modify holiday targets for a closed accounting period.');
+        } else if (!canSubmit) {
+          this._setHolidayModalError(`Permission required (${isOverride ? 'Shifts.Holiday.OverrideDecision' : 'Shifts.Holiday.ApproveDecision'}) to submit this change.`);
+        }
+
+        this.openModal('modal-holiday-decision');
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    },
+
+    _renderHolidayDriverRows: function (shifts) {
+      const tbody = document.getElementById('hd-drivers-body');
+      if (!tbody) return;
+      if (!shifts || shifts.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:14px; color:var(--text-muted);">No assigned driver shifts for this date.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = shifts.map((s, idx) => {
+        const isWorking = !!s.isWorking;
+        const tgtVal = isWorking ? (s.currentTarget > 0 ? s.currentTarget : s.standardTarget) : 0;
+        const outcome = s.workOutcome && s.workOutcome !== 'NotApplicable' && s.workOutcome !== 'Pending'
+          ? s.workOutcome
+          : (isWorking ? 'Worked' : 'HolidayOff');
+        return `
+          <tr data-hd-idx="${idx}" data-driver-id="${s.driverId}" data-shift-id="${s.shiftId || ''}" data-std-target="${s.standardTarget || 0}">
+            <td><strong>${this.escapeHtml(s.vehicleRegistration)}</strong></td>
+            <td>${this.escapeHtml(s.driverName)}</td>
+            <td><span class="badge badge-secondary">${this.escapeHtml(s.shiftType || 'FullDay')}</span></td>
+            <td>
+              <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:0.8rem; font-weight:600;">
+                <input type="checkbox" class="hd-drv-working" ${isWorking ? 'checked' : ''} onchange="FleetLedger.onHolidayDriverToggle(this)">
+                <span class="hd-drv-status-lbl">${isWorking ? 'Working' : 'Exempt / Off'}</span>
+              </label>
+            </td>
+            <td>
+              <select class="form-control hd-drv-outcome" style="padding:3px 6px; font-size:0.78rem; min-width:115px;">
+                <option value="Worked" ${outcome === 'Worked' ? 'selected' : ''}>Worked</option>
+                <option value="PartialShift" ${outcome === 'PartialShift' ? 'selected' : ''}>Partial Shift</option>
+                <option value="ReliefWorked" ${outcome === 'ReliefWorked' ? 'selected' : ''}>Relief Worked</option>
+                <option value="HolidayOff" ${outcome === 'HolidayOff' ? 'selected' : ''}>Holiday Off</option>
+              </select>
+            </td>
+            <td class="num">
+              <input type="number" class="form-control hd-drv-target" min="0" step="50" value="${tgtVal}" ${isWorking ? '' : 'disabled'} style="width:110px; text-align:right; padding:4px 8px;">
+            </td>
+          </tr>
+        `;
+      }).join('');
+    },
+
+    onHolidayDriverToggle: function (cb) {
+      const row = cb.closest('tr');
+      if (!row) return;
+      const working = !!cb.checked;
+      const lbl = row.querySelector('.hd-drv-status-lbl');
+      const sel = row.querySelector('.hd-drv-outcome');
+      const tgt = row.querySelector('.hd-drv-target');
+      const std = parseFloat(row.dataset.stdTarget || '0') || 0;
+      if (lbl) lbl.textContent = working ? 'Working' : 'Exempt / Off';
+      if (sel) sel.value = working ? 'Worked' : 'HolidayOff';
+      if (tgt) {
+        tgt.disabled = !working;
+        tgt.value = working ? (parseFloat(tgt.value || '0') > 0 ? tgt.value : std) : 0;
+      }
+    },
+
+    bulkToggleHolidayDrivers: function (makeWorking) {
+      document.querySelectorAll('#hd-drivers-body .hd-drv-working').forEach(cb => {
+        cb.checked = makeWorking;
+        this.onHolidayDriverToggle(cb);
+      });
+    },
+
+    onHolidayDecisionModeChange: function (mode) {
+      const pctWrap = document.getElementById('hd-percentage-wrap');
+      const perWrap = document.getElementById('hd-perdriver-wrap');
+      if (pctWrap) pctWrap.style.display = mode === 'Reduced' ? 'block' : 'none';
+      if (perWrap) perWrap.style.display = mode === 'PerDriver' ? 'block' : 'none';
+    },
+
+    updateHolidayReducedPreview: function () {
+      const std = this._activeHolidayDecision?.totalStandardExpectedTarget || 0;
+      const pct = Math.max(0, Math.min(100, parseFloat(document.getElementById('hd-percentage')?.value || '0') || 0));
+      const prevEl = document.getElementById('hd-reduced-preview');
+      if (prevEl) prevEl.textContent = this.fmtMoney(Math.round(std * pct) / 100);
+    },
+
+    submitHolidayDecision: async function (e) {
+      e.preventDefault();
+      this._setHolidayModalError('');
+      const holidayId = parseInt(document.getElementById('hd-holiday-id')?.value || '0', 10);
+      const holidayDate = document.getElementById('hd-holiday-date')?.value;
+      const mode = document.querySelector('input[name="hd-mode"]:checked')?.value;
+      if (!holidayId || !mode) {
+        this._setHolidayModalError('Please select a holiday decision mode.');
+        return;
+      }
+      const isOverride = !!(this._activeHolidayDecision?.decisionStatus && this._activeHolidayDecision.decisionStatus !== 'Pending');
+      const overrideReason = document.getElementById('hd-override-reason')?.value?.trim() || '';
+      if (isOverride && overrideReason.length < 10) {
+        this._setHolidayModalError('Please enter a Reason for Override of at least 10 characters.');
+        document.getElementById('hd-override-reason')?.focus();
+        return;
+      }
+      const payload = {
+        decisionStatus: mode,
+        holidayDate,
+        targetPercentage: mode === 'Reduced' ? parseFloat(document.getElementById('hd-percentage')?.value || '50') : null,
+        notes: document.getElementById('hd-notes')?.value?.trim() || null,
+        overrideReason: isOverride ? overrideReason : null,
+        driverOverrides: null
+      };
+      if (mode === 'PerDriver') {
+        const overrides = [];
+        document.querySelectorAll('#hd-drivers-body tr[data-driver-id]').forEach(row => {
+          const driverId = parseInt(row.dataset.driverId || '0', 10);
+          const shiftIdRaw = row.dataset.shiftId;
+          const shiftId = shiftIdRaw ? parseInt(shiftIdRaw, 10) : null;
+          const isWorking = !!row.querySelector('.hd-drv-working')?.checked;
+          const workOutcome = row.querySelector('.hd-drv-outcome')?.value || (isWorking ? 'Worked' : 'HolidayOff');
+          const customTarget = isWorking ? (parseFloat(row.querySelector('.hd-drv-target')?.value || '0') || 0) : 0;
+          if (driverId > 0) {
+            overrides.push({ driverId, shiftId, isWorking, customTarget, workOutcome });
+          }
+        });
+        payload.driverOverrides = overrides;
+      }
+      try {
+        const res = await fetch(`/api/shifts/holidays/${holidayId}/decision`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const updated = await this._parseApiResponseSafe(res, 'Failed to apply holiday decision');
+        this.closeModals();
+        this.showActionToast({
+          title: `Targets updated for ${updated?.holidayName || 'holiday'}`,
+          message: `Decision '${updated?.decisionStatus || mode}' applied across ${updated?.totalRemittancesCount ?? 0} vehicle(s).`,
+          type: 'success',
+          durationMs: 6000
+        });
+        await Promise.all([
+          this.loadHolidayNotifications({ allowToast: false }),
+          this.loadHolidayDecisionBanner('shifts-holiday-decision-banner')
+        ]);
+        if (this.activeSection === 'dashboard') await this.loadDashboard(this.currentDashboardPeriod, { force: true });
+        if (this.activeSection === 'shifts') await this.loadShifts();
+        if (this.activeSection === 'remittances' || this.activeSection === 'financial-hub') await this.loadRemittances();
+      } catch (err) {
+        this._setHolidayModalError(err.message);
+        this.showToast(err.message, 'error');
+      }
+    },
+
     openPublicHolidaysModal: async function () {
-      const dateEl = document.getElementById('ph-date');
-      const nameEl = document.getElementById('ph-name');
-      const recEl = document.getElementById('ph-recurring');
-      const notesEl = document.getElementById('ph-notes');
-      if (dateEl) dateEl.value = new Date().toISOString().substring(0, 10);
-      if (nameEl) nameEl.value = '';
-      if (recEl) recEl.checked = false;
-      if (notesEl) notesEl.value = '';
+      this.cancelEditPublicHoliday('modal');
       this.openModal('modal-public-holidays');
       await this.loadPublicHolidaysTable();
+    },
+
+    _parseApiResponseSafe: async function (res, fallbackMsg) {
+      if (res.status === 401 || (res.redirected && res.url && res.url.includes('/login'))) {
+        throw new Error('Your session has expired. Please log in again.');
+      }
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('application/json')) {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          const valErr = data?.errors ? Object.values(data.errors).flat()[0] : null;
+          throw new Error(data?.message || data?.error || valErr || data?.title || `${fallbackMsg} (HTTP ${res.status})`);
+        }
+        return data;
+      }
+      if (!res.ok) {
+        throw new Error(`${fallbackMsg} (HTTP ${res.status})`);
+      }
+      throw new Error(`${fallbackMsg}: server returned an unexpected HTML response instead of JSON.`);
     },
 
     loadPublicHolidaysTable: async function () {
@@ -8030,7 +9232,8 @@
       if (targets.length === 0) return;
       try {
         const res = await fetch('/api/shifts/public-holidays');
-        const list = res.ok ? await res.json() : [];
+        const list = res.ok ? (await this._parseApiResponseSafe(res, 'Failed to load public holidays') || []) : [];
+        this._publicHolidaysList = list;
         const totalEl = document.getElementById('page-ph-kpi-total');
         const annualEl = document.getElementById('page-ph-kpi-annual');
         const oneTimeEl = document.getElementById('page-ph-kpi-onetime');
@@ -8046,6 +9249,7 @@
           const upcoming = list.filter(h => (h.date || '') >= todayStr).sort((a, b) => (a.date || '').localeCompare(b.date || ''))[0];
           nextEl.textContent = upcoming ? `${upcoming.name} (${upcoming.date})` : 'None';
         }
+        const canEditHolidays = this.hasAnyPermission(['fleet.shifts', 'fleet.manage']);
         const html = list.length === 0
           ? '<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:16px;">No public holidays configured.</td></tr>'
           : list.map(h => `
@@ -8053,7 +9257,12 @@
               <td><code>${h.date}</code></td>
               <td><strong>${this.escapeHtml(h.name)}</strong>${h.notes ? `<div style="font-size:0.75rem; color:var(--text-muted);">${this.escapeHtml(h.notes)}</div>` : ''}</td>
               <td>${h.isRecurringAnnual ? '<span class="badge badge-info">Annual</span>' : '<span class="badge badge-secondary">One-Time</span>'}</td>
-              <td style="text-align:right;">${this.hasAnyPermission(['fleet.shifts', 'fleet.manage']) ? `<button type="button" class="btn btn-secondary btn-sm" style="color:#EF4444;" onclick="FleetLedger.deletePublicHoliday(${h.id})">Delete</button>` : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>'}</td>
+              <td style="text-align:right;">${canEditHolidays
+                ? `<div style="display:inline-flex; gap:6px; justify-content:flex-end;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.editPublicHoliday(${h.id})">Edit</button>
+                    <button type="button" class="btn btn-secondary btn-sm" style="color:#EF4444;" onclick="FleetLedger.deletePublicHoliday(${h.id})">Delete</button>
+                   </div>`
+                : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>'}</td>
             </tr>
           `).join('');
         targets.forEach(tbody => { tbody.innerHTML = html; });
@@ -8064,29 +9273,85 @@
       }
     },
 
+    editPublicHoliday: function (id, source) {
+      const holiday = (this._publicHolidaysList || []).find(h => h.id === id);
+      if (!holiday) return;
+      const modalOpen = document.getElementById('modal-public-holidays')?.classList.contains('open');
+      const prefix = (source === 'page' || (!modalOpen && source !== 'modal')) ? 'page-ph' : 'ph';
+
+      const idEl = document.getElementById(`${prefix}-id`);
+      const dateEl = document.getElementById(`${prefix}-date`);
+      const nameEl = document.getElementById(`${prefix}-name`);
+      const recEl = document.getElementById(`${prefix}-recurring`);
+      const notesEl = document.getElementById(`${prefix}-notes`);
+      const titleEl = document.getElementById(`${prefix}-form-title`);
+      const submitBtn = document.getElementById(`${prefix}-submit-btn`);
+      const cancelBtn = document.getElementById(`${prefix}-cancel-btn`);
+
+      if (idEl) idEl.value = String(holiday.id);
+      if (dateEl) dateEl.value = (holiday.date || '').substring(0, 10);
+      if (nameEl) { nameEl.value = holiday.name || ''; nameEl.focus(); }
+      if (recEl) recEl.checked = !!holiday.isRecurringAnnual;
+      if (notesEl) notesEl.value = holiday.notes || '';
+      if (titleEl) titleEl.textContent = 'Edit Public Holiday';
+      if (submitBtn) submitBtn.textContent = 'Save Changes';
+      if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+    },
+
+    cancelEditPublicHoliday: function (source) {
+      const prefix = source === 'page' ? 'page-ph' : 'ph';
+      const idEl = document.getElementById(`${prefix}-id`);
+      const dateEl = document.getElementById(`${prefix}-date`);
+      const nameEl = document.getElementById(`${prefix}-name`);
+      const recEl = document.getElementById(`${prefix}-recurring`);
+      const notesEl = document.getElementById(`${prefix}-notes`);
+      const titleEl = document.getElementById(`${prefix}-form-title`);
+      const submitBtn = document.getElementById(`${prefix}-submit-btn`);
+      const cancelBtn = document.getElementById(`${prefix}-cancel-btn`);
+
+      if (idEl) idEl.value = '';
+      if (dateEl) dateEl.value = new Date().toISOString().substring(0, 10);
+      if (nameEl) nameEl.value = '';
+      if (recEl) recEl.checked = false;
+      if (notesEl) notesEl.value = '';
+      if (titleEl) titleEl.textContent = 'Add Public Holiday';
+      if (submitBtn) submitBtn.textContent = prefix === 'page-ph' ? '+ Add Public Holiday' : '+ Add Holiday';
+      if (cancelBtn) cancelBtn.style.display = 'none';
+    },
+
     submitPublicHoliday: async function (e, source) {
       e.preventDefault();
       const prefix = source === 'page' ? 'page-ph' : 'ph';
+      const editId = document.getElementById(`${prefix}-id`)?.value?.trim();
+      const dateVal = document.getElementById(`${prefix}-date`)?.value?.trim();
+      const nameVal = document.getElementById(`${prefix}-name`)?.value?.trim() || '';
+      if (!dateVal) {
+        this.showToast('Please select a holiday date.', 'warning');
+        return;
+      }
+      if (!nameVal) {
+        this.showToast('Holiday name is required.', 'warning');
+        return;
+      }
       const payload = {
-        date: document.getElementById(`${prefix}-date`)?.value,
-        name: document.getElementById(`${prefix}-name`)?.value?.trim() || '',
+        date: dateVal,
+        name: nameVal,
         isRecurringAnnual: !!document.getElementById(`${prefix}-recurring`)?.checked,
         notes: document.getElementById(`${prefix}-notes`)?.value?.trim() || null
       };
       try {
-        const res = await fetch('/api/shifts/public-holidays', {
-          method: 'POST',
+        const isEdit = !!editId;
+        const url = isEdit ? `/api/shifts/public-holidays/${editId}` : '/api/shifts/public-holidays';
+        const res = await fetch(url, {
+          method: isEdit ? 'PUT' : 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || 'Failed to add public holiday');
-        this.showToast(`Public holiday '${data.name}' saved.`, 'success');
-        const nameEl = document.getElementById(`${prefix}-name`);
-        const notesEl = document.getElementById(`${prefix}-notes`);
-        if (nameEl) nameEl.value = '';
-        if (notesEl) notesEl.value = '';
+        const data = await this._parseApiResponseSafe(res, isEdit ? 'Failed to update public holiday' : 'Failed to add public holiday');
+        this.showToast(`Public holiday '${data?.name || nameVal}' ${isEdit ? 'updated' : 'saved'}.`, 'success');
+        this.cancelEditPublicHoliday(source === 'page' ? 'page' : 'modal');
         await this.loadPublicHolidaysTable();
+        await this.loadHolidayNotifications({ allowToast: true });
         if (this.activeSection === 'shifts') await this.loadShifts();
         if (this.activeSection === 'remittances' || this.activeSection === 'financial-hub') await this.loadRemittances();
       } catch (err) {
@@ -8097,9 +9362,16 @@
     deletePublicHoliday: async function (id) {
       try {
         const res = await fetch(`/api/shifts/public-holidays/${id}`, { method: 'DELETE' });
-        if (!res.ok) throw new Error('Failed to delete public holiday');
+        await this._parseApiResponseSafe(res, 'Failed to delete public holiday');
+        if (String(document.getElementById('page-ph-id')?.value || '') === String(id)) {
+          this.cancelEditPublicHoliday('page');
+        }
+        if (String(document.getElementById('ph-id')?.value || '') === String(id)) {
+          this.cancelEditPublicHoliday('modal');
+        }
         this.showToast('Public holiday removed.', 'success');
         await this.loadPublicHolidaysTable();
+        await this.loadHolidayNotifications({ allowToast: false });
         if (this.activeSection === 'shifts') await this.loadShifts();
       } catch (err) {
         this.showToast(err.message, 'error');
@@ -9297,11 +10569,12 @@
               <td class="num"><strong>${this.fmtMoney(m.cost)}</strong></td>
               <td>${m.garage || '-'}</td>
               <td>${m.nextServiceDate ? m.nextServiceDate.substring(0, 10) : '-'}</td>
-              <td><span class="badge badge-success">${m.status}</span></td>
+              <td>${this._formatMaintenanceImpactBadge(m)}</td>
+              <td>${this._formatMaintenanceStatusBadge(m.status)}</td>
             </tr>
           `).join('');
         } else {
-          mainTbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted);">No maintenance records found.</td></tr>';
+          mainTbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:var(--text-muted);">No maintenance records found.</td></tr>';
         }
 
         // Tab 6: Documents
@@ -9860,6 +11133,7 @@
         if (!res.ok) throw new Error(data.message || 'Failed to save mileage log');
         this.closeModals();
         this.showToast(`Logged ${Number(data.distanceCoveredKm).toFixed(1)} km. Next service in ${Number(data.kmUntilNextService).toFixed(0)} km.`, data.serviceAlert ? 'warning' : 'success');
+        await this.loadActionCenter({ allowToast: false });
         await this.loadVehicles();
       } catch (err) {
         this.showToast(err.message, 'error');
@@ -12172,7 +13446,19 @@
       `;
     },
 
-    showToast(message, type = 'success') {
+    showToast(messageOrTitle, typeOrMessage = 'success', optionalSeverity = null) {
+      let title = null;
+      let message = messageOrTitle;
+      let type = typeOrMessage;
+      if (optionalSeverity !== null) {
+        title = messageOrTitle;
+        message = typeOrMessage;
+        type = optionalSeverity;
+      }
+      this.showActionToast({ title, message, type, durationMs: 4200 });
+    },
+
+    showActionToast({ title = null, message = '', type = 'success', durationMs = 6000, actionLabel = null, onAction = null } = {}) {
       let box = document.getElementById('fl-toast-box');
       if (!box) {
         box = document.createElement('div');
@@ -12180,13 +13466,49 @@
         box.style.cssText = 'position:fixed; top:18px; right:18px; z-index:99999; display:flex; flex-direction:column; gap:8px; max-width:380px;';
         document.body.appendChild(box);
       }
+      const palette = {
+        error: { bg: '#7F1D1D', border: '#EF4444' },
+        danger: { bg: '#7F1D1D', border: '#EF4444' },
+        warning: { bg: '#78350F', border: '#F59E0B' },
+        info: { bg: '#1E293B', border: '#3B82F6' },
+        success: { bg: '#065F46', border: '#10B981' }
+      }[type] || { bg: '#065F46', border: '#10B981' };
+
       const el = document.createElement('div');
-      const bg = type === 'error' ? '#991B1B' : '#065F46';
-      const border = type === 'error' ? '#EF4444' : '#10B981';
-      el.style.cssText = `background:${bg}; color:#F8FAFC; border-left:4px solid ${border}; padding:10px 14px; border-radius:8px; font-size:0.88rem; box-shadow:0 8px 20px rgba(0,0,0,0.35);`;
-      el.textContent = message;
+      el.className = 'fl-action-toast';
+      el.style.cssText = `background:${palette.bg}; border-left:4px solid ${palette.border};`;
+
+      if (title) {
+        const tEl = document.createElement('strong');
+        tEl.style.fontSize = '0.88rem';
+        tEl.textContent = title;
+        el.appendChild(tEl);
+      }
+      if (message) {
+        const mEl = document.createElement('div');
+        mEl.style.cssText = 'font-size:0.82rem; color:rgba(248,250,252,0.92); line-height:1.35;';
+        mEl.textContent = message;
+        el.appendChild(mEl);
+      }
+      if (actionLabel && typeof onAction === 'function') {
+        const actionsRow = document.createElement('div');
+        actionsRow.style.cssText = 'display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:2px;';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = actionLabel;
+        btn.style.cssText = 'background:rgba(255,255,255,0.18); color:#FFFFFF; border:1px solid rgba(255,255,255,0.3); border-radius:6px; padding:3px 10px; font-size:0.76rem; font-weight:700; cursor:pointer;';
+        btn.addEventListener('click', () => {
+          el.remove();
+          onAction();
+        });
+        actionsRow.appendChild(btn);
+        el.appendChild(actionsRow);
+      }
+
       box.appendChild(el);
-      setTimeout(() => el.remove(), 4200);
+      setTimeout(() => {
+        if (el.isConnected) el.remove();
+      }, durationMs);
     },
 
     openSettleExpenseModal(id, amount, description) {

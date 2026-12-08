@@ -31,7 +31,8 @@ public record DriverShiftDto(
     decimal IndicativeTarget,
     bool IsDayOff,
     bool IsReplacementDriver,
-    string? Notes
+    string? Notes,
+    HolidayWorkOutcome HolidayWorkOutcome = HolidayWorkOutcome.NotApplicable
 );
 
 public record DailyShiftConfigItemDto(
@@ -70,7 +71,12 @@ public record RemittanceItemDto(
     decimal AllocatedToPriorArrears,
     DailyRemittanceStatus Status,
     string? Notes,
-    IReadOnlyList<DriverShiftDto>? DriverShifts = null
+    IReadOnlyList<DriverShiftDto>? DriverShifts = null,
+    bool IsHolidayDecisionPending = false,
+    decimal ActualRemittedAmount = 0m,
+    string? PublicHolidayName = null,
+    int? PublicHolidayId = null,
+    HolidayDecisionStatus? HolidayDecisionStatus = null
 );
 
 public record RemittanceAllocationItemDto(

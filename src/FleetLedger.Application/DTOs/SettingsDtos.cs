@@ -35,6 +35,11 @@ public class SystemSettingsGroupDto
     public bool RequireManualDepositRouting { get; set; } = true;
     public bool AutoApplyVehiclePrepayments { get; set; } = true;
 
+    // Public Holiday Notification & Decision Fallback Policy
+    public int HolidayLeadNotificationDays { get; set; } = 1;
+    public HolidayUnansweredFallbackMode HolidayUnansweredFallbackMode { get; set; } = HolidayUnansweredFallbackMode.AutoExempt;
+    public int HolidayFallbackCutoffHour { get; set; } = 20;
+
     // Database Connection Info (Masked for security)
     public string MaskedConnectionString { get; set; } = string.Empty;
 }
