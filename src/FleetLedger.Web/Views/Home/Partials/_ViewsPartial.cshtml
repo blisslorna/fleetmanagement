@@ -2481,39 +2481,7 @@
           </div>
         </section>
 
-        <!-- 21b. Vehicle Occurrence Types Configuration -->
-        <section id="view-config-vehicle-occurrences" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
-            <div>
-              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Vehicle Occurrence Types</h2>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Fleet &bull; Configure vehicle downtime and grounding classifications (breakdowns, workshop servicing, impounds, inspections)
-              </div>
-            </div>
-            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('VehicleOccurrenceType', 'Vehicle Occurrence Type')">
-              <span>+</span> Add Occurrence Type
-            </button>
-          </div>
-          <div class="card-section">
-            <div class="table-responsive">
-              <table class="data-table mobile-cards">
-                <thead>
-                  <tr>
-                    <th>Occurrence Name</th>
-                    <th>Code</th>
-                    <th>Description</th>
-                    <th>Operational Impact</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="lookup-table-vehicle-occurrences">
-                  <tr><td colspan="6" style="text-align:center;">Loading vehicle occurrence types...</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
+        <!-- 21b. Vehicle Occurrence Types merged into view-config-maintenance -->
 
         <!-- 22. Expense Categories Configuration -->
         <section id="view-config-expenses" class="view-panel" style="display:none;">
@@ -2549,34 +2517,45 @@
           </div>
         </section>
 
-        <!-- 23. Maintenance & Repair Types Configuration -->
+        <!-- 23. Unified Maintenance, Repair & Downtime Occurrence Types Configuration -->
         <section id="view-config-maintenance" class="view-panel" style="display:none;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
             <div>
-              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Maintenance &amp; Repair Types</h2>
+              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Maintenance &amp; Downtime Types</h2>
               <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Financial Management &bull; Define garage service jobs, scheduled preventive maintenance, and repair classifications
+                Fleet &bull; Configure garage service/repair jobs and off-road downtime/occurrence classifications in one place
               </div>
             </div>
-            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('MaintenanceType', 'Maintenance & Repair Type')">
-              <span>+</span> Add Service Type
-            </button>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;" data-perm-any="fleet.manage,admin.settings">
+              <button type="button" class="btn btn-primary" onclick="FleetLedger.openAddLookupModal('MaintenanceType', 'Maintenance & Repair Type')">
+                <span>+</span> Add Service / Repair Type
+              </button>
+              <button type="button" class="btn btn-secondary" onclick="FleetLedger.openAddLookupModal('VehicleOccurrenceType', 'Off-Road / Occurrence Type')">
+                <span>+</span> Add Off-Road / Occurrence Type
+              </button>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;" id="config-maint-filter-pills">
+            <button type="button" class="btn btn-sm btn-primary" data-filter="all" onclick="FleetLedger.setMaintenanceLookupFilter('all')">All Types</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-filter="maintenance" onclick="FleetLedger.setMaintenanceLookupFilter('maintenance')">Repairs &amp; Servicing</button>
+            <button type="button" class="btn btn-sm btn-secondary" data-filter="occurrence" onclick="FleetLedger.setMaintenanceLookupFilter('occurrence')">Off-Road / Occurrences</button>
           </div>
           <div class="card-section">
             <div class="table-responsive">
               <table class="data-table mobile-cards">
                 <thead>
                   <tr>
-                    <th>Service Name</th>
+                    <th>Type Name</th>
+                    <th>Category</th>
                     <th>Code</th>
                     <th>Description</th>
-                    <th>Target Interval</th>
+                    <th>Interval / Impact</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody id="lookup-table-maintenance">
-                  <tr><td colspan="6" style="text-align:center;">Loading maintenance types...</td></tr>
+                  <tr><td colspan="7" style="text-align:center;">Loading maintenance &amp; downtime types...</td></tr>
                 </tbody>
               </table>
             </div>

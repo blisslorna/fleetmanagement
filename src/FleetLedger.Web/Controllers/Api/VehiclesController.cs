@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Enums;
@@ -245,7 +246,10 @@ public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbCon
         decimal nextServiceKm = lastService?.NextServiceMileage ?? ((Math.Floor(v.CurrentOdometerKm / 5000m) + 1m) * 5000m);
         decimal kmRemaining = nextServiceKm - v.CurrentOdometerKm;
 
-        var rems = await _dbContext.DailyRemittances.AsNoTracking().Where(r => r.VehicleId == id).ToListAsync();
+        var todayEat = BusinessTime.GetCurrentBusinessDateEat();
+        var rems = await _dbContext.DailyRemittances.AsNoTracking()
+            .Where(r => r.VehicleId == id && r.RemittanceDate <= todayEat)
+            .ToListAsync();
         int activeDays = rems.Count(r => r.Status != DailyRemittanceStatus.Exempted);
         int exemptedDays = rems.Count(r => r.Status == DailyRemittanceStatus.Exempted);
 

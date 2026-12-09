@@ -301,6 +301,9 @@
       } else if (sectionId === 'driver-details') {
         displayPanelId = 'driver-details';
         sectionId = 'drivers';
+      } else if (sectionId === 'config-vehicle-occurrences') {
+        displayPanelId = 'config-maintenance';
+        sectionId = 'config-maintenance';
       }
 
       this.activeSection = sectionId;
@@ -433,9 +436,9 @@
           'config-driver-docs': 'Driver Document Types',
           'config-shifts': 'Shift Types & Rostering Rules',
           'config-vehicle-docs': 'Vehicle Document Types',
-          'config-vehicle-occurrences': 'Vehicle Occurrence Types',
+          'config-vehicle-occurrences': 'Maintenance & Downtime Types',
           'config-expenses': 'Expense Categories',
-          'config-maintenance': 'Maintenance & Repair Types',
+          'config-maintenance': 'Maintenance & Downtime Types',
           'users': 'User Management',
           'roles': 'Roles & Permissions',
           'settings': 'System Settings',
@@ -709,9 +712,11 @@
         case 'config-shifts': this.loadLookupsTable('ShiftType', 'lookup-table-shifts'); break;
         case 'config-public-holidays': this.loadPublicHolidaysTable(); break;
         case 'config-vehicle-docs': this.loadLookupsTable('VehicleDocumentType', 'lookup-table-vehicle-docs'); break;
-        case 'config-vehicle-occurrences': this.loadLookupsTable('VehicleOccurrenceType', 'lookup-table-vehicle-occurrences'); break;
+        case 'config-vehicle-occurrences':
+        case 'config-maintenance':
+          this.loadMergedMaintenanceOccurrenceLookups();
+          break;
         case 'config-expenses': this.loadLookupsTable('ExpenseCategory', 'lookup-table-expenses'); break;
-        case 'config-maintenance': this.loadLookupsTable('MaintenanceType', 'lookup-table-maintenance'); break;
         case 'settings':
           this.loadSettings();
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -5974,14 +5979,15 @@
       try {
         const requests = [
           fetch('/api/vehicles'),
-          fetch('/api/lookups/MaintenanceType?activeOnly=true')
+          fetch('/api/lookups/MaintenanceType?activeOnly=true'),
+          fetch('/api/lookups/VehicleOccurrenceType?activeOnly=true')
         ];
         if (editRecordId) {
           requests.push(fetch(normalizedType === 'downtime'
             ? `/api/maintenance/downtime/${editRecordId}`
             : `/api/maintenance/${editRecordId}`));
         }
-        const [vehRes, typeRes, recRes] = await Promise.all(requests);
+        const [vehRes, typeRes, occRes, recRes] = await Promise.all(requests);
         const vehicles = await vehRes.json();
         this._cachedMaintenanceVehicles = vehicles || [];
         const sel = document.getElementById('maint-veh-select');
@@ -5989,11 +5995,19 @@
 
         const typeSelect = document.getElementById('maint-type');
         const repairsOptGroup = document.getElementById('maint-type-group-repairs');
+        const downtimeOptGroup = document.getElementById('maint-type-group-downtime');
         if (typeRes.ok) {
           const mTypes = await typeRes.json();
           this._cachedMaintenanceTypes = mTypes || [];
           if (mTypes && mTypes.length > 0 && repairsOptGroup) {
             repairsOptGroup.innerHTML = mTypes.map(t => `<option value="${this.escapeHtml(t.code)}">${this.escapeHtml(t.displayName)}</option>`).join('');
+          }
+        }
+        if (occRes && occRes.ok) {
+          const oTypes = await occRes.json();
+          this._cachedOccurrenceTypeLookups = oTypes || [];
+          if (oTypes && oTypes.length > 0 && downtimeOptGroup) {
+            downtimeOptGroup.innerHTML = oTypes.map(t => `<option value="downtime:${this.escapeHtml(t.code)}">${this.escapeHtml(t.displayName)}</option>`).join('');
           }
         }
 
@@ -9843,11 +9857,11 @@
           ? '<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:16px;">No public holidays configured.</td></tr>'
           : list.map(h => `
             <tr>
-              <td><code>${h.date}</code></td>
-              <td><strong>${this.escapeHtml(h.name)}</strong>${h.notes ? `<div style="font-size:0.75rem; color:var(--text-muted);">${this.escapeHtml(h.notes)}</div>` : ''}</td>
+              <td><strong>${this.escapeHtml(h.date || '')}</strong></td>
+              <td>${this.escapeHtml(h.name || '')}</td>
               <td>${h.isRecurringAnnual ? '<span class="badge badge-info">Annual</span>' : '<span class="badge badge-secondary">One-Time</span>'}</td>
-              <td style="text-align:right;">${canEditHolidays
-                ? `<div style="display:inline-flex; gap:6px; justify-content:flex-end;">
+              <td>${canEditHolidays
+                ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
                     <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.editPublicHoliday(${h.id})">Edit</button>
                     <button type="button" class="btn btn-secondary btn-sm" style="color:#EF4444;" onclick="FleetLedger.deletePublicHoliday(${h.id})">Delete</button>
                    </div>`
@@ -13297,8 +13311,101 @@
       }
     },
 
-    // 24. Dynamic Fleet Lookups Management (Driver Docs, Shifts, Vehicle Docs, Expenses, Maintenance)
+    // 24. Dynamic Fleet Lookups Management (Driver Docs, Shifts, Vehicle Docs, Expenses, Maintenance & Occurrences)
     _cachedLookups: {},
+    _maintLookupFilter: 'all',
+
+    setMaintenanceLookupFilter: function (filter) {
+      this._maintLookupFilter = filter || 'all';
+      document.querySelectorAll('#config-maint-filter-pills button[data-filter]').forEach(btn => {
+        const active = btn.getAttribute('data-filter') === this._maintLookupFilter;
+        btn.className = active ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary';
+      });
+      this._renderMergedMaintenanceOccurrenceRows();
+    },
+
+    loadMergedMaintenanceOccurrenceLookups: async function () {
+      const tbody = document.getElementById('lookup-table-maintenance');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:18px; color:var(--text-muted);">Loading maintenance &amp; downtime types...</td></tr>';
+
+      try {
+        const [mRes, oRes] = await Promise.all([
+          fetch('/api/lookups/MaintenanceType?activeOnly=false'),
+          fetch('/api/lookups/VehicleOccurrenceType?activeOnly=false')
+        ]);
+        if (!mRes.ok || !oRes.ok) throw new Error('Failed to load maintenance & downtime lookup types');
+        const [mItems, oItems] = await Promise.all([mRes.json(), oRes.json()]);
+        this._cachedLookups.MaintenanceType = mItems || [];
+        this._cachedLookups.VehicleOccurrenceType = oItems || [];
+        this._renderMergedMaintenanceOccurrenceRows();
+      } catch (err) {
+        console.error('loadMergedMaintenanceOccurrenceLookups error:', err);
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:18px; color:var(--danger);">${this.escapeHtml(err.message)}</td></tr>`;
+      }
+    },
+
+    _renderMergedMaintenanceOccurrenceRows: function () {
+      const tbody = document.getElementById('lookup-table-maintenance');
+      if (!tbody) return;
+
+      const filter = this._maintLookupFilter || 'all';
+      const maintRows = (this._cachedLookups.MaintenanceType || []).map(item => ({ ...item, _category: 'MaintenanceType' }));
+      const occRows = (this._cachedLookups.VehicleOccurrenceType || []).map(item => ({ ...item, _category: 'VehicleOccurrenceType' }));
+
+      let combined = [];
+      if (filter === 'maintenance') combined = maintRows;
+      else if (filter === 'occurrence') combined = occRows;
+      else combined = [...maintRows, ...occRows];
+
+      if (combined.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">No types configured for this filter yet. Click "+ Add" above to create one.</td></tr>';
+        return;
+      }
+
+      const canManage = this.hasAnyPermission(['fleet.manage', 'admin.settings']);
+      tbody.innerHTML = combined.map(item => {
+        const cat = item._category;
+        const isOcc = cat === 'VehicleOccurrenceType';
+        const catBadge = isOcc
+          ? '<span class="badge" style="background:rgba(245,158,11,0.14); color:#b45309; border:1px solid rgba(245,158,11,0.35);">Off-Road / Occurrence</span>'
+          : '<span class="badge" style="background:rgba(37,99,235,0.12); color:#1d4ed8; border:1px solid rgba(37,99,235,0.3);">Repair / Service</span>';
+
+        let metaDisplay = '<span style="color:var(--text-muted);">-</span>';
+        if (item.metadataJson) {
+          try {
+            const meta = JSON.parse(item.metadataJson);
+            if (isOcc && (meta.exemptTarget !== undefined || meta.vehicleStatus)) {
+              const statusTxt = meta.vehicleStatus || 'UnderMaintenance';
+              const targetTxt = meta.exemptTarget ? 'Waives Daily Target' : 'Standard Target';
+              metaDisplay = `<span class="badge">${this.escapeHtml(statusTxt)} · ${this.escapeHtml(targetTxt)}</span>`;
+            } else if (!isOcc && meta.serviceIntervalKm !== undefined) {
+              metaDisplay = Number(meta.serviceIntervalKm) > 0
+                ? `<span class="badge">${Number(meta.serviceIntervalKm).toLocaleString()} km</span>`
+                : '<span class="badge">On Demand</span>';
+            }
+          } catch { /* ignore malformed metadataJson */ }
+        }
+        const statusBadge = item.isActive
+          ? '<span class="badge badge-success">Active</span>'
+          : '<span class="badge badge-danger">Inactive</span>';
+
+        return `
+          <tr>
+            <td><strong>${this.escapeHtml(item.displayName || '')}</strong></td>
+            <td>${catBadge}</td>
+            <td><code>${this.escapeHtml(item.code || '')}</code></td>
+            <td>${this.escapeHtml(item.description || '-')}</td>
+            <td>${metaDisplay}</td>
+            <td>${statusBadge}</td>
+            <td class="actions-cell">
+              ${canManage ? `<button type="button" class="btn btn-sm btn-secondary" onclick="FleetLedger.openEditLookupModal('${cat}', ${item.id}, 'lookup-table-maintenance')">Edit</button>
+              <button type="button" class="btn btn-sm btn-secondary" onclick="FleetLedger.toggleLookupStatus('${cat}', 'lookup-table-maintenance', ${item.id})">${item.isActive ? 'Disable' : 'Enable'}</button>
+              <button type="button" class="btn btn-sm btn-danger" onclick="FleetLedger.deleteLookupItem('${cat}', 'lookup-table-maintenance', ${item.id})">Delete</button>` : '<span style="color:var(--text-muted); font-size:0.8rem;">View Only</span>'}
+            </td>
+          </tr>`;
+      }).join('');
+    },
 
     loadLookupsTable: async function (category, tbodyId) {
       const tbody = document.getElementById(tbodyId);
@@ -13513,7 +13620,11 @@
         this.closeModal('modal-lookup-item');
         this.showToast('Lookup item saved.', 'success');
         const tbodyId = this._lookupTbodyForCategory(category);
-        if (tbodyId) this.loadLookupsTable(category, tbodyId);
+        if (category === 'MaintenanceType' || category === 'VehicleOccurrenceType') {
+          this.loadMergedMaintenanceOccurrenceLookups();
+        } else if (tbodyId) {
+          this.loadLookupsTable(category, tbodyId);
+        }
       } catch (err) {
         this.showToast(err.message, 'error');
       }
@@ -13524,7 +13635,11 @@
         const res = await fetch(`/api/lookups/${id}/toggle-status`, { method: 'POST' });
         const data = await res.json();
         if (!res.ok || data.success === false) throw new Error(data.message || 'Failed to toggle status');
-        if (tbodyId) this.loadLookupsTable(category, tbodyId);
+        if (category === 'MaintenanceType' || category === 'VehicleOccurrenceType') {
+          this.loadMergedMaintenanceOccurrenceLookups();
+        } else if (tbodyId) {
+          this.loadLookupsTable(category, tbodyId);
+        }
       } catch (err) {
         this.showToast(err.message, 'error');
       }
@@ -13537,7 +13652,11 @@
         const data = await res.json();
         if (!res.ok || data.success === false) throw new Error(data.message || 'Failed to delete lookup item');
         this.showToast('Lookup item deleted.', 'success');
-        if (tbodyId) this.loadLookupsTable(category, tbodyId);
+        if (category === 'MaintenanceType' || category === 'VehicleOccurrenceType') {
+          this.loadMergedMaintenanceOccurrenceLookups();
+        } else if (tbodyId) {
+          this.loadLookupsTable(category, tbodyId);
+        }
       } catch (err) {
         this.showToast(err.message, 'error');
       }

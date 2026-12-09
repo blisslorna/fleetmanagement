@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Common;
@@ -46,7 +47,7 @@ public class VehicleService(FleetLedgerDbContext dbContext, IAuditService auditS
         }
 
         var vehicles = await query.OrderBy(v => v.RegistrationNumber).ToListAsync();
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
 
         // Fetch today's payments for all retrieved vehicles in a single query
         var vehicleIds = vehicles.Select(v => v.Id).ToList();
@@ -169,7 +170,7 @@ public class VehicleService(FleetLedgerDbContext dbContext, IAuditService auditS
 
         if (v == null) return null;
 
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         var todayFinancials = await GetDailyFinancialSummaryAsync(vehicleId, today);
 
         var monthStart = new DateTime(today.Year, today.Month, 1);
@@ -478,7 +479,7 @@ public class VehicleService(FleetLedgerDbContext dbContext, IAuditService auditS
         var overview = await GetVehicleDetailAsync(vehicleId);
         if (overview == null) return null;
 
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
 
         // Assignments
         var assignments = await _dbContext.DriverVehicleAssignments
@@ -516,7 +517,7 @@ public class VehicleService(FleetLedgerDbContext dbContext, IAuditService auditS
             .Where(a => !currentAssignments.Contains(a))
             .ToList();
 
-        // Remittances
+        // Remittances (only days reached up to today EAT — never show future unreached days as pending/shortfall)
         var remittances = await _dbContext.DailyRemittances
             .Include(r => r.Driver)
             .Include(r => r.Allocations)
@@ -525,7 +526,7 @@ public class VehicleService(FleetLedgerDbContext dbContext, IAuditService auditS
             .Include(r => r.Allocations)
                 .ThenInclude(a => a.Payment)
                     .ThenInclude(p => p.Driver)
-            .Where(r => r.VehicleId == vehicleId)
+            .Where(r => r.VehicleId == vehicleId && r.RemittanceDate <= today)
             .OrderByDescending(r => r.RemittanceDate)
             .Take(100)
             .Select(r => new VehicleRemittanceSummaryDto(
