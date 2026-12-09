@@ -282,8 +282,8 @@
               <button class="tab-btn active" onclick="FleetLedger.switchVehicleTab('overview', this)">Overview</button>
               <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('drivers', this)">Drivers &amp; Shifts</button>
               <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('remittances', this)">Daily Remittances</button>
-              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('expenses', this)">Operating Expenses</button>
-              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('maintenance', this)">Maintenance &amp; Repairs</button>
+              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('expenses', this)">Financials / Expenses</button>
+              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('maintenance', this)">Maintenance &amp; Downtime</button>
               <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('documents', this)">Statutory Documents</button>
               <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('activity', this)">Audit Trail</button>
             </div>
@@ -383,13 +383,19 @@
 
               <!-- Tab 4: Expenses -->
               <div id="vd-tab-expenses" class="tab-content">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid var(--border-color);">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px; padding-bottom:12px; border-bottom:1px solid var(--border-color);">
                   <div>
-                    <h4 style="margin:0; font-size:0.95rem; color:var(--text-primary);">Vehicle Operating Expenses</h4>
-                    <p style="margin:2px 0 0 0; font-size:0.8rem; color:var(--text-muted);">Expenses recorded here are automatically synced to Financial Management &rarr; Operating Expenses.</p>
+                    <h4 style="margin:0; font-size:0.95rem; color:var(--text-primary);">Vehicle Financials &amp; Operating Expenses</h4>
+                    <p style="margin:2px 0 0 0; font-size:0.8rem; color:var(--text-muted);">Direct vehicle expenses and linked GL 5020 maintenance costs synced with Financial Management &rarr; Expenses.</p>
                   </div>
-                  <button type="button" class="btn btn-primary" data-perm-any="financial.expense" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openExpenseModal(FleetLedger.currentVehicleDetailId)">
-                    + Record Expense
+                  <button type="button" class="btn btn-primary" data-perm-any="financial.expense" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openExpenseModal({ vehicleId: FleetLedger.currentVehicleDetailId, scope: 'Vehicle', lockVehicle: true })">
+                    + Log Expense
+                  </button>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px; padding:9px 12px; border-radius:var(--radius-sm); background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.25); font-size:0.8rem; color:var(--text-muted);">
+                  <span>Logging a repair with parts/odometer/shift impact? Use <strong>+ Log Maintenance / Downtime</strong> to update service intervals and shift exemptions automatically.</span>
+                  <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" style="padding:3px 10px; font-size:0.76rem; white-space:nowrap;" onclick="FleetLedger.openServiceDowntimeModal({ vehicleId: FleetLedger.currentVehicleDetailId, mode: 'Maintenance', lockVehicle: true })">
+                    + Log Maintenance / Downtime
                   </button>
                 </div>
                 <div class="table-responsive">
@@ -397,7 +403,7 @@
                     <thead>
                       <tr>
                         <th>Date</th>
-                        <th>Category</th>
+                        <th>Category / GL</th>
                         <th class="num">Amount</th>
                         <th>Fuel</th>
                         <th>Description</th>
@@ -409,29 +415,31 @@
                 </div>
               </div>
 
-              <!-- Tab 5: Maintenance -->
+              <!-- Tab 5: Maintenance & Downtime -->
               <div id="vd-tab-maintenance" class="tab-content">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid var(--border-color);">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px; padding-bottom:12px; border-bottom:1px solid var(--border-color);">
                   <div>
-                    <h4 style="margin:0; font-size:0.95rem; color:var(--text-primary);">Vehicle Maintenance &amp; Service Logs</h4>
-                    <p style="margin:2px 0 0 0; font-size:0.8rem; color:var(--text-muted);">Service records and linked maintenance expenses for this vehicle.</p>
+                    <h4 style="margin:0; font-size:0.95rem; color:var(--text-primary);">Vehicle Maintenance &amp; Downtime History</h4>
+                    <p style="margin:2px 0 0 0; font-size:0.8rem; color:var(--text-muted);">Combined workshop service logs (GL 5020), off-road groundings, and driver shift target adjustments.</p>
                   </div>
-                  <button type="button" class="btn btn-primary" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openUnifiedServiceModal(FleetLedger.currentVehicleDetailId)">
-                    + Log Service / Downtime
+                  <button type="button" class="btn btn-primary" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openServiceDowntimeModal({ vehicleId: FleetLedger.currentVehicleDetailId, mode: 'Maintenance', lockVehicle: true })">
+                    + Log Maintenance / Downtime
                   </button>
                 </div>
+                <div id="vd-maint-due-status" style="margin-bottom:14px;"></div>
                 <div class="table-responsive">
                   <table class="data-table mobile-cards">
                     <thead>
                       <tr>
                         <th>Date</th>
-                        <th>Type</th>
+                        <th>Type / Reason</th>
                         <th class="num">Mileage</th>
                         <th class="num">Cost</th>
-                        <th>Garage</th>
+                        <th>Garage / Details</th>
                         <th>Next Service</th>
                         <th>Shift Impact</th>
                         <th>Status</th>
+                        <th>Action</th>
                       </tr>
                     </thead>
                     <tbody id="vd-maintenance-table"></tbody>
@@ -1349,8 +1357,12 @@
           <div class="card-section">
             <div class="card-header">
               <h2 class="card-title">Operating Expenses</h2>
-              <div class="card-actions">
-                <button class="btn btn-primary" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal()">+ Record Expense</button>
+              <div class="card-actions" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <select id="expenses-vehicle-filter" class="form-control" style="width:200px;" onchange="FleetLedger.filterExpensesTable()">
+                  <option value="">All Vehicles &amp; General</option>
+                  <option value="GENERAL">Fleet General Only</option>
+                </select>
+                <button class="btn btn-primary" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal({ scope: 'General', lockVehicle: false })">+ Record Expense</button>
               </div>
             </div>
             <div class="table-responsive">
@@ -1385,7 +1397,7 @@
               </div>
             </div>
             <div>
-              <button type="button" class="btn btn-primary" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" onclick="FleetLedger.openUnifiedServiceModal()">
+              <button type="button" class="btn btn-primary" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" onclick="FleetLedger.openServiceDowntimeModal({ mode: 'Maintenance', lockVehicle: false })">
                 + Log Service / Downtime
               </button>
             </div>
@@ -1783,7 +1795,7 @@
               <div class="form-group owner-backup-only" data-owner-only="true" style="margin:0;">
                 <label class="form-label">Backup Retention (Count)</label>
                 <input type="number" id="wf-backup-retention" class="form-control" min="1" max="365">
-                <small style="color:var(--text-muted); font-size:0.75rem; display:block; margin-top:4px;">Safety snapshots before restore are always protected from rotation.</small>
+                <small style="color:var(--text-muted); font-size:0.75rem; display:block; margin-top:4px;">Oldest unprotected backups are automatically pruned after a new backup succeeds. Pre-restore safety snapshots and pinned archives are protected from auto-pruning.</small>
               </div>
               <div id="backup-encryption-settings-box" class="form-group owner-backup-only" data-owner-only="true" style="grid-column:1 / -1; margin:0; padding:14px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body);">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">

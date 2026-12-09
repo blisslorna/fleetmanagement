@@ -334,7 +334,10 @@
         <div class="modal-body">
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
             <div class="form-group">
-              <label class="form-label">Vehicle</label>
+              <label class="form-label" style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                <span>Vehicle / Scope</span>
+                <span id="exp-veh-lock-badge" class="badge badge-info" style="display:none; font-size:0.7rem;">Pre-selected</span>
+              </label>
               <select id="exp-veh-select" class="form-control">
                 <option value="">Fleet General (All Vehicles)</option>
               </select>
@@ -371,6 +374,12 @@
                 <input type="date" id="exp-new-expiry" class="form-control" style="font-size:0.84rem;">
               </div>
             </div>
+          </div>
+          <div id="exp-maint-redirect-hint" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin:10px 0 12px 0; padding:8px 10px; border-radius:6px; background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.25); font-size:0.78rem; color:var(--text-muted);">
+            <span>Logging a repair with parts/odometer/shift impact? Use <strong>+ Log Maintenance / Downtime</strong> to update service intervals and shift exemptions automatically.</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" style="padding:3px 9px; font-size:0.74rem; white-space:nowrap;" onclick="FleetLedger.switchExpenseToMaintenanceModal()">
+              Open Maintenance / Downtime
+            </button>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
             <div class="form-group">
@@ -784,7 +793,10 @@
           <!-- Shared Vehicle + Driver/Target Preview -->
           <div style="display:grid; grid-template-columns:1fr auto; gap:10px; align-items:center; padding:10px 12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body);">
             <div class="form-group" style="margin:0;">
-              <label class="form-label">Vehicle (Matatu) *</label>
+              <label class="form-label" style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                <span>Vehicle (Matatu) *</span>
+                <span id="maint-veh-lock-badge" class="badge badge-info" style="display:none; font-size:0.7rem;">Pre-selected</span>
+              </label>
               <select id="maint-veh-select" class="form-control" required onchange="FleetLedger.onMaintenanceVehicleChange()"></select>
             </div>
             <div id="maint-impact-driver-preview" style="font-size:0.78rem; color:var(--text-muted); padding-top:18px; text-align:right;">

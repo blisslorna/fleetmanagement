@@ -2762,53 +2762,89 @@
         const res = await fetch('/api/expenses');
         if (!res.ok) return;
         const list = await res.json();
-        const tbody = document.getElementById('expenses-table-body');
-        if (!tbody) return;
+        this._cachedExpensesList = Array.isArray(list) ? list : [];
 
-        if (!list || list.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">No expenses recorded yet.</td></tr>';
-          return;
+        // Populate vehicle filter dropdown in Financial Management -> Expenses
+        const vehFilter = document.getElementById('expenses-vehicle-filter');
+        if (vehFilter) {
+          const prevVal = vehFilter.value || '';
+          const seenRegs = new Map();
+          this._cachedExpensesList.forEach(e => {
+            if (e.vehicleId && e.vehicleRegistration) {
+              seenRegs.set(String(e.vehicleId), e.vehicleRegistration);
+            }
+          });
+          const options = ['<option value="">All Vehicles &amp; General</option>', '<option value="GENERAL">Fleet General Only</option>'];
+          Array.from(seenRegs.entries())
+            .sort((a, b) => a[1].localeCompare(b[1]))
+            .forEach(([vid, reg]) => options.push(`<option value="${vid}">${this.escapeHtml(reg)}</option>`));
+          vehFilter.innerHTML = options.join('');
+          if (Array.from(vehFilter.options).some(o => o.value === prevVal)) {
+            vehFilter.value = prevVal;
+          }
         }
 
-        tbody.innerHTML = list.map(e => {
-          const isActive = e.status === 'Active' || e.status === 1 || !e.status;
-          const statusBadge = isActive
-            ? `<span class="badge badge-success">Active</span>`
-            : `<span class="badge badge-secondary" title="${this.escapeHtml(e.voidReason || 'Reversed')}">Reversed</span>`;
-
-          let actions = '-';
-          const isCreditUnpaid = (e.paymentMethod || '').toLowerCase().includes('credit') && !e.isCreditSettled;
-          const canPayExpense = this.hasPermission('financial.expense');
-          const canReverseExpense = this.hasPermission('financial.void_expense');
-          if (isActive && (canPayExpense || canReverseExpense)) {
-            actions = `
-              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                ${isCreditUnpaid ? `<button type="button" class="btn btn-primary" style="padding:3px 10px; font-size:0.75rem;" onclick="FleetLedger.openSettleExpenseModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.description || '')}')" title="Pay this unpaid Credit bill">💳 Pay Bill</button>` : ''}
-                <button type="button" class="btn btn-secondary" style="padding:3px 10px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openExpenseReversalModeModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.category || '')}', '${this.escapeHtml(e.vehicleRegistration || 'Fleet General')}')" title="Guided cancel, reverse, or supplier refund">
-                  🚫 Reverse / Refund
-                </button>
-              </div>
-            `;
-          } else if (!isActive) {
-            actions = `<small style="color:var(--text-muted);">${this.escapeHtml(e.voidReason || 'Reversed')}</small>`;
-          }
-
-          return `
-            <tr>
-              <td>${e.expenseDate ? e.expenseDate.substring(0, 10) : ''}</td>
-              <td><strong>${this.escapeHtml(e.vehicleRegistration || 'Fleet General')}</strong></td>
-              <td><span class="badge badge-info">${this.escapeHtml(e.category || 'General')}</span></td>
-              <td>${this.escapeHtml(e.description || '-')}</td>
-              <td class="num"><strong>${this.fmtMoney(e.amount)}</strong></td>
-              <td>${this.escapeHtml(e.reference || e.receiptNumber || '-')}</td>
-              <td>${statusBadge}</td>
-              <td>${actions}</td>
-            </tr>
-          `;
-        }).join('');
+        this.filterExpensesTable();
       } catch (err) {
         console.error('Failed to load expenses:', err);
       }
+    },
+
+    filterExpensesTable: function () {
+      const tbody = document.getElementById('expenses-table-body');
+      if (!tbody) return;
+      const all = Array.isArray(this._cachedExpensesList) ? this._cachedExpensesList : [];
+      const filterVal = document.getElementById('expenses-vehicle-filter')?.value || '';
+      const list = all.filter(e => {
+        if (!filterVal) return true;
+        if (filterVal === 'GENERAL') return !e.vehicleId;
+        return String(e.vehicleId || '') === filterVal;
+      });
+
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">No expenses match the current filter.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map(e => {
+        const isActive = e.status === 'Active' || e.status === 1 || !e.status;
+        const statusBadge = isActive
+          ? `<span class="badge badge-success">Active</span>`
+          : `<span class="badge badge-secondary" title="${this.escapeHtml(e.voidReason || 'Reversed')}">Reversed</span>`;
+
+        const isMaintGl = (e.category === 'Repairs' || e.category === 'Maintenance' || e.maintenanceRecordId);
+        const glTag = isMaintGl ? ' <span class="badge badge-secondary" style="font-size:0.68rem;">GL 5020</span>' : '';
+
+        let actions = '-';
+        const isCreditUnpaid = (e.paymentMethod || '').toLowerCase().includes('credit') && !e.isCreditSettled;
+        const canPayExpense = this.hasPermission('financial.expense');
+        const canReverseExpense = this.hasPermission('financial.void_expense');
+        if (isActive && (canPayExpense || canReverseExpense)) {
+          actions = `
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              ${isCreditUnpaid ? `<button type="button" class="btn btn-primary" style="padding:3px 10px; font-size:0.75rem;" onclick="FleetLedger.openSettleExpenseModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.description || '')}')" title="Pay this unpaid Credit bill">💳 Pay Bill</button>` : ''}
+              <button type="button" class="btn btn-secondary" style="padding:3px 10px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openExpenseReversalModeModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.category || '')}', '${this.escapeHtml(e.vehicleRegistration || 'Fleet General')}')" title="Guided cancel, reverse, or supplier refund">
+                🚫 Reverse / Refund
+              </button>
+            </div>
+          `;
+        } else if (!isActive) {
+          actions = `<small style="color:var(--text-muted);">${this.escapeHtml(e.voidReason || 'Reversed')}</small>`;
+        }
+
+        return `
+          <tr>
+            <td>${e.expenseDate ? e.expenseDate.substring(0, 10) : ''}</td>
+            <td><strong>${this.escapeHtml(e.vehicleRegistration || 'Fleet General')}</strong></td>
+            <td><span class="badge badge-info">${this.escapeHtml(e.category || 'General')}</span>${glTag}</td>
+            <td>${this.escapeHtml(e.description || '-')}</td>
+            <td class="num"><strong>${this.fmtMoney(e.amount)}</strong></td>
+            <td>${this.escapeHtml(e.reference || e.receiptNumber || '-')}</td>
+            <td>${statusBadge}</td>
+            <td>${actions}</td>
+          </tr>
+        `;
+      }).join('');
     },
 
     // 11. Maintenance
@@ -3683,6 +3719,7 @@
             <td data-label="Type & Security">
               <span class="badge ${cat.badgeClass}">${this.escapeHtml(cat.label)}</span>
               ${encBadge}
+              ${b.isProtected ? `<span class="badge badge-success" style="margin-left:4px;" title="Excluded from automatic retention pruning">\uD83D\uDCCC ${b.isSafetySnapshot ? 'Protected' : 'Pinned'}</span>` : ''}
             </td>
             <td data-label="Actions">
               <div style="display:inline-flex; gap:6px; flex-wrap:wrap;">
@@ -3690,11 +3727,57 @@
                   ? `<a class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:5px; text-decoration:none;" href="/api/backup/download?fileName=${encodeURIComponent(b.fileName || '')}" download>⬇ Download</a>
                      <button type="button" class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; border-color:rgba(239,68,68,0.45); color:#EF4444;" data-backup-name="${safeName}" onclick="FleetLedger.restoreBackup(this.dataset.backupName)">${UI_ICONS.refresh} Restore</button>`
                   : `<span style="color:var(--text-muted); font-size:0.82rem;">Unavailable on disk</span>`}
+                ${b.isSafetySnapshot ? '' : `<button type="button" class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1;" title="${b.isPinned ? 'Unpin (allow auto-prune)' : 'Protect from auto-prune'}" data-backup-name="${safeName}" onclick="FleetLedger.toggleBackupProtection(this.dataset.backupName)">${b.isPinned ? 'Unpin' : 'Pin'}</button>`}
+                <button type="button" class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1; color:#EF4444;" data-backup-name="${safeName}" data-backup-protected="${b.isProtected ? '1' : '0'}" onclick="FleetLedger.deleteBackup(this.dataset.backupName, this.dataset.backupProtected === '1')">Delete</button>
               </div>
             </td>
           </tr>
         `;
       }).join('');
+    },
+
+    toggleBackupProtection: async function (fileName) {
+      if (!fileName) return;
+      try {
+        const res = await fetch(`/api/backups/${encodeURIComponent(fileName)}/toggle-protect`, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+          this.showToast(data.message || 'Backup protection updated.', 'success');
+          await this.loadBackupHistory();
+        } else {
+          this.showToast(data.message || `Unable to update protection (HTTP ${res.status}).`, 'error');
+        }
+      } catch (err) {
+        this.showToast('Error updating backup protection: ' + err.message, 'error');
+      }
+    },
+
+    deleteBackup: async function (fileName, isProtected) {
+      if (!fileName) return;
+      let confirmationPhrase = null;
+      if (isProtected) {
+        const typed = prompt(`'${fileName}' is protected. Type DELETE to permanently delete it:`);
+        if (typed === null) return;
+        confirmationPhrase = typed.trim();
+      } else if (!confirm(`Permanently delete backup '${fileName}'? This cannot be undone.`)) {
+        return;
+      }
+      try {
+        const res = await fetch(`/api/backups/${encodeURIComponent(fileName)}`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirmationPhrase })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+          this.showToast(data.message || 'Backup deleted.', 'success');
+          await this.loadBackupHistory();
+        } else {
+          this.showToast(data.message || `Delete failed (HTTP ${res.status}).`, 'error');
+        }
+      } catch (err) {
+        this.showToast('Error deleting backup: ' + err.message, 'error');
+      }
     },
 
     loadBackupHistory: async function () {
@@ -4203,7 +4286,8 @@
           });
           const data = await res.json().catch(() => ({}));
           if (res.ok && data.success) {
-            this.showToast(`Backup created: ${data.backup.fileName} (${data.backup.formattedSize})`, 'success');
+            const prunedNote = data.prunedCount > 0 ? ` Retention pruned ${data.prunedCount} old backup(s).` : '';
+            this.showToast(`Backup created: ${data.backup.fileName} (${data.backup.formattedSize}).${prunedNote}`, 'success');
             await this.loadBackupHistory();
           } else {
             this.showToast(data.message || `Backup failed (HTTP ${res.status}).`, 'error');
@@ -5468,8 +5552,19 @@
       }
     },
 
-    // 6. Expense Handlers
-    openExpenseModal: async function (preselectedVehicleId = null) {
+    // 6. Expense Handlers (Standardized shared launcher)
+    openExpenseModal: async function (optionsOrVehicleId = null) {
+      const opts = (optionsOrVehicleId && typeof optionsOrVehicleId === 'object')
+        ? optionsOrVehicleId
+        : {
+            vehicleId: optionsOrVehicleId ?? null,
+            scope: optionsOrVehicleId ? 'Vehicle' : 'General',
+            lockVehicle: false
+          };
+      const preselectedVehicleId = opts.vehicleId ?? null;
+      const requestedScope = opts.scope || (preselectedVehicleId ? 'Vehicle' : 'General');
+      const lockVehicle = !!opts.lockVehicle && !!preselectedVehicleId;
+
       try {
         const [vehRes, catRes] = await Promise.all([
           fetch('/api/vehicles'),
@@ -5478,7 +5573,7 @@
         const vehicles = await vehRes.json();
         const sel = document.getElementById('exp-veh-select');
         sel.innerHTML = '<option value="">Fleet General (All Vehicles)</option>' +
-          vehicles.map(v => `<option value="${v.id}">${v.registrationNumber}</option>`).join('');
+          vehicles.map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber)}</option>`).join('');
 
         const catSelect = document.getElementById('exp-category');
         if (catSelect && catRes.ok) {
@@ -5486,15 +5581,27 @@
           this._cachedExpenseCategories = categories || [];
           if (categories && categories.length > 0) {
             catSelect.innerHTML = '<option value="" disabled selected>-- Select Expense Category --</option>' +
-              categories.map(c => `<option value="${c.code}">${c.displayName}</option>`).join('');
+              categories.map(c => `<option value="${c.code}">${this.escapeHtml(c.displayName)}</option>`).join('');
           }
         }
 
         this._expensePreselectedVehicleId = preselectedVehicleId;
+        this._expenseLockedVehicleId = lockVehicle ? preselectedVehicleId : null;
         const form = document.getElementById('form-expense');
         if (form) form.reset();
-        if (preselectedVehicleId && sel) {
-          sel.value = String(preselectedVehicleId);
+
+        const lockBadge = document.getElementById('exp-veh-lock-badge');
+        if (sel) {
+          if (requestedScope === 'Vehicle' && preselectedVehicleId) {
+            sel.value = String(preselectedVehicleId);
+          } else {
+            sel.value = '';
+          }
+          sel.disabled = lockVehicle;
+          sel.style.borderColor = lockVehicle ? 'var(--color-primary)' : '';
+        }
+        if (lockBadge) {
+          lockBadge.style.display = lockVehicle ? 'inline-block' : 'none';
         }
         if (catSelect) catSelect.value = '';
         document.getElementById('exp-date').value = new Date().toISOString().substring(0, 10);
@@ -5518,6 +5625,17 @@
       } catch (err) {
         alert('Could not open expense form: ' + err.message);
       }
+    },
+
+    switchExpenseToMaintenanceModal: function () {
+      const vehVal = this._expenseLockedVehicleId || document.getElementById('exp-veh-select')?.value || this.currentVehicleDetailId || null;
+      const lockVehicle = !!this._expenseLockedVehicleId;
+      this.closeModals();
+      return this.openServiceDowntimeModal({
+        vehicleId: vehVal ? parseInt(vehVal, 10) : null,
+        mode: 'Maintenance',
+        lockVehicle
+      });
     },
 
     handleExpenseCategoryChange: function () {
@@ -5544,7 +5662,7 @@
 
     saveExpense: async function (e) {
       e.preventDefault();
-      const vehVal = document.getElementById('exp-veh-select').value;
+      const vehVal = this._expenseLockedVehicleId ? String(this._expenseLockedVehicleId) : (document.getElementById('exp-veh-select')?.value || '');
       const cat = document.getElementById('exp-category').value;
       if (!cat) {
         alert('Please select an expense category.');
@@ -5593,19 +5711,41 @@
           throw new Error(err.message || 'Failed to record expense');
         }
         this.closeModals();
+        this._expenseLockedVehicleId = null;
         this._dashboardCache = { all: null, today: null, week: null, month: null, custom: null };
-        this.loadExpenses();
+        await this.loadExpenses();
+        if (this.activeSection === 'dashboard') {
+          await this.loadDashboard();
+        }
         const vdView = document.getElementById('view-vehicle-details');
         if (this.currentVehicleDetailId && vdView && vdView.style.display !== 'none') {
-          this.viewVehicleDetails(this.currentVehicleDetailId, this.currentVehicleActiveTab || 'expenses');
+          await this.viewVehicleDetails(this.currentVehicleDetailId, this.currentVehicleActiveTab || 'expenses');
         }
       } catch (err) {
         alert(err.message);
       }
     },
 
-    // 7. Unified Maintenance & Downtime Modal Handlers
-    openUnifiedServiceModal: async function (preselectedVehicleId = null, editRecordId = null, recordType = 'maintenance') {
+    // 7. Unified Maintenance & Downtime Modal Handlers (Standardized shared launcher)
+    openServiceDowntimeModal: function (optionsOrVehicleId = null) {
+      const opts = (optionsOrVehicleId && typeof optionsOrVehicleId === 'object')
+        ? optionsOrVehicleId
+        : {
+            vehicleId: optionsOrVehicleId ?? null,
+            mode: 'Maintenance',
+            lockVehicle: false,
+            editRecordId: null
+          };
+      const mode = String(opts.mode || 'Maintenance').toLowerCase() === 'downtime' ? 'downtime' : 'maintenance';
+      return this.openUnifiedServiceModal(
+        opts.vehicleId ?? null,
+        opts.editRecordId ?? null,
+        mode,
+        !!opts.lockVehicle
+      );
+    },
+
+    openUnifiedServiceModal: async function (preselectedVehicleId = null, editRecordId = null, recordType = 'maintenance', lockVehicle = false) {
       const normalizedType = String(recordType || 'maintenance').toLowerCase() === 'downtime' ? 'downtime' : 'maintenance';
       try {
         const requests = [
@@ -5721,8 +5861,12 @@
           if (submitBtn) submitBtn.textContent = 'Save Service / Downtime';
           if (editExpNote) editExpNote.style.display = 'none';
           if (sel) {
-            sel.disabled = false;
+            const shouldLock = !!lockVehicle && !!preselectedVehicleId;
             if (preselectedVehicleId) sel.value = String(preselectedVehicleId);
+            sel.disabled = shouldLock;
+            sel.style.borderColor = shouldLock ? 'var(--color-primary)' : '';
+            const maintLockBadge = document.getElementById('maint-veh-lock-badge');
+            if (maintLockBadge) maintLockBadge.style.display = shouldLock ? 'inline-block' : 'none';
           }
           if (typeSelect) typeSelect.value = '';
           const todayStr = new Date().toISOString().substring(0, 10);
@@ -6028,11 +6172,12 @@
           this.loadVehicles(),
           this.loadActionCenter({ allowToast: false })
         ]);
+        if (this.activeSection === 'dashboard') await this.loadDashboard();
         if (this.activeSection === 'shifts') await this.loadShifts();
         if (this.activeSection === 'remittances' || this.activeSection === 'financial-hub') await this.loadRemittances();
         const vdView = document.getElementById('view-vehicle-details');
         if (this.currentVehicleDetailId && vdView && vdView.style.display !== 'none') {
-          this.viewVehicleDetails(this.currentVehicleDetailId, this.currentVehicleActiveTab || 'maintenance');
+          await this.viewVehicleDetails(this.currentVehicleDetailId, this.currentVehicleActiveTab || 'maintenance');
         }
       } catch (err) {
         this.showToast(err.message, 'error');
@@ -10554,13 +10699,17 @@
       const targetRow = window.event?.target?.closest('tr') || document.querySelector(`tr[data-vehicle-id="${id}"]`);
       if (targetRow) this.highlightTableRow(targetRow);
       try {
-        const res = await fetch(`/api/vehicles/${id}/details-comprehensive`);
+        const [res, unifiedRes] = await Promise.all([
+          fetch(`/api/vehicles/${id}/details-comprehensive`),
+          fetch(`/api/maintenance/unified?vehicleId=${encodeURIComponent(id)}`).catch(() => null)
+        ]);
         if (!res.ok) {
           const err = await res.json();
           alert(err.message || 'Could not load vehicle details');
           return;
         }
         const data = await res.json();
+        const unifiedMaintItems = (unifiedRes && unifiedRes.ok) ? await unifiedRes.json() : null;
         const v = data.overview;
 
         // Header
@@ -10753,40 +10902,106 @@
           remTbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:20px;">No remittance records found for this vehicle.</td></tr>';
         }
 
-        // Tab 4: Expenses
+        // Tab 4: Financials / Expenses
         const expTbody = document.getElementById('vd-expenses-table');
         if (data.expenses && data.expenses.length > 0) {
-          expTbody.innerHTML = data.expenses.map(e => `
+          expTbody.innerHTML = data.expenses.map(e => {
+            const isGl5020 = e.category === 'Repairs' || e.category === 'Maintenance' || !!e.maintenanceRecordId;
+            return `
             <tr>
               <td>${e.expenseDate.substring(0, 10)}</td>
-              <td><span class="badge badge-warning">${e.category}</span></td>
+              <td>
+                <span class="badge badge-warning">${this.escapeHtml(e.category)}</span>
+                ${isGl5020 ? '<span class="badge badge-secondary" style="font-size:0.68rem; margin-left:4px;">GL 5020</span>' : ''}
+              </td>
               <td class="num"><strong>${this.fmtMoney(e.amount)}</strong></td>
               <td>${e.fuelLitres ? `${e.fuelLitres} L @ ${this.fmtMoney(e.pricePerLitre)}` : '-'}</td>
-              <td>${e.description}</td>
-              <td>${e.supplier || '-'}</td>
+              <td>${this.escapeHtml(e.description || '-')}</td>
+              <td>${this.escapeHtml(e.supplier || '-')}</td>
             </tr>
-          `).join('');
+          `;
+          }).join('');
         } else {
           expTbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-muted);">No expense records recorded for this vehicle.</td></tr>';
         }
 
-        // Tab 5: Maintenance
+        // Tab 5: Maintenance & Downtime (Combined unified history + service due strip)
+        const dueBox = document.getElementById('vd-maint-due-status');
+        if (dueBox) {
+          const maintList = Array.isArray(data.maintenance) ? data.maintenance : [];
+          const latestWithNext = maintList.find(m => m.nextServiceDate || m.nextServiceMileage);
+          const activeGroundings = (Array.isArray(unifiedMaintItems) ? unifiedMaintItems : []).filter(item =>
+            (item.status === 'Active' || item.status === 'InProgress' || item.status === 'Scheduled') &&
+            (item.shiftImpactMode === 'FullShiftExempt' || item.shiftImpactMode === 'PartialShiftReducedTarget' || String(item.recordType || '').toLowerCase() === 'downtime')
+          );
+          let servicePill = '<span class="badge badge-success">Service Schedule: Up to Date</span>';
+          if (latestWithNext) {
+            const today = new Date();
+            const dueDate = latestWithNext.nextServiceDate ? new Date(latestWithNext.nextServiceDate) : null;
+            const dueKm = latestWithNext.nextServiceMileage || null;
+            const isDateOverdue = dueDate && dueDate < today;
+            const isKmOverdue = dueKm && v.currentMileage >= dueKm;
+            const dateStr = latestWithNext.nextServiceDate ? latestWithNext.nextServiceDate.substring(0, 10) : '';
+            const kmStr = dueKm ? `${this.fmtNum(dueKm)} km` : '';
+            const dueLabel = [dateStr, kmStr].filter(Boolean).join(' / ');
+            if (isDateOverdue || isKmOverdue) {
+              servicePill = `<span class="badge badge-danger">Service Overdue (${this.escapeHtml(dueLabel)})</span>`;
+            } else {
+              servicePill = `<span class="badge badge-info">Next Service Due: ${this.escapeHtml(dueLabel)}</span>`;
+            }
+          }
+          const groundingPill = (v.status === 'UnderMaintenance' || activeGroundings.length > 0)
+            ? `<span class="badge badge-warning">Vehicle Grounded / ${activeGroundings.length || 1} Active Impact(s)</span>`
+            : `<span class="badge badge-secondary">Operational (${this.escapeHtml(v.status)})</span>`;
+          dueBox.innerHTML = `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:8px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color); font-size:0.8rem;">${servicePill}${groundingPill}<span style="margin-left:auto; color:var(--text-muted);">Current Odometer: <strong>${this.fmtNum(v.currentMileage || 0)} km</strong></span></div>`;
+        }
+
         const mainTbody = document.getElementById('vd-maintenance-table');
-        if (data.maintenance && data.maintenance.length > 0) {
+        const canEditMaint = this.hasPermission('financial.maintenance') || this.hasPermission('fleet.shifts') || this.hasPermission('fleet.manage');
+        if (Array.isArray(unifiedMaintItems) && unifiedMaintItems.length > 0) {
+          mainTbody.innerHTML = unifiedMaintItems.map(item => {
+            const isDt = String(item.recordType || '').toLowerCase() === 'downtime';
+            const typeBadge = isDt
+              ? `<span class="badge badge-warning">Downtime</span>`
+              : `<span class="badge badge-info">Maintenance</span>`;
+            const dateStr = (item.date || '').substring(0, 10);
+            const endStr = item.endDate && item.endDate.substring(0, 10) !== dateStr ? ` &rarr; ${item.endDate.substring(0, 10)}` : '';
+            const costCell = item.costAmount != null && item.costAmount > 0
+              ? `<strong>${this.fmtMoney(item.costAmount)}</strong>${item.expensePosted ? ' <span class="badge badge-secondary" style="font-size:0.66rem;">GL 5020</span>' : ''}`
+              : '-';
+            const editBtn = canEditMaint
+              ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.openServiceDowntimeModal({ vehicleId: ${id}, mode: '${isDt ? 'Downtime' : 'Maintenance'}', editRecordId: ${item.id}, lockVehicle: true })">Edit</button>`
+              : '-';
+            return `
+              <tr>
+                <td>${dateStr}${endStr}</td>
+                <td>${typeBadge} <strong style="margin-left:4px;">${this.escapeHtml(item.categoryLabel || item.rawCategory || '-')}</strong></td>
+                <td class="num">${item.mileage ? `${this.fmtNum(item.mileage)} km` : '-'}</td>
+                <td class="num">${costCell}</td>
+                <td>${this.escapeHtml(item.garage || item.description || '-')}</td>
+                <td>${item.nextServiceDate ? item.nextServiceDate.substring(0, 10) : (item.nextServiceMileage ? `${this.fmtNum(item.nextServiceMileage)} km` : '-')}</td>
+                <td>${this._formatMaintenanceImpactBadge(item)}</td>
+                <td>${this._formatMaintenanceStatusBadge(item.status)}</td>
+                <td>${editBtn}</td>
+              </tr>
+            `;
+          }).join('');
+        } else if (data.maintenance && data.maintenance.length > 0) {
           mainTbody.innerHTML = data.maintenance.map(m => `
             <tr>
               <td>${m.serviceDate.substring(0, 10)}</td>
-              <td><span class="badge badge-info">${m.maintenanceType}</span></td>
+              <td><span class="badge badge-info">Maintenance</span> <strong style="margin-left:4px;">${this.escapeHtml(m.maintenanceType)}</strong></td>
               <td class="num">${this.fmtNum(m.mileage)} km</td>
               <td class="num"><strong>${this.fmtMoney(m.cost)}</strong></td>
-              <td>${m.garage || '-'}</td>
+              <td>${this.escapeHtml(m.garage || '-')}</td>
               <td>${m.nextServiceDate ? m.nextServiceDate.substring(0, 10) : '-'}</td>
               <td>${this._formatMaintenanceImpactBadge(m)}</td>
               <td>${this._formatMaintenanceStatusBadge(m.status)}</td>
+              <td>${canEditMaint ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.openServiceDowntimeModal({ vehicleId: ${id}, mode: 'Maintenance', editRecordId: ${m.id}, lockVehicle: true })">Edit</button>` : '-'}</td>
             </tr>
           `).join('');
         } else {
-          mainTbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:var(--text-muted);">No maintenance records found.</td></tr>';
+          mainTbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color:var(--text-muted);">No maintenance or downtime records found for this vehicle.</td></tr>';
         }
 
         // Tab 6: Documents
@@ -14862,10 +15077,12 @@
     }
   });
 
-  // Global Administration convenience aliases
+  // Global Administration & Shared Modal convenience aliases
   window.loadRolesMatrix = () => window.FleetLedger.loadRolesMatrix();
   window.saveRolesMatrix = () => window.FleetLedger.saveRolesMatrix();
   window.resetRolesMatrix = () => window.FleetLedger.resetRolesMatrix();
+  window.openExpenseModal = (opts) => window.FleetLedger.openExpenseModal(opts);
+  window.openServiceDowntimeModal = (opts) => window.FleetLedger.openServiceDowntimeModal(opts);
 
   // Launch on DOM ready
   document.addEventListener('DOMContentLoaded', () => {

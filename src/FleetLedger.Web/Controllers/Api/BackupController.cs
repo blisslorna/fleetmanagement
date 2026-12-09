@@ -327,6 +327,20 @@ public class BackupController(
         if (!HasBackupPermission())
             return StatusCode(403, new { success = false, message = "Only the Owner can restore server backups." });
 
+        // Reject wrong confirmation before touching any service or file system state
+        string requestedName = Path.GetFileName((request.FileName ?? request.BackupFilePath ?? string.Empty).Trim());
+        string earlyPhrase = request.ConfirmationPhrase?.Trim() ?? string.Empty;
+        bool earlyKeyword = string.Equals(earlyPhrase, "RESTORE", StringComparison.OrdinalIgnoreCase);
+        bool earlyFilename = !string.IsNullOrEmpty(requestedName) && string.Equals(earlyPhrase, requestedName, StringComparison.Ordinal);
+        if (!earlyKeyword && !earlyFilename)
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "Typed confirmation 'RESTORE' or the exact archive filename is required before restoring a live database backup."
+            });
+        }
+
         var settings = await _settingsService.GetAllSettingsAsync();
         if (!TryResolveBackupFile(settings, request.FileName, request.BackupFilePath, out string resolvedPath) ||
             !System.IO.File.Exists(resolvedPath))

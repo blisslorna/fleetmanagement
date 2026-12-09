@@ -224,6 +224,184 @@ public class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task PruneExcessBackups_RemovesOldestUnprotectedOnlyAfterNewBackup_AndKeepsSafetyAndPinned()
+    {
+        var created = new List<BackupMetadataDto>();
+        for (int i = 1; i <= 3; i++)
+        {
+            created.Add(await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+            {
+                BackupDirectory = _testDir,
+                CustomFileName = $"keep_{i}.flb",
+                BackupType = BackupType.FullManual
+            }));
+            File.SetCreationTimeUtc(created[^1].FullPath, DateTime.UtcNow.AddMinutes(-100 + i));
+        }
+
+        var safety = await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            CustomFileName = "pre_restore_old.flb",
+            BackupType = BackupType.PreRestoreSnapshot
+        });
+        File.SetCreationTimeUtc(safety.FullPath, DateTime.UtcNow.AddMinutes(-200));
+        Assert.True(safety.IsProtected);
+
+        // Pin the oldest manual archive
+        var pin = await _backupService.ToggleBackupProtectionAsync(_testDir, "keep_1.flb");
+        Assert.True(pin.Success);
+        Assert.True(pin.After);
+
+        // Retention = 3: 3 unprotected (2,3 + new) after 4th backup... keep_1 is pinned so unprotected = keep_2, keep_3, new
+        var fourth = await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            CustomFileName = "keep_4.flb",
+            BackupType = BackupType.FullManual
+        });
+        var noPrune = await _backupService.PruneExcessBackupsAsync(_testDir, 3, fourth.FileName);
+        Assert.Equal(0, noPrune.PrunedCount);
+        Assert.True(File.Exists(Path.Combine(_testDir, "keep_2.flb")));
+
+        // 5th backup => 4 unprotected (keep_2, keep_3, keep_4, keep_5); oldest unprotected keep_2 pruned
+        var fifth = await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            CustomFileName = "keep_5.flb",
+            BackupType = BackupType.FullManual
+        });
+        var prune = await _backupService.PruneExcessBackupsAsync(_testDir, 3, fifth.FileName);
+        Assert.Equal(1, prune.PrunedCount);
+        Assert.Equal("keep_2.flb", Assert.Single(prune.PrunedFileNames));
+        Assert.False(File.Exists(Path.Combine(_testDir, "keep_2.flb")));
+        Assert.True(File.Exists(Path.Combine(_testDir, "keep_1.flb")));          // pinned
+        Assert.True(File.Exists(Path.Combine(_testDir, "pre_restore_old.flb"))); // safety
+        Assert.True(File.Exists(Path.Combine(_testDir, "keep_5.flb")));          // newest
+
+        var audits = await _dbContext.AuditLogs.Where(a => a.Action == "BackupRetentionPruned").ToListAsync();
+        var audit = Assert.Single(audits);
+        Assert.Equal("keep_2.flb", audit.EntityId);
+        Assert.Equal("System Retention", audit.PerformedBy);
+        Assert.Contains("RetentionLimitExceeded", audit.MetadataJson);
+        Assert.Contains("\"BackupRetentionCount\":3", audit.MetadataJson);
+    }
+
+    [Fact]
+    public async Task PruneExcessBackups_SkipsWhenNewBackupMissing_SoFailedWriteNeverDeletesRecoveryPoints()
+    {
+        for (int i = 1; i <= 4; i++)
+        {
+            await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+            {
+                BackupDirectory = _testDir,
+                CustomFileName = $"existing_{i}.flb",
+                BackupType = BackupType.FullManual
+            });
+            await Task.Delay(20);
+        }
+
+        // Simulated failed backup: file never made it to disk
+        var result = await _backupService.PruneExcessBackupsAsync(_testDir, 1, "never_written.flb");
+        Assert.Equal(0, result.PrunedCount);
+        Assert.False(string.IsNullOrWhiteSpace(result.SkippedReason));
+        Assert.Equal(4, Directory.GetFiles(_testDir, "*.flb").Length);
+
+        // Real create failure (invalid target) must not prune either
+        await Assert.ThrowsAnyAsync<Exception>(() => _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            CustomFileName = "bad<>name?.flb",
+            BackupType = BackupType.FullManual
+        }));
+        Assert.Equal(4, Directory.GetFiles(_testDir, "*.flb").Length);
+    }
+
+    [Fact]
+    public async Task DeleteBackupArchive_BlocksSoleBackup_RequiresConfirmationWhenProtected()
+    {
+        var only = await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            CustomFileName = "only.flb",
+            BackupType = BackupType.FullManual
+        });
+
+        var sole = await _backupService.DeleteBackupArchiveAsync(_testDir, only.FileName, null);
+        Assert.False(sole.Success);
+        Assert.Equal("SoleBackup", sole.ErrorCode);
+        Assert.True(File.Exists(only.FullPath));
+
+        await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            CustomFileName = "second.flb",
+            BackupType = BackupType.FullManual
+        });
+        await _backupService.ToggleBackupProtectionAsync(_testDir, only.FileName);
+
+        var noConfirm = await _backupService.DeleteBackupArchiveAsync(_testDir, only.FileName, null);
+        Assert.False(noConfirm.Success);
+        Assert.Equal("ConfirmationRequired", noConfirm.ErrorCode);
+        Assert.True(noConfirm.WasProtected);
+
+        var confirmed = await _backupService.DeleteBackupArchiveAsync(_testDir, only.FileName, "DELETE");
+        Assert.True(confirmed.Success);
+        Assert.False(File.Exists(only.FullPath));
+
+        var safety = await _backupService.CreateBackupAsync(new CreateBackupRequestDto
+        {
+            BackupDirectory = _testDir,
+            CustomFileName = "pre_restore_x.flb",
+            BackupType = BackupType.PreRestoreSnapshot
+        });
+        var unpinSafety = await _backupService.ToggleBackupProtectionAsync(_testDir, safety.FileName);
+        Assert.False(unpinSafety.Success);
+    }
+
+    [Fact]
+    public async Task BackupController_ToggleProtectAndDelete_WriteAuditEntries_WithActorAndSize()
+    {
+        var hasher = new Pbkdf2PasswordHasher();
+        var settingsService = new SettingsService(_dbContext, hasher, _auditService, _logger);
+        await settingsService.SaveSettingsAsync(new SystemSettingsGroupDto { BackupDirectory = _testDir, BackupRetentionCount = 3 }, "Owner");
+
+        await _backupService.CreateBackupAsync(new CreateBackupRequestDto { BackupDirectory = _testDir, CustomFileName = "a.flb" });
+        var b = await _backupService.CreateBackupAsync(new CreateBackupRequestDto { BackupDirectory = _testDir, CustomFileName = "b.flb" });
+
+        var controller = new BackupController(_backupService, settingsService, _auditService);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.Name, "OwnerMain"),
+                    new Claim(ClaimTypes.NameIdentifier, "7"),
+                    new Claim(ClaimTypes.Role, "Owner")
+                ], "TestAuth"))
+            }
+        };
+
+        Assert.IsType<OkObjectResult>(await controller.ToggleProtect("b.flb"));
+        Assert.IsType<OkObjectResult>(await controller.DeleteBackup("b.flb", new DeleteBackupRequest { ConfirmationPhrase = "DELETE" }));
+        Assert.False(File.Exists(b.FullPath));
+
+        var toggled = await _dbContext.AuditLogs.SingleAsync(x => x.Action == "BackupProtectionToggled");
+        Assert.Equal("b.flb", toggled.EntityId);
+        Assert.Equal("OwnerMain", toggled.PerformedBy);
+        Assert.Equal("Unprotected", toggled.PreviousValue);
+        Assert.Equal("Protected", toggled.NewValue);
+
+        var deleted = await _dbContext.AuditLogs.SingleAsync(x => x.Action == "BackupDeleted");
+        Assert.Equal("b.flb", deleted.EntityId);
+        Assert.Equal("OwnerMain", deleted.PerformedBy);
+        Assert.Contains("\"WasProtected\":true", deleted.MetadataJson);
+        Assert.Contains("\"SizeBytes\":", deleted.MetadataJson);
+
+        Assert.Equal("Backup & Recovery", AuditService.ClassifyAudit("BackupRetentionPruned", "Backup").Category);
+    }
+
+    [Fact]
     public async Task CreateStartupBackupIfDueAsync_RespectsCooldownAndSchedule()
     {
         // 1. Disabled & DailyOnExit skip startup backup
