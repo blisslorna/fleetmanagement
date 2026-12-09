@@ -5988,14 +5988,12 @@
         sel.innerHTML = vehicles.map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber)} (Odo: ${(v.currentMileage || 0).toLocaleString()} km)</option>`).join('');
 
         const typeSelect = document.getElementById('maint-type');
-        const dtMaintTypeSelect = document.getElementById('dt-maint-type');
+        const repairsOptGroup = document.getElementById('maint-type-group-repairs');
         if (typeRes.ok) {
           const mTypes = await typeRes.json();
           this._cachedMaintenanceTypes = mTypes || [];
-          if (mTypes && mTypes.length > 0) {
-            const optsHtml = mTypes.map(t => `<option value="${this.escapeHtml(t.code)}">${this.escapeHtml(t.displayName)}</option>`).join('');
-            if (typeSelect) typeSelect.innerHTML = '<option value="" disabled selected>-- Select Service Type --</option>' + optsHtml;
-            if (dtMaintTypeSelect) dtMaintTypeSelect.innerHTML = optsHtml;
+          if (mTypes && mTypes.length > 0 && repairsOptGroup) {
+            repairsOptGroup.innerHTML = mTypes.map(t => `<option value="${this.escapeHtml(t.code)}">${this.escapeHtml(t.displayName)}</option>`).join('');
           }
         }
 
@@ -6004,49 +6002,48 @@
 
         const editRec = (editRecordId && recRes && recRes.ok) ? await recRes.json() : null;
         const idEl = document.getElementById('maint-id');
+        const recTypeEl = document.getElementById('unified-record-type');
         const titleEl = document.getElementById('maint-modal-title');
         const submitBtn = document.getElementById('maint-submit-btn');
         const editExpNote = document.getElementById('maint-edit-expense-note');
-        const modeTabs = document.getElementById('unified-mode-tabs');
 
         if (editRec) {
           const isDtEdit = normalizedType === 'downtime' && String(editRec.recordType || '').toLowerCase() === 'downtime';
-          if (modeTabs) modeTabs.style.display = isDtEdit ? 'none' : 'grid';
+          if (recTypeEl) recTypeEl.value = isDtEdit ? 'downtime' : 'maintenance';
           if (idEl) idEl.value = String(editRec.id);
           if (sel) { sel.value = String(editRec.vehicleId); sel.disabled = true; }
 
           if (isDtEdit) {
-            this.switchUnifiedModalMode('downtime');
-            if (titleEl) titleEl.textContent = `Edit Vehicle Downtime #${editRec.id} — ${editRec.vehicleRegistration}`;
-            if (submitBtn) submitBtn.textContent = 'Save Downtime Changes';
-            const dtTypeEl = document.getElementById('dt-type');
-            if (dtTypeEl) {
-              const cat = editRec.rawCategory || editRec.categoryLabel || 'Breakdown';
-              if (!Array.from(dtTypeEl.options).some(o => o.value === cat)) {
+            if (titleEl) titleEl.textContent = `Edit Service / Downtime #${editRec.id} — ${editRec.vehicleRegistration}`;
+            if (submitBtn) submitBtn.textContent = 'Save Changes';
+            if (editExpNote) editExpNote.style.display = 'none';
+            if (typeSelect) {
+              const dtVal = `downtime:${editRec.rawCategory || editRec.categoryLabel || 'Breakdown'}`;
+              if (!Array.from(typeSelect.options).some(o => o.value === dtVal)) {
                 const opt = document.createElement('option');
-                opt.value = cat;
-                opt.textContent = cat;
-                dtTypeEl.appendChild(opt);
+                opt.value = dtVal;
+                opt.textContent = editRec.categoryLabel || editRec.rawCategory || 'Downtime';
+                typeSelect.appendChild(opt);
               }
-              dtTypeEl.value = cat;
+              typeSelect.value = dtVal;
             }
-            document.getElementById('dt-status').value = editRec.status || 'Active';
-            document.getElementById('dt-start-date').value = (editRec.date || '').substring(0, 10);
-            document.getElementById('dt-end-date').value = (editRec.endDate || editRec.date || '').substring(0, 10);
-            document.getElementById('dt-reason').value = editRec.description || '';
-            document.getElementById('dt-notes').value = editRec.notes || '';
+            document.getElementById('maint-date').value = (editRec.date || '').substring(0, 10);
+            document.getElementById('maint-status').value = editRec.status === 'Resolved' ? 'Completed' : 'InProgress';
+            document.getElementById('maint-desc').value = editRec.description || '';
+            document.getElementById('maint-notes').value = editRec.notes || '';
+            document.getElementById('maint-cost').value = '0';
+            document.getElementById('maint-also-expense').checked = true;
 
             const dtImpact = editRec.shiftImpactMode === 'PartialShiftReducedTarget' ? 'PartialShiftReducedTarget' : 'FullShiftExempt';
-            document.querySelectorAll('input[name="dt-shift-impact"]').forEach(r => { r.checked = (r.value === dtImpact); });
-            document.getElementById('dt-adjusted-target').value = editRec.adjustedExpectedAmount != null ? String(editRec.adjustedExpectedAmount) : '';
-            document.getElementById('dt-attach-cost').checked = false;
-            this.onDowntimeAttachCostToggle(false);
-            this.onDowntimeShiftImpactChange(dtImpact);
+            document.querySelectorAll('input[name="maint-shift-impact"]').forEach(r => { r.checked = (r.value === dtImpact); });
+            document.getElementById('maint-impact-start').value = (editRec.date || '').substring(0, 10);
+            document.getElementById('maint-impact-end').value = (editRec.endDate || editRec.date || '').substring(0, 10);
+            document.getElementById('maint-adjusted-target').value = editRec.adjustedExpectedAmount != null ? String(editRec.adjustedExpectedAmount) : '';
             this.onMaintenanceVehicleChange(false);
+            this.onMaintenanceShiftImpactChange(dtImpact, true);
           } else {
-            this.switchUnifiedModalMode('maintenance');
-            if (titleEl) titleEl.textContent = `Edit Maintenance #${editRec.id} — ${editRec.vehicleRegistration}`;
-            if (submitBtn) submitBtn.textContent = 'Save Maintenance Changes';
+            if (titleEl) titleEl.textContent = `Edit Service / Downtime #${editRec.id} — ${editRec.vehicleRegistration}`;
+            if (submitBtn) submitBtn.textContent = 'Save Changes';
             if (editExpNote) editExpNote.style.display = editRec.expenseId ? 'block' : 'none';
             if (typeSelect) {
               const mTypeVal = editRec.maintenanceType || editRec.rawCategory || 'Other';
@@ -6079,8 +6076,8 @@
             this.onMaintenanceShiftImpactChange(impactMode, true);
           }
         } else {
-          if (modeTabs) modeTabs.style.display = 'grid';
           if (idEl) idEl.value = '';
+          if (recTypeEl) recTypeEl.value = normalizedType;
           if (titleEl) titleEl.textContent = 'Log Service / Vehicle Downtime';
           if (submitBtn) submitBtn.textContent = 'Save Service / Downtime';
           if (editExpNote) editExpNote.style.display = 'none';
@@ -6092,33 +6089,47 @@
             const maintLockBadge = document.getElementById('maint-veh-lock-badge');
             if (maintLockBadge) maintLockBadge.style.display = shouldLock ? 'inline-block' : 'none';
           }
-          if (typeSelect) typeSelect.value = '';
           const todayStr = new Date().toISOString().substring(0, 10);
           document.getElementById('maint-date').value = todayStr;
-          document.getElementById('maint-status').value = 'Completed';
+          document.getElementById('maint-cost').value = '0';
           document.getElementById('maint-also-expense').checked = true;
-          document.querySelectorAll('input[name="maint-shift-impact"]').forEach(r => { r.checked = (r.value === 'NoShiftImpact'); });
           document.getElementById('maint-impact-start').value = todayStr;
           document.getElementById('maint-impact-end').value = todayStr;
 
-          document.getElementById('dt-type').value = 'Breakdown';
-          document.getElementById('dt-status').value = 'Active';
-          document.getElementById('dt-start-date').value = todayStr;
-          document.getElementById('dt-end-date').value = todayStr;
-          document.querySelectorAll('input[name="dt-shift-impact"]').forEach(r => { r.checked = (r.value === 'FullShiftExempt'); });
-          document.getElementById('dt-attach-cost').checked = false;
-          document.getElementById('dt-also-expense').checked = true;
+          if (normalizedType === 'downtime') {
+            if (typeSelect) typeSelect.value = 'downtime:Breakdown';
+            document.getElementById('maint-status').value = 'InProgress';
+            document.querySelectorAll('input[name="maint-shift-impact"]').forEach(r => { r.checked = (r.value === 'FullShiftExempt'); });
+            this.onMaintenanceShiftImpactChange('FullShiftExempt', true);
+          } else {
+            if (typeSelect) typeSelect.value = '';
+            document.getElementById('maint-status').value = 'Completed';
+            document.querySelectorAll('input[name="maint-shift-impact"]').forEach(r => { r.checked = (r.value === 'NoShiftImpact'); });
+            this.onMaintenanceShiftImpactChange('NoShiftImpact', true);
+          }
 
-          this.switchUnifiedModalMode(normalizedType);
           this.onMaintenanceVehicleChange(true);
-          this.onMaintenanceShiftImpactChange('NoShiftImpact', true);
-          this.onDowntimeShiftImpactChange('FullShiftExempt');
-          this.onDowntimeAttachCostToggle(false);
         }
 
         this.openModal('modal-maintenance');
       } catch (err) {
         this.showToast('Could not open service / downtime form: ' + err.message, 'error');
+      }
+    },
+
+    onUnifiedEventTypeChange: function () {
+      const val = document.getElementById('maint-type')?.value || '';
+      const isDowntime = val.startsWith('downtime:');
+      const recTypeEl = document.getElementById('unified-record-type');
+      if (recTypeEl) recTypeEl.value = isDowntime ? 'downtime' : 'maintenance';
+
+      const isCreating = !document.getElementById('maint-id')?.value;
+      if (isCreating && isDowntime) {
+        const curImpact = document.querySelector('input[name="maint-shift-impact"]:checked')?.value || 'NoShiftImpact';
+        if (curImpact === 'NoShiftImpact') {
+          document.querySelectorAll('input[name="maint-shift-impact"]').forEach(r => { r.checked = (r.value === 'FullShiftExempt'); });
+          this.onMaintenanceShiftImpactChange('FullShiftExempt', false);
+        }
       }
     },
 
@@ -6225,7 +6236,6 @@
     },
 
     onMaintenanceShiftImpactChange: function (mode, skipStatusAutoAdjust = false) {
-      const isMaintMode = (document.getElementById('unified-record-type')?.value || 'maintenance') === 'maintenance';
       const datesWrap = document.getElementById('maint-impact-dates-wrap');
       const adjWrap = document.getElementById('maint-adjusted-target-wrap');
       const sEl = document.getElementById('maint-impact-start');
@@ -6236,9 +6246,9 @@
 
       if (datesWrap) datesWrap.style.display = showDates ? 'grid' : 'none';
       if (adjWrap) adjWrap.style.display = showAdj ? 'block' : 'none';
-      if (sEl) sEl.required = isMaintMode && showDates;
-      if (eEl) eEl.required = isMaintMode && showDates;
-      if (adjEl) adjEl.required = isMaintMode && showAdj;
+      if (sEl) sEl.required = showDates;
+      if (eEl) eEl.required = showDates;
+      if (adjEl) adjEl.required = showAdj;
       if (showDates) this.syncMaintenanceDefaultImpactDates();
 
       const isCreating = !document.getElementById('maint-id')?.value;
@@ -6261,51 +6271,63 @@
 
     saveUnifiedServiceDowntime: async function (e) {
       e.preventDefault();
-      const recordType = (document.getElementById('unified-record-type')?.value || 'maintenance').toLowerCase();
+      const rawType = document.getElementById('maint-type')?.value || '';
+      if (!rawType) {
+        this.showToast('Please select a repair or downtime type.', 'warning');
+        document.getElementById('maint-type')?.focus();
+        return;
+      }
+      const isDowntimeEvent = rawType.startsWith('downtime:');
       const editIdRaw = document.getElementById('maint-id')?.value?.trim();
       const editId = editIdRaw ? parseInt(editIdRaw, 10) : null;
       const vehId = parseInt(document.getElementById('maint-veh-select').value, 10);
 
+      const date = document.getElementById('maint-date').value;
+      const mileageRaw = document.getElementById('maint-mileage')?.value;
+      const mileage = mileageRaw !== '' && mileageRaw != null ? (parseInt(mileageRaw, 10) || 0) : 0;
+      const cost = parseFloat(document.getElementById('maint-cost')?.value || '0') || 0;
+      const garage = document.getElementById('maint-garage')?.value?.trim() || (isDowntimeEvent ? null : 'In-House / Roadside');
+      const rawDesc = document.getElementById('maint-desc')?.value?.trim() || '';
+      const alsoExpense = !!document.getElementById('maint-also-expense')?.checked && cost > 0;
+      const status = document.getElementById('maint-status')?.value || 'Completed';
+      const invoiceNumber = document.getElementById('maint-invoice')?.value?.trim() || null;
+      const nextServiceDateRaw = document.getElementById('maint-next-date')?.value?.trim() || null;
+      const nextServiceMileageRaw = document.getElementById('maint-next-mileage')?.value?.trim() || null;
+      const notes = document.getElementById('maint-notes')?.value?.trim() || null;
+      const shiftImpactMode = document.querySelector('input[name="maint-shift-impact"]:checked')?.value || 'NoShiftImpact';
+      const impactStartDate = shiftImpactMode !== 'NoShiftImpact' ? (document.getElementById('maint-impact-start')?.value || date) : null;
+      const impactEndDate = shiftImpactMode !== 'NoShiftImpact' ? (document.getElementById('maint-impact-end')?.value || impactStartDate) : null;
+      const adjustedExpectedAmount = shiftImpactMode === 'PartialShiftReducedTarget'
+        ? parseFloat(document.getElementById('maint-adjusted-target')?.value || '0')
+        : null;
+
       try {
-        if (recordType === 'downtime') {
-          const downtimeType = document.getElementById('dt-type')?.value || 'Breakdown';
-          const dtStatus = document.getElementById('dt-status')?.value || 'Active';
-          const startDate = document.getElementById('dt-start-date')?.value;
-          const endDate = document.getElementById('dt-end-date')?.value || startDate;
-          const reason = document.getElementById('dt-reason')?.value?.trim() || '';
-          const notes = document.getElementById('dt-notes')?.value?.trim() || null;
-          const shiftImpactMode = document.querySelector('input[name="dt-shift-impact"]:checked')?.value || 'FullShiftExempt';
-          const adjustedExpectedAmount = shiftImpactMode === 'PartialShiftReducedTarget'
-            ? parseFloat(document.getElementById('dt-adjusted-target')?.value || '0')
-            : null;
-          const attachCost = !!document.getElementById('dt-attach-cost')?.checked;
-          const dtMaintType = document.getElementById('dt-maint-type')?.value || 'Other';
-          const standardMaintEnums = ['EngineService', 'OilChange', 'BrakeService', 'Tyres', 'Electrical', 'BodyWork', 'Suspension', 'Other'];
-          const cost = attachCost ? parseFloat(document.getElementById('dt-cost')?.value || '0') : null;
-          const mileageRaw = document.getElementById('dt-mileage')?.value;
-          const mileage = attachCost && mileageRaw !== '' ? parseInt(mileageRaw, 10) : null;
-          const garage = attachCost ? (document.getElementById('dt-garage')?.value?.trim() || null) : null;
-          const invoiceNumber = attachCost ? (document.getElementById('dt-invoice')?.value?.trim() || null) : null;
-          const alsoRecordExpense = attachCost && !!document.getElementById('dt-also-expense')?.checked;
+        if (isDowntimeEvent) {
+          const downtimeType = rawType.substring('downtime:'.length) || 'Breakdown';
+          const dtStatus = status === 'Completed' ? 'Resolved' : 'Active';
+          const startDate = impactStartDate || date;
+          const endDate = impactEndDate || startDate;
+          const dtShiftImpact = shiftImpactMode === 'PartialShiftReducedTarget' ? 'PartialShiftReducedTarget' : 'FullShiftExempt';
+          const attachCost = cost > 0;
 
           const dtPayload = {
             id: editId || undefined,
             vehicleId: vehId,
             downtimeType,
-            reason,
+            reason: rawDesc || downtimeType,
             startDate: new Date(startDate).toISOString(),
             endDate: endDate ? new Date(endDate).toISOString() : null,
-            shiftImpactMode,
+            shiftImpactMode: dtShiftImpact,
             adjustedExpectedAmount,
             notes,
             status: dtStatus,
             alsoLogMaintenanceCost: attachCost,
-            maintenanceType: attachCost ? (standardMaintEnums.includes(dtMaintType) ? dtMaintType : 'Other') : null,
-            cost,
-            mileage,
-            garage,
-            invoiceNumber,
-            alsoRecordExpense
+            maintenanceType: attachCost ? 'Other' : null,
+            cost: attachCost ? cost : null,
+            mileage: attachCost ? mileage : null,
+            garage: attachCost ? garage : null,
+            invoiceNumber: attachCost ? invoiceNumber : null,
+            alsoRecordExpense: alsoExpense
           };
 
           const url = editId ? `/api/maintenance/downtime/${editId}` : '/api/maintenance/downtime';
@@ -6316,41 +6338,19 @@
           });
           await this._parseApiResponseSafe(res, editId ? 'Failed to update downtime' : 'Failed to log downtime');
           this.showToast(
-            editId ? 'Downtime Updated' : 'Downtime Logged',
+            editId ? 'Service / Downtime Updated' : 'Downtime Logged',
             attachCost
-              ? 'Downtime linked to Maintenance & GL 5020 expense cleanly.'
-              : `${downtimeType} recorded (${shiftImpactMode}).`,
+              ? `${downtimeType} linked to Maintenance & GL 5020 expense cleanly.`
+              : `${downtimeType} recorded (${dtShiftImpact}).`,
             'success'
           );
         } else {
-          const type = document.getElementById('maint-type').value;
-          if (!type) {
-            this.showToast('Please select a service type.', 'warning');
-            document.getElementById('maint-type')?.focus();
-            return;
-          }
+          const type = rawType;
           const matchedType = (this._cachedMaintenanceTypes || []).find(t => t.code === type);
           const typeDisplayName = matchedType?.displayName || type;
-          const date = document.getElementById('maint-date').value;
-          const mileage = parseInt(document.getElementById('maint-mileage').value, 10);
-          const cost = parseFloat(document.getElementById('maint-cost').value || '0');
-          const garage = document.getElementById('maint-garage').value.trim();
-          const rawDesc = document.getElementById('maint-desc').value.trim();
           const standardMaintEnums = ['EngineService', 'OilChange', 'BrakeService', 'Tyres', 'Electrical', 'BodyWork', 'Suspension', 'Other'];
           const isCustomMaint = !standardMaintEnums.includes(type);
           const desc = (isCustomMaint && !rawDesc.startsWith(`[${typeDisplayName}]`)) ? `[${typeDisplayName}] ${rawDesc}` : rawDesc;
-          const alsoExpense = document.getElementById('maint-also-expense').checked;
-          const status = document.getElementById('maint-status')?.value || 'Completed';
-          const invoiceNumber = document.getElementById('maint-invoice')?.value?.trim() || null;
-          const nextServiceDateRaw = document.getElementById('maint-next-date')?.value?.trim() || null;
-          const nextServiceMileageRaw = document.getElementById('maint-next-mileage')?.value?.trim() || null;
-          const notes = document.getElementById('maint-notes')?.value?.trim() || null;
-          const shiftImpactMode = document.querySelector('input[name="maint-shift-impact"]:checked')?.value || 'NoShiftImpact';
-          const impactStartDate = shiftImpactMode !== 'NoShiftImpact' ? (document.getElementById('maint-impact-start')?.value || date) : null;
-          const impactEndDate = shiftImpactMode !== 'NoShiftImpact' ? (document.getElementById('maint-impact-end')?.value || impactStartDate) : null;
-          const adjustedExpectedAmount = shiftImpactMode === 'PartialShiftReducedTarget'
-            ? parseFloat(document.getElementById('maint-adjusted-target')?.value || '0')
-            : null;
 
           const payload = {
             id: editId || undefined,

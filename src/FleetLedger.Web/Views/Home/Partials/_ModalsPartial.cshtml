@@ -832,16 +832,6 @@
         <input type="hidden" id="maint-id" value="">
         <input type="hidden" id="unified-record-type" value="maintenance">
         <div class="modal-body" style="overflow-y:auto; display:grid; gap:14px;">
-          <!-- Top Mode Selector -->
-          <div id="unified-mode-tabs" style="display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:4px; background:var(--bg-body); border:1px solid var(--border-color); border-radius:10px;">
-            <button type="button" id="tab-mode-maintenance" class="btn btn-primary btn-sm" style="padding:9px 12px; font-weight:700; border-radius:8px;" onclick="FleetLedger.switchUnifiedModalMode('maintenance')">
-              🔧 Repair / Servicing
-            </button>
-            <button type="button" id="tab-mode-downtime" class="btn btn-secondary btn-sm" style="padding:9px 12px; font-weight:700; border-radius:8px;" onclick="FleetLedger.switchUnifiedModalMode('downtime')">
-              ⚠️ Off-Road / Downtime
-            </button>
-          </div>
-
           <!-- Shared Vehicle + Driver/Target Preview -->
           <div style="display:grid; grid-template-columns:1fr auto; gap:10px; align-items:center; padding:10px 12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body);">
             <div class="form-group" style="margin:0;">
@@ -856,16 +846,15 @@
             </div>
           </div>
 
-          <!-- MODE A: MAINTENANCE & REPAIR -->
-          <div id="panel-mode-maintenance" style="display:grid; gap:14px;">
-            <!-- Section 1: Service & Type -->
-            <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body); display:grid; gap:10px;">
-              <strong style="font-size:0.86rem; color:var(--text-primary); text-transform:uppercase; letter-spacing:0.03em;">1. Service &amp; Maintenance Type</strong>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Maintenance Type *</label>
-                  <select id="maint-type" class="form-control" required>
-                    <option value="" disabled selected>-- Select Service Type --</option>
+          <!-- Section 1: Event / Service Type & Details -->
+          <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body); display:grid; gap:10px;">
+            <strong style="font-size:0.86rem; color:var(--text-primary); text-transform:uppercase; letter-spacing:0.03em;">1. Service / Downtime Details</strong>
+            <div style="display:grid; grid-template-columns:1.2fr 0.9fr 0.9fr; gap:10px;">
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Type / Reason *</label>
+                <select id="maint-type" class="form-control" required onchange="FleetLedger.onUnifiedEventTypeChange()">
+                  <option value="" disabled selected>-- Select Repair or Downtime Reason --</option>
+                  <optgroup label="Repairs &amp; Servicing" id="maint-type-group-repairs">
                     <option value="EngineService">Engine Service</option>
                     <option value="OilChange">Engine Oil &amp; Filter</option>
                     <option value="BrakeService">Brake Service</option>
@@ -873,225 +862,122 @@
                     <option value="Electrical">Electrical &amp; Alternator</option>
                     <option value="BodyWork">Body Work</option>
                     <option value="Suspension">Suspension &amp; Shocks</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Service Date *</label>
-                  <input type="date" id="maint-date" class="form-control" required onchange="FleetLedger.syncMaintenanceDefaultImpactDates()">
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Odometer Reading (km) *</label>
-                  <input type="number" id="maint-mileage" class="form-control" required min="0">
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Garage / Workshop *</label>
-                  <input type="text" id="maint-garage" class="form-control" required placeholder="e.g. AutoCare Workshop">
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Status *</label>
-                  <select id="maint-status" class="form-control" required>
-                    <option value="Completed">Completed</option>
-                    <option value="InProgress">In Progress</option>
-                    <option value="Scheduled">Scheduled</option>
-                  </select>
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Invoice #</label>
-                  <input type="text" id="maint-invoice" class="form-control" maxlength="50" placeholder="Optional invoice ref">
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Next Service Date</label>
-                  <input type="date" id="maint-next-date" class="form-control">
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Next Service (km)</label>
-                  <input type="number" id="maint-next-mileage" class="form-control" min="0">
-                </div>
+                    <option value="Other">Other Repair / Service</option>
+                  </optgroup>
+                  <optgroup label="Off-Road / Downtime Events" id="maint-type-group-downtime">
+                    <option value="downtime:Breakdown">Breakdown (Off-Road)</option>
+                    <option value="downtime:Impound">Impound / Hold</option>
+                    <option value="downtime:Inspection">NTSA / Statutory Inspection</option>
+                    <option value="downtime:Accident">Accident / Collision</option>
+                    <option value="downtime:Route Stop">Route Stop / Operational Hold</option>
+                    <option value="downtime:Other">Other Downtime</option>
+                  </optgroup>
+                </select>
               </div>
               <div class="form-group" style="margin:0;">
-                <label class="form-label">Work Done &amp; Parts Replaced *</label>
-                <textarea id="maint-desc" class="form-control" rows="2" required placeholder="Details of parts replaced, labour done..."></textarea>
+                <label class="form-label">Date *</label>
+                <input type="date" id="maint-date" class="form-control" required onchange="FleetLedger.syncMaintenanceDefaultImpactDates()">
               </div>
               <div class="form-group" style="margin:0;">
-                <label class="form-label">Notes</label>
-                <input type="text" id="maint-notes" class="form-control" maxlength="500" placeholder="Optional technician or internal notes">
+                <label class="form-label">Status *</label>
+                <select id="maint-status" class="form-control" required>
+                  <option value="Completed">Completed / Resolved</option>
+                  <option value="InProgress">In Progress / Active</option>
+                  <option value="Scheduled">Scheduled</option>
+                </select>
               </div>
             </div>
-
-            <!-- Section 2: Cost & Accounting -->
-            <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body); display:grid; gap:10px;">
-              <strong style="font-size:0.86rem; color:var(--text-primary); text-transform:uppercase; letter-spacing:0.03em;">2. Cost &amp; Ledger Posting (GL 5020)</strong>
-              <div style="display:grid; grid-template-columns:220px 1fr; gap:12px; align-items:center;">
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Total Cost (KES) *</label>
-                  <input type="number" id="maint-cost" class="form-control" required min="0" step="50" value="0">
-                </div>
-                <div style="display:flex; flex-direction:column; gap:4px; padding-top:16px;">
-                  <label for="maint-also-expense" style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:0.85rem; margin:0;">
-                    <input type="checkbox" id="maint-also-expense" checked style="width:17px; height:17px;">
-                    <span>Also record as operating expense in P&amp;L ledger (GL 5020)</span>
-                  </label>
-                  <div id="maint-edit-expense-note" style="display:none; font-size:0.75rem; color:#D97706;">
-                    Editing Cost or Service Date will automatically void and repost the linked GL 5020 ledger expense.
-                  </div>
-                </div>
-              </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Description / Work Done / Incident Reason *</label>
+              <textarea id="maint-desc" class="form-control" rows="2" required placeholder="Details of repair work, parts replaced, or off-road incident reason..."></textarea>
             </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Notes</label>
+              <input type="text" id="maint-notes" class="form-control" maxlength="500" placeholder="Optional technician or operational notes">
+            </div>
+          </div>
 
-            <!-- Section 3: Driver Shift & Target Impact -->
-            <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body); display:grid; gap:10px;">
-              <strong style="font-size:0.86rem; color:var(--text-primary); text-transform:uppercase; letter-spacing:0.03em;">3. Driver Shift &amp; Daily Target Impact</strong>
-              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:8px;">
-                <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--border-color); border-radius:8px; cursor:pointer; background:var(--bg-card);">
-                  <input type="radio" name="maint-shift-impact" value="NoShiftImpact" checked onchange="FleetLedger.onMaintenanceShiftImpactChange(this.value)" style="margin-top:3px;">
-                  <div>
-                    <div style="font-weight:700; font-size:0.83rem;">No Shift Impact</div>
-                    <div style="font-size:0.72rem; color:var(--text-muted);">Keep normal target &amp; Active status</div>
-                  </div>
-                </label>
-                <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--border-color); border-radius:8px; cursor:pointer; background:var(--bg-card);">
-                  <input type="radio" name="maint-shift-impact" value="FullShiftExempt" onchange="FleetLedger.onMaintenanceShiftImpactChange(this.value)" style="margin-top:3px;">
-                  <div>
-                    <div style="font-weight:700; font-size:0.83rem;">Full Shift Exempt (KES 0 Target + Ground Vehicle)</div>
-                    <div style="font-size:0.72rem; color:var(--text-muted);">Creates linked downtime &amp; UnderMaintenance</div>
-                  </div>
-                </label>
-                <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--border-color); border-radius:8px; cursor:pointer; background:var(--bg-card);">
-                  <input type="radio" name="maint-shift-impact" value="PartialShiftReducedTarget" onchange="FleetLedger.onMaintenanceShiftImpactChange(this.value)" style="margin-top:3px;">
-                  <div>
-                    <div style="font-weight:700; font-size:0.83rem;">Partial Shift / Reduced Target</div>
-                    <div style="font-size:0.72rem; color:var(--text-muted);">Custom daily KES target; no false arrears</div>
-                  </div>
-                </label>
+          <!-- Section 2: Unified Driver Shift & Daily Target Impact -->
+          <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body); display:grid; gap:10px;">
+            <strong style="font-size:0.86rem; color:var(--text-primary); text-transform:uppercase; letter-spacing:0.03em;">2. Driver Shift &amp; Daily Target Impact</strong>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:8px;">
+              <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--border-color); border-radius:8px; cursor:pointer; background:var(--bg-card);">
+                <input type="radio" name="maint-shift-impact" value="NoShiftImpact" checked onchange="FleetLedger.onMaintenanceShiftImpactChange(this.value)" style="margin-top:3px;">
+                <div>
+                  <div style="font-weight:700; font-size:0.83rem;">No Shift Impact</div>
+                  <div style="font-size:0.72rem; color:var(--text-muted);">Keep normal target &amp; Active status</div>
+                </div>
+              </label>
+              <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--border-color); border-radius:8px; cursor:pointer; background:var(--bg-card);">
+                <input type="radio" name="maint-shift-impact" value="FullShiftExempt" onchange="FleetLedger.onMaintenanceShiftImpactChange(this.value)" style="margin-top:3px;">
+                <div>
+                  <div style="font-weight:700; font-size:0.83rem;">Full Shift Exempt (KES 0 + Ground)</div>
+                  <div style="font-size:0.72rem; color:var(--text-muted);">Grounds vehicle &amp; marks shift VehicleOffRoad</div>
+                </div>
+              </label>
+              <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--border-color); border-radius:8px; cursor:pointer; background:var(--bg-card);">
+                <input type="radio" name="maint-shift-impact" value="PartialShiftReducedTarget" onchange="FleetLedger.onMaintenanceShiftImpactChange(this.value)" style="margin-top:3px;">
+                <div>
+                  <div style="font-weight:700; font-size:0.83rem;">Partial Shift / Reduced Target</div>
+                  <div style="font-size:0.72rem; color:var(--text-muted);">Custom daily KES target; no false arrears</div>
+                </div>
+              </label>
+            </div>
+            <div id="maint-impact-dates-wrap" style="display:none; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; padding-top:4px;">
+              <div>
+                <label class="form-label">Impact Start Date *</label>
+                <input type="date" id="maint-impact-start" class="form-control">
               </div>
-              <div id="maint-impact-dates-wrap" style="display:none; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; padding-top:4px;">
-                <div>
-                  <label class="form-label">Impact Start Date *</label>
-                  <input type="date" id="maint-impact-start" class="form-control">
-                </div>
-                <div>
-                  <label class="form-label">Impact End Date *</label>
-                  <input type="date" id="maint-impact-end" class="form-control">
-                </div>
-                <div id="maint-adjusted-target-wrap" style="display:none;">
-                  <label class="form-label">Adjusted Daily Target (KES) *</label>
-                  <input type="number" id="maint-adjusted-target" class="form-control" min="0" step="100" placeholder="e.g. 5000">
-                  <div id="maint-std-target-hint" style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">Standard Target: KES 0</div>
-                </div>
+              <div>
+                <label class="form-label">Impact End Date *</label>
+                <input type="date" id="maint-impact-end" class="form-control">
+              </div>
+              <div id="maint-adjusted-target-wrap" style="display:none;">
+                <label class="form-label">Adjusted Daily Target (KES) *</label>
+                <input type="number" id="maint-adjusted-target" class="form-control" min="0" step="100" placeholder="e.g. 5000">
+                <div id="maint-std-target-hint" style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">Standard Target: KES 0</div>
               </div>
             </div>
           </div>
 
-          <!-- MODE B: VEHICLE DOWNTIME (OFF-ROAD / INCIDENT) -->
-          <div id="panel-mode-downtime" style="display:none; gap:14px;">
-            <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body); display:grid; gap:10px;">
-              <strong style="font-size:0.86rem; color:var(--text-primary); text-transform:uppercase; letter-spacing:0.03em;">1. Downtime Details</strong>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Downtime Reason *</label>
-                  <select id="dt-type" class="form-control">
-                    <option value="Breakdown">Breakdown</option>
-                    <option value="Impound">Impound</option>
-                    <option value="Inspection">Inspection</option>
-                    <option value="Accident">Accident</option>
-                    <option value="Route Stop">Route Stop</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Status *</label>
-                  <select id="dt-status" class="form-control">
-                    <option value="Active">Active (Off-Road)</option>
-                    <option value="Resolved">Resolved (Returned)</option>
-                  </select>
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Start Date *</label>
-                  <input type="date" id="dt-start-date" class="form-control">
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">End Date (Optional)</label>
-                  <input type="date" id="dt-end-date" class="form-control">
-                </div>
-              </div>
+          <!-- Section 3: Cost, Ledger (GL 5020) & Workshop Details -->
+          <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body); display:grid; gap:10px;">
+            <strong style="font-size:0.86rem; color:var(--text-primary); text-transform:uppercase; letter-spacing:0.03em;">3. Repair Cost (GL 5020) &amp; Workshop Details <span style="font-weight:400; text-transform:none; color:var(--text-muted); font-size:0.78rem;">(Optional if KES 0 off-road event)</span></strong>
+            <div style="display:grid; grid-template-columns:200px 1fr; gap:12px; align-items:center;">
               <div class="form-group" style="margin:0;">
-                <label class="form-label">Incident Description / Reason *</label>
-                <input type="text" id="dt-reason" class="form-control" placeholder="e.g. Roadside starter failure on Thika Rd, or NTSA clearance hold">
+                <label class="form-label">Repair Cost (KES)</label>
+                <input type="number" id="maint-cost" class="form-control" min="0" step="50" value="0">
               </div>
-              <div class="form-group" style="margin:0;">
-                <label class="form-label">Notes</label>
-                <input type="text" id="dt-notes" class="form-control" maxlength="500" placeholder="Optional operational notes">
+              <div style="display:flex; flex-direction:column; gap:4px; padding-top:16px;">
+                <label for="maint-also-expense" style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:0.85rem; margin:0;">
+                  <input type="checkbox" id="maint-also-expense" checked style="width:17px; height:17px;">
+                  <span>Also record as operating expense in P&amp;L ledger (GL 5020) when Cost &gt; 0</span>
+                </label>
+                <div id="maint-edit-expense-note" style="display:none; font-size:0.75rem; color:#D97706;">
+                  Editing Cost or Date will automatically void and repost the linked GL 5020 ledger expense.
+                </div>
               </div>
             </div>
-
-            <!-- Downtime Shift Impact -->
-            <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body); display:grid; gap:10px;">
-              <strong style="font-size:0.86rem; color:var(--text-primary); text-transform:uppercase; letter-spacing:0.03em;">2. Driver Shift &amp; Target Impact</strong>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-                <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--border-color); border-radius:8px; cursor:pointer; background:var(--bg-card);">
-                  <input type="radio" name="dt-shift-impact" value="FullShiftExempt" checked onchange="FleetLedger.onDowntimeShiftImpactChange(this.value)" style="margin-top:3px;">
-                  <div>
-                    <div style="font-weight:700; font-size:0.83rem;">Full Shift Exempt (KES 0 Target)</div>
-                    <div style="font-size:0.72rem; color:var(--text-muted);">VehicleOffRoad; suspends/grounds vehicle today</div>
-                  </div>
-                </label>
-                <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--border-color); border-radius:8px; cursor:pointer; background:var(--bg-card);">
-                  <input type="radio" name="dt-shift-impact" value="PartialShiftReducedTarget" onchange="FleetLedger.onDowntimeShiftImpactChange(this.value)" style="margin-top:3px;">
-                  <div>
-                    <div style="font-weight:700; font-size:0.83rem;">Partial Shift / Reduced Target</div>
-                    <div style="font-size:0.72rem; color:var(--text-muted);">Custom daily KES target for operating portion</div>
-                  </div>
-                </label>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px;">
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Odometer (km)</label>
+                <input type="number" id="maint-mileage" class="form-control" min="0">
               </div>
-              <div id="dt-adjusted-target-wrap" style="display:none; max-width:260px;">
-                <label class="form-label">Adjusted Daily Target (KES) *</label>
-                <input type="number" id="dt-adjusted-target" class="form-control" min="0" step="100" placeholder="e.g. 5000">
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Garage / Workshop</label>
+                <input type="text" id="maint-garage" class="form-control" placeholder="e.g. AutoCare Workshop">
               </div>
-            </div>
-
-            <!-- Optional Repair Cost Link -->
-            <div style="padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body); display:grid; gap:10px;">
-              <label for="dt-attach-cost" style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:700; font-size:0.86rem; margin:0;">
-                <input type="checkbox" id="dt-attach-cost" onchange="FleetLedger.onDowntimeAttachCostToggle(this.checked)" style="width:17px; height:17px;">
-                <span>3. Attach repair cost &amp; GL 5020 expense (converts cleanly into linked Maintenance record)</span>
-              </label>
-              <div id="dt-cost-fields" style="display:none; grid-template-columns:1fr 1fr; gap:10px; padding-top:8px; border-top:1px solid var(--border-color);">
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Maintenance Type</label>
-                  <select id="dt-maint-type" class="form-control">
-                    <option value="EngineService">Engine Service</option>
-                    <option value="OilChange">Engine Oil &amp; Filter</option>
-                    <option value="BrakeService">Brake Service</option>
-                    <option value="Tyres">Tyres &amp; Alignment</option>
-                    <option value="Electrical">Electrical &amp; Alternator</option>
-                    <option value="BodyWork">Body Work</option>
-                    <option value="Suspension">Suspension &amp; Shocks</option>
-                    <option value="Other" selected>Other</option>
-                  </select>
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Repair Cost (KES) *</label>
-                  <input type="number" id="dt-cost" class="form-control" min="0" step="50" value="0">
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Odometer Reading (km)</label>
-                  <input type="number" id="dt-mileage" class="form-control" min="0">
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Garage / Workshop</label>
-                  <input type="text" id="dt-garage" class="form-control" placeholder="e.g. Roadside Auto Recovery">
-                </div>
-                <div class="form-group" style="margin:0;">
-                  <label class="form-label">Invoice #</label>
-                  <input type="text" id="dt-invoice" class="form-control" maxlength="50" placeholder="Optional invoice ref">
-                </div>
-                <div style="display:flex; align-items:center; padding-top:18px;">
-                  <label for="dt-also-expense" style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:0.84rem; margin:0;">
-                    <input type="checkbox" id="dt-also-expense" checked style="width:16px; height:16px;">
-                    <span>Post GL 5020 P&amp;L Expense</span>
-                  </label>
-                </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Invoice #</label>
+                <input type="text" id="maint-invoice" class="form-control" maxlength="50" placeholder="Optional invoice ref">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Next Service Date</label>
+                <input type="date" id="maint-next-date" class="form-control">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label class="form-label">Next Service (km)</label>
+                <input type="number" id="maint-next-mileage" class="form-control" min="0">
               </div>
             </div>
           </div>
