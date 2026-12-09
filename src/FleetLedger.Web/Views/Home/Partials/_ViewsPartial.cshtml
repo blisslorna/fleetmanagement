@@ -1355,14 +1355,29 @@
         <!-- 10. Expenses View -->
         <section id="view-expenses" class="view-panel" style="display:none;">
           <div class="card-section">
-            <div class="card-header">
-              <h2 class="card-title">Operating Expenses</h2>
+            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+              <div>
+                <h2 class="card-title" style="margin:0;">Operating Expenses</h2>
+                <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Direct vehicle expenses (GL 5010–5040) and general fleet-wide overhead (GL 5110–5120)</div>
+              </div>
               <div class="card-actions" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                <select id="expenses-vehicle-filter" class="form-control" style="width:200px;" onchange="FleetLedger.filterExpensesTable()">
+                <button class="btn btn-primary" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal({ scope: 'FleetGeneral', lockVehicle: false })">+ Record Expense</button>
+              </div>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; border-bottom:1px solid var(--border-color); background:var(--bg-body);">
+              <div id="expenses-scope-pills" style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" data-exp-filter="All" onclick="FleetLedger.setExpenseScopeFilter('All')">All Expenses</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-exp-filter="Vehicle" onclick="FleetLedger.setExpenseScopeFilter('Vehicle')">Vehicle-Specific</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-exp-filter="FleetGeneral" onclick="FleetLedger.setExpenseScopeFilter('FleetGeneral')">General Overhead</button>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <select id="expenses-vehicle-filter" class="form-control" style="width:190px; min-height:34px; font-size:0.84rem;" onchange="FleetLedger.filterExpensesTable()">
                   <option value="">All Vehicles &amp; General</option>
-                  <option value="GENERAL">Fleet General Only</option>
+                  <option value="GENERAL">General Overhead Only</option>
                 </select>
-                <button class="btn btn-primary" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal({ scope: 'General', lockVehicle: false })">+ Record Expense</button>
+                <select id="expenses-category-filter" class="form-control" style="width:190px; min-height:34px; font-size:0.84rem;" onchange="FleetLedger.filterExpensesTable()">
+                  <option value="">All Categories</option>
+                </select>
               </div>
             </div>
             <div class="table-responsive">
@@ -1430,8 +1445,8 @@
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
               <div id="unified-filter-pills" class="doc-filter-chips" style="display:inline-flex; gap:6px; flex-wrap:wrap;">
                 <button type="button" class="btn-filter-chip active" data-unified-cat="all" onclick="FleetLedger.setUnifiedCategoryFilter('all', this)">All</button>
-                <button type="button" class="btn-filter-chip" data-unified-cat="maintenance" onclick="FleetLedger.setUnifiedCategoryFilter('maintenance', this)">Maintenance &amp; Repairs</button>
-                <button type="button" class="btn-filter-chip" data-unified-cat="downtime" onclick="FleetLedger.setUnifiedCategoryFilter('downtime', this)">Downtime / Off-Road</button>
+                <button type="button" class="btn-filter-chip" data-unified-cat="maintenance" onclick="FleetLedger.setUnifiedCategoryFilter('maintenance', this)">Repairs &amp; Servicing</button>
+                <button type="button" class="btn-filter-chip" data-unified-cat="downtime" onclick="FleetLedger.setUnifiedCategoryFilter('downtime', this)">Off-Road / Downtime</button>
                 <button type="button" class="btn-filter-chip" data-unified-cat="active-groundings" onclick="FleetLedger.setUnifiedCategoryFilter('active-groundings', this)">Active Groundings</button>
               </div>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">

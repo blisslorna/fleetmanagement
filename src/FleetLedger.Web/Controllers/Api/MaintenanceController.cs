@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
+using FleetLedger.Domain.Enums;
 using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
@@ -161,6 +162,48 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
 
             var updated = await _maintenanceService.GetMaintenanceByIdAsync(id);
             return Ok(updated);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return MapDomainError(ex.Message);
+        }
+    }
+
+    [HttpDelete("{id:int}")]
+    [RequirePermission("financial.maintenance")]
+    public async Task<IActionResult> Delete(int id, [FromQuery] string? reason = null)
+    {
+        try
+        {
+            bool ok = await _maintenanceService.TransitionStatusAsync(
+                id,
+                MaintenanceStatus.Cancelled,
+                string.IsNullOrWhiteSpace(reason) ? "Cancelled / deleted via Maintenance & Downtime API." : reason.Trim());
+            if (!ok)
+                return NotFound(new { message = "Maintenance record not found." });
+
+            return Ok(new { success = true, id, status = "Cancelled" });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return MapDomainError(ex.Message);
+        }
+    }
+
+    [HttpDelete("downtime/{id:int}")]
+    [RequirePermission("financial.maintenance", "fleet.shifts", "fleet.manage")]
+    public async Task<IActionResult> DeleteDowntime(int id, [FromQuery] string? reason = null)
+    {
+        try
+        {
+            bool ok = await _maintenanceService.TransitionDowntimeStatusAsync(
+                id,
+                "Cancelled",
+                string.IsNullOrWhiteSpace(reason) ? "Cancelled / deleted via Maintenance & Downtime API." : reason.Trim());
+            if (!ok)
+                return NotFound(new { message = "Vehicle downtime record not found." });
+
+            return Ok(new { success = true, id, status = "Cancelled" });
         }
         catch (InvalidOperationException ex)
         {

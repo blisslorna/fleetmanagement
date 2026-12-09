@@ -376,6 +376,8 @@ public partial class DriverService(
         _dbContext.DriverPaymentNames.Add(newAlias);
         await _dbContext.SaveChangesAsync();
 
+        await ReEvaluatePendingBankTransactionsForAliasAsync(driver, newAlias);
+
         await _auditService.LogAsync(
             action: "AddDriverAlias",
             entity: "DriverPaymentName",
@@ -473,6 +475,8 @@ public partial class DriverService(
         alias.IsPrimary = isPrimary;
 
         await _dbContext.SaveChangesAsync();
+
+        await ReEvaluatePendingBankTransactionsForAliasAsync(targetDriver, alias);
 
         await _auditService.LogAsync(
             action: "UpdateDriverAlias",
@@ -893,6 +897,67 @@ public partial class DriverService(
         // Uppercase, replace punctuation/special symbols with space, collapse multiple spaces
         var cleaned = MyRegex().Replace(name.Trim().ToUpperInvariant(), " ");
         return SpaceRegex().Replace(cleaned, " ").Trim();
+    }
+
+    private async Task ReEvaluatePendingBankTransactionsForAliasAsync(Driver driver, DriverPaymentName alias)
+    {
+        if (string.IsNullOrWhiteSpace(alias.NormalizedName)) return;
+
+        var pendingTxs = await _dbContext.BankTransactions
+            .Where(t => !t.PaymentId.HasValue &&
+                        (t.Status == BankTransactionStatus.Unmatched || t.Status == BankTransactionStatus.NeedsReview))
+            .ToListAsync();
+
+        if (pendingTxs.Count == 0) return;
+
+        var aliasTokens = alias.NormalizedName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var activeAssignments = await _dbContext.DriverVehicleAssignments
+            .Include(a => a.Vehicle)
+            .AsNoTracking()
+            .Where(a => a.DriverId == driver.Id)
+            .ToListAsync();
+
+        bool changed = false;
+        foreach (var tx in pendingTxs)
+        {
+            string rawDep = !string.IsNullOrWhiteSpace(tx.DepositorName) ? tx.DepositorName : (tx.OriginalDepositorName ?? string.Empty);
+            string txNorm = NormalizeAlias(rawDep);
+            if (string.IsNullOrWhiteSpace(txNorm)) continue;
+
+            bool matches = txNorm == alias.NormalizedName;
+            if (!matches && aliasTokens.Length > 0)
+            {
+                var txTokens = txNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                matches = txTokens.Length > 0 && (aliasTokens.All(t => txTokens.Contains(t)) || txTokens.All(t => aliasTokens.Contains(t)));
+            }
+            if (!matches) continue;
+
+            var txDate = tx.TransactionDate.Date;
+            var assignment = activeAssignments.FirstOrDefault(a =>
+                a.StartDate.Date <= txDate && (!a.EndDate.HasValue || a.EndDate.Value.Date >= txDate));
+
+            if (assignment != null)
+            {
+                tx.AutomatedResolutionStatus = PaymentResolutionStatus.Matched;
+                tx.FinalResolutionStatus = PaymentResolutionStatus.Matched;
+                tx.Status = BankTransactionStatus.MatchedPendingConfirmation;
+                tx.ReviewReason = ReconciliationReviewReason.None;
+                tx.ReviewReasonExplanation = $"Matched driver '{driver.FullName}' ({assignment.Vehicle?.RegistrationNumber}) via registered alias '{alias.RecognizedName}'. Confirm deposit purpose to credit ledger.";
+            }
+            else
+            {
+                tx.AutomatedResolutionStatus = PaymentResolutionStatus.DriverMatchedVehicleUnresolved;
+                tx.Status = BankTransactionStatus.NeedsReview;
+                tx.ReviewReason = ReconciliationReviewReason.DriverFoundVehicleUnresolved;
+                tx.ReviewReasonExplanation = $"Driver '{driver.FullName}' recognized via alias '{alias.RecognizedName}', but no active vehicle assignment existed on {txDate:yyyy-MM-dd}.";
+            }
+            changed = true;
+        }
+
+        if (changed)
+        {
+            await _dbContext.SaveChangesAsync();
+        }
     }
 
     public async Task<IReadOnlyList<DriverRouteAssignmentDto>> GetDriverRoutesAsync(int driverId)

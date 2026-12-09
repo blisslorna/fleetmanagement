@@ -194,7 +194,15 @@ public enum ExpenseCategory
     PoliceBribe = 15,
     ImpoundRelease = 16,
     DriverAllowance = 17,
-    CarWash = 18
+    CarWash = 18,
+    // General / Fleet-Wide Business Overhead Categories
+    SaccoLeviesAndFees = 19,
+    PermitsAndLicenses = 20,
+    RentAndUtilities = 21,
+    AdminAndDispatchPayroll = 22,
+    BankAndMobileMoneyFees = 23,
+    OfficeAndSharedSupplies = 24,
+    ProfessionalAndLegal = 25
 }
 
 public enum MaintenanceType

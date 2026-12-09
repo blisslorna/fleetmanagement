@@ -2076,6 +2076,7 @@ public class JournalService(
                         ExpenseCategory.Maintenance or ExpenseCategory.Repairs or ExpenseCategory.Tyres or ExpenseCategory.SpareParts => AccountingCodes.RepairsAndMaintenance,
                         ExpenseCategory.Insurance or ExpenseCategory.Licence or ExpenseCategory.Inspection => AccountingCodes.InsuranceAndLicensing,
                         ExpenseCategory.DriverAllowance or ExpenseCategory.CarWash or ExpenseCategory.Cleaning or ExpenseCategory.Parking => AccountingCodes.VehicleOperatingExpenses,
+                        ExpenseCategory.BankAndMobileMoneyFees => AccountingCodes.BankAndMpesaCharges,
                         _ => AccountingCodes.AdministrativeExpenses
                     };
                     string creditAcct = AccountingCodes.IsUnpaidOrCreditMethod(e.PaymentMethod)
@@ -2116,6 +2117,7 @@ public class JournalService(
                         ExpenseCategory.Maintenance or ExpenseCategory.Repairs or ExpenseCategory.Tyres or ExpenseCategory.SpareParts => AccountingCodes.RepairsAndMaintenance,
                         ExpenseCategory.Insurance or ExpenseCategory.Licence or ExpenseCategory.Inspection => AccountingCodes.InsuranceAndLicensing,
                         ExpenseCategory.DriverAllowance or ExpenseCategory.CarWash or ExpenseCategory.Cleaning or ExpenseCategory.Parking => AccountingCodes.VehicleOperatingExpenses,
+                        ExpenseCategory.BankAndMobileMoneyFees => AccountingCodes.BankAndMpesaCharges,
                         _ => AccountingCodes.AdministrativeExpenses
                     };
                     string cashAcct = AccountingCodes.ResolveCashOrBankAccount(exp.PaymentMethod);

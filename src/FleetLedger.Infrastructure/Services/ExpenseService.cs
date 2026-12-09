@@ -423,14 +423,155 @@ public class ExpenseService(
         return await GetExpenseByIdAsync(expense.Id);
     }
 
+    public async Task<Result<SplitExpenseResultDto>> RecordSplitExpenseAsync(CreateSplitExpenseDto dto)
+    {
+        if (dto.TotalAmount <= 0m)
+            return Result<SplitExpenseResultDto>.Failure("Total split expense amount must be greater than zero.");
+
+        if (dto.Allocations == null || dto.Allocations.Count == 0)
+            return Result<SplitExpenseResultDto>.Failure("Select at least one active vehicle to split this expense across.");
+
+        var distinctVehicleIds = dto.Allocations.Select(a => a.VehicleId).Distinct().ToList();
+        if (distinctVehicleIds.Count != dto.Allocations.Count)
+            return Result<SplitExpenseResultDto>.Failure("Duplicate vehicles are not allowed in a split expense allocation.");
+
+        var vehiclesMap = await _dbContext.Vehicles
+            .AsNoTracking()
+            .Where(v => distinctVehicleIds.Contains(v.Id))
+            .ToDictionaryAsync(v => v.Id, v => v.RegistrationNumber);
+
+        foreach (var vid in distinctVehicleIds)
+        {
+            if (!vehiclesMap.ContainsKey(vid))
+                return Result<SplitExpenseResultDto>.Failure($"Vehicle ID {vid} not found.");
+        }
+
+        decimal totalRounded = Math.Round(dto.TotalAmount, 2, MidpointRounding.AwayFromZero);
+        var resolvedLines = new List<(int VehicleId, decimal Amount)>();
+        bool isCustom = string.Equals(dto.SplitMode, "Custom", StringComparison.OrdinalIgnoreCase);
+
+        if (isCustom)
+        {
+            foreach (var line in dto.Allocations)
+            {
+                decimal amt = Math.Round(line.CustomAmount ?? 0m, 2, MidpointRounding.AwayFromZero);
+                if (amt <= 0m)
+                    return Result<SplitExpenseResultDto>.Failure($"Custom split amount for vehicle {vehiclesMap[line.VehicleId]} must be greater than zero.");
+                resolvedLines.Add((line.VehicleId, amt));
+            }
+            decimal sumCustom = resolvedLines.Sum(x => x.Amount);
+            if (Math.Abs(sumCustom - totalRounded) > 0.001m)
+                return Result<SplitExpenseResultDto>.Failure($"Custom split amounts (KES {sumCustom:N2}) must equal the total receipt amount (KES {totalRounded:N2}).");
+        }
+        else
+        {
+            // Equal split with exact cent distribution so child lines sum to totalRounded to the cent
+            int count = dto.Allocations.Count;
+            long totalCents = (long)Math.Round(totalRounded * 100m, 0, MidpointRounding.AwayFromZero);
+            long baseCents = totalCents / count;
+            long remainderCents = totalCents % count;
+
+            for (int i = 0; i < count; i++)
+            {
+                long cents = baseCents + (i < remainderCents ? 1 : 0);
+                resolvedLines.Add((dto.Allocations[i].VehicleId, cents / 100m));
+            }
+        }
+
+        string batchRef = $"SPLIT-{dto.ExpenseDate:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+        string baseDesc = string.IsNullOrWhiteSpace(dto.Description) ? $"{dto.Category} (Shared Split)" : dto.Description.Trim();
+        string baseRef = string.IsNullOrWhiteSpace(dto.Reference)
+            ? batchRef
+            : $"{dto.Reference.Trim()} [{batchRef}]";
+        if (baseRef.Length > 100) baseRef = batchRef;
+
+        var isRelational = _dbContext.Database.IsRelational();
+        var manageTx = isRelational && _dbContext.Database.CurrentTransaction == null;
+        using var transaction = manageTx ? await _dbContext.Database.BeginTransactionAsync() : null;
+
+        try
+        {
+            var createdExpenses = new List<ExpenseDto>();
+            for (int i = 0; i < resolvedLines.Count; i++)
+            {
+                var (vehId, lineAmt) = resolvedLines[i];
+                string lineNotes = string.IsNullOrWhiteSpace(dto.Notes)
+                    ? $"[Split {i + 1}/{resolvedLines.Count} • {batchRef}]"
+                    : $"{dto.Notes.Trim()} [Split {i + 1}/{resolvedLines.Count} • {batchRef}]";
+
+                var childRes = await RecordExpenseAsync(new CreateExpenseDto(
+                    Scope: ExpenseScope.Vehicle,
+                    VehicleId: vehId,
+                    Category: dto.Category,
+                    Amount: lineAmt,
+                    ExpenseDate: dto.ExpenseDate,
+                    Description: $"{baseDesc} (Split {i + 1}/{resolvedLines.Count})",
+                    PaymentMethod: dto.PaymentMethod,
+                    Supplier: dto.Supplier,
+                    Reference: baseRef,
+                    ReceiptPath: dto.ReceiptPath,
+                    Notes: lineNotes
+                ));
+
+                if (!childRes.IsSuccess || childRes.Value == null)
+                {
+                    if (transaction != null) await transaction.RollbackAsync();
+                    return Result<SplitExpenseResultDto>.Failure(childRes.ErrorMessage ?? "Failed to record split expense line.");
+                }
+
+                createdExpenses.Add(childRes.Value);
+            }
+
+            string breakdown = string.Join(", ", resolvedLines.Select(l => $"{vehiclesMap[l.VehicleId]}: KES {l.Amount:N2}"));
+            await _auditService.LogAsync(
+                action: "SplitExpenseAllocated",
+                entity: "Expense",
+                entityId: batchRef,
+                oldValue: null,
+                newValue: $"KES {totalRounded:N2} across {resolvedLines.Count} vehicles",
+                description: $"Split {dto.Category} expense '{baseDesc}' (KES {totalRounded:N2}, {dto.SplitMode}) across {resolvedLines.Count} vehicles ({breakdown}) [Group: {batchRef}].");
+
+            if (transaction != null) await transaction.CommitAsync();
+
+            return Result<SplitExpenseResultDto>.Success(new SplitExpenseResultDto(
+                AllocationGroupId: batchRef,
+                TotalAmount: totalRounded,
+                VehicleCount: createdExpenses.Count,
+                Expenses: createdExpenses
+            ));
+        }
+        catch (Exception ex)
+        {
+            if (transaction != null) await transaction.RollbackAsync();
+            return Result<SplitExpenseResultDto>.Failure($"Failed to split expense across vehicles: {ex.Message}");
+        }
+    }
+
     private static string ResolveExpenseAccount(ExpenseCategory category) => category switch
     {
         ExpenseCategory.Fuel => AccountingCodes.FuelAndOperatingCosts,
         ExpenseCategory.Maintenance or ExpenseCategory.Repairs or ExpenseCategory.Tyres or ExpenseCategory.SpareParts => AccountingCodes.RepairsAndMaintenance,
         ExpenseCategory.Insurance or ExpenseCategory.Licence or ExpenseCategory.Inspection => AccountingCodes.InsuranceAndLicensing,
         ExpenseCategory.DriverAllowance or ExpenseCategory.CarWash or ExpenseCategory.Cleaning or ExpenseCategory.Parking => AccountingCodes.VehicleOperatingExpenses,
+        ExpenseCategory.BankAndMobileMoneyFees => AccountingCodes.BankAndMpesaCharges,
         _ => AccountingCodes.AdministrativeExpenses
     };
+
+    private static string? ExtractAllocationGroupId(string? reference, string? notes)
+    {
+        foreach (var src in new[] { reference, notes })
+        {
+            if (string.IsNullOrWhiteSpace(src)) continue;
+            int idx = src.IndexOf("SPLIT-", StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                int end = idx;
+                while (end < src.Length && (char.IsLetterOrDigit(src[end]) || src[end] == '-')) end++;
+                if (end > idx + 6) return src[idx..end].ToUpperInvariant();
+            }
+        }
+        return null;
+    }
 
     public async Task<Result<ExpenseDto>> GetExpenseByIdAsync(int id)
     {
@@ -467,7 +608,8 @@ public class ExpenseService(
             PricePerLitre: e.PricePerLitre,
             MaintenanceRecordId: maint?.Id,
             CreatedAt: e.CreatedAt,
-            IsCreditSettled: isSettled
+            IsCreditSettled: isSettled,
+            AllocationGroupId: ExtractAllocationGroupId(e.Reference, e.Notes)
         ));
     }
 
@@ -542,7 +684,8 @@ public class ExpenseService(
             PricePerLitre: e.PricePerLitre,
             MaintenanceRecordId: maintenanceMap.TryGetValue(e.Id, out int mId) ? mId : null,
             CreatedAt: e.CreatedAt,
-            IsCreditSettled: settledSet.Contains($"EXPENSE_SETTLE:{e.Id}")
+            IsCreditSettled: settledSet.Contains($"EXPENSE_SETTLE:{e.Id}"),
+            AllocationGroupId: ExtractAllocationGroupId(e.Reference, e.Notes)
         ))];
     }
 

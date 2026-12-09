@@ -133,6 +133,18 @@ public partial class PaymentResolutionService(
             }
         }
 
+        // LEVEL 2A: Fallback alias check against RawTransactionReference / narration when DepositorName didn't match
+        if (matchedDriver == null && !string.IsNullOrWhiteSpace(request.RawTransactionReference))
+        {
+            var rawCandidates = await FindCandidateDriversAsync(request.RawTransactionReference);
+            if (rawCandidates.Count == 1)
+            {
+                var candidate = rawCandidates[0];
+                matchedDriver = await _dbContext.Drivers.FindAsync(candidate.DriverId);
+                matchedAliasText = candidate.MatchedAlias;
+            }
+        }
+
         // LEVEL 2B: Phone Number Resolution Check
         if (matchedDriver == null && !string.IsNullOrWhiteSpace(request.RawTransactionReference))
         {

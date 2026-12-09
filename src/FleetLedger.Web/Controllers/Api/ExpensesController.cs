@@ -21,13 +21,20 @@ public class ExpensesController(
     private readonly IReversalService _reversalService = reversalService;
 
     [HttpGet]
-    public async Task<IActionResult> GetExpenses([FromQuery] DateTime? startDate = null, [FromQuery] DateTime? endDate = null, [FromQuery] int? vehicleId = null)
+    public async Task<IActionResult> GetExpenses(
+        [FromQuery] DateTime? startDate = null,
+        [FromQuery] DateTime? endDate = null,
+        [FromQuery] int? vehicleId = null,
+        [FromQuery] ExpenseScope? scope = null,
+        [FromQuery] ExpenseCategory? category = null)
     {
         var filter = new ExpenseFilterDto
         {
             StartDate = startDate,
             EndDate = endDate,
-            VehicleId = vehicleId
+            VehicleId = vehicleId,
+            Scope = scope,
+            Category = category
         };
 
         var list = await _expenseService.GetExpensesAsync(filter);
@@ -39,6 +46,15 @@ public class ExpensesController(
     public async Task<IActionResult> RecordExpense([FromBody] CreateExpenseDto dto)
     {
         var result = await _expenseService.RecordExpenseAsync(dto);
+        if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
+        return Ok(result.Value);
+    }
+
+    [RequirePermission("financial.expense")]
+    [HttpPost("split")]
+    public async Task<IActionResult> RecordSplitExpense([FromBody] CreateSplitExpenseDto dto)
+    {
+        var result = await _expenseService.RecordSplitExpenseAsync(dto);
         if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
         return Ok(result.Value);
     }

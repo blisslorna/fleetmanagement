@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Services;
 using FleetLedger.Domain.Entities;
@@ -293,5 +294,145 @@ public class ExpenseServiceTests
         Assert.Equal(1000m, fleetPos.TotalVehicleExpenses);
         Assert.Equal(2000m, fleetPos.TotalFleetGeneralExpenses);
         Assert.Equal(1000m, fleetPos.FleetNetOperatingResult);
+    }
+
+    [Fact]
+    public async Task GeneralOverheadCategories_PostToCorrectGlAccounts_AndSeparateDirectVsOverheadInCompanyPl()
+    {
+        using var db = CreateInMemoryDbContext("expense_general_gl_separation_" + Guid.NewGuid().ToString("N"));
+        var (expenseService, _, _, auditService) = CreateServices(db);
+        var journalService = new JournalService(db, auditService);
+        await journalService.EnsureSystemAccountsSeededAsync();
+
+        var vehicle = new Vehicle { RegistrationNumber = "KDB 501A", ExpectedDailyRemittance = 10000m, Status = VehicleStatus.Active };
+        db.Vehicles.Add(vehicle);
+        await db.SaveChangesAsync();
+
+        var today = DateTime.UtcNow.Date;
+        // Seed cash liquidity so liquid-account check passes
+        await journalService.PostJournalAsync(new PostJournalRequestDto(
+            today, "Opening Cash Seed", AccountingSourceType.Manual, "SEED",
+            [
+                new(AccountingCodes.CashOnHand, 100000m, 0m, "Cash seed"),
+                new(AccountingCodes.OwnerCapital, 0m, 100000m, "Capital seed")
+            ], "SEED-CASH-1"), "Owner");
+
+        // 1. Yard Rent (General Overhead -> GL 5110)
+        var rentRes = await expenseService.RecordExpenseAsync(new CreateExpenseDto(
+            ExpenseScope.FleetGeneral, null, ExpenseCategory.RentAndUtilities, 25000m, today, "Yard Rent", "Cash"));
+        Assert.True(rentRes.IsSuccess);
+        Assert.Null(rentRes.Value!.VehicleId);
+        Assert.Equal(ExpenseScope.FleetGeneral, rentRes.Value.Scope);
+
+        // 2. M-Pesa Paybill Charges (General Overhead -> GL 5120)
+        var feeRes = await expenseService.RecordExpenseAsync(new CreateExpenseDto(
+            ExpenseScope.FleetGeneral, null, ExpenseCategory.BankAndMobileMoneyFees, 1200m, today, "M-Pesa Paybill Charges", "Cash"));
+        Assert.True(feeRes.IsSuccess);
+        Assert.Null(feeRes.Value!.VehicleId);
+
+        // 3. Direct Vehicle Repair (Vehicle -> GL 5020)
+        var repairRes = await expenseService.RecordExpenseAsync(new CreateExpenseDto(
+            ExpenseScope.Vehicle, vehicle.Id, ExpenseCategory.Repairs, 5000m, today, "Alternator belt", "Cash"));
+        Assert.True(repairRes.IsSuccess);
+        Assert.Equal(vehicle.Id, repairRes.Value!.VehicleId);
+
+        // Verify GL account postings
+        var lines = await db.JournalEntryLines.Include(l => l.Account).ToListAsync();
+        Assert.Contains(lines, l => l.Account.Code == AccountingCodes.AdministrativeExpenses && l.DebitAmount == 25000m && l.VehicleId == null);
+        Assert.Contains(lines, l => l.Account.Code == AccountingCodes.BankAndMpesaCharges && l.DebitAmount == 1200m && l.VehicleId == null);
+        Assert.Contains(lines, l => l.Account.Code == AccountingCodes.RepairsAndMaintenance && l.DebitAmount == 5000m && l.VehicleId == vehicle.Id);
+
+        // Verify Company P&L separates Direct Vehicle Costs (5,000) vs General & Admin Overhead (26,200)
+        var pl = await journalService.GetIncomeStatementAsync(today, today);
+        Assert.Equal(5000m, pl.DirectOperatingExpenses);
+        Assert.Equal(26200m, pl.AdministrativeExpenses);
+        Assert.Equal(31200m, pl.TotalExpenses);
+
+        // Verify Per-Vehicle P&L ONLY includes Vehicle-scoped direct cost (5,000), NOT General Overhead
+        var vehPl = await journalService.GetIncomeStatementAsync(today, today, vehicle.Id);
+        Assert.Equal(5000m, vehPl.DirectOperatingExpenses);
+        Assert.Equal(0m, vehPl.AdministrativeExpenses);
+    }
+
+    [Fact]
+    public async Task RecordSplitExpenseAsync_EqualSplitAcross3Vehicles_BalancesToExactCent_AndAudits()
+    {
+        using var db = CreateInMemoryDbContext("expense_split_3veh_" + Guid.NewGuid().ToString("N"));
+        var (expenseService, _, _, auditService) = CreateServices(db);
+        var journalService = new JournalService(db, auditService);
+        await journalService.EnsureSystemAccountsSeededAsync();
+
+        var v1 = new Vehicle { RegistrationNumber = "KDB 601A", ExpectedDailyRemittance = 10000m, Status = VehicleStatus.Active };
+        var v2 = new Vehicle { RegistrationNumber = "KDB 602B", ExpectedDailyRemittance = 10000m, Status = VehicleStatus.Active };
+        var v3 = new Vehicle { RegistrationNumber = "KDB 603C", ExpectedDailyRemittance = 10000m, Status = VehicleStatus.Active };
+        db.Vehicles.AddRange(v1, v2, v3);
+        await db.SaveChangesAsync();
+
+        var today = DateTime.UtcNow.Date;
+        await journalService.PostJournalAsync(new PostJournalRequestDto(
+            today, "Opening Cash Seed", AccountingSourceType.Manual, "SEED2",
+            [
+                new(AccountingCodes.CashOnHand, 50000m, 0m, "Cash seed"),
+                new(AccountingCodes.OwnerCapital, 0m, 50000m, "Capital seed")
+            ], "SEED-CASH-2"), "Owner");
+
+        // Reject custom split whose sum != total
+        var badSplit = await expenseService.RecordSplitExpenseAsync(new CreateSplitExpenseDto(
+            Category: ExpenseCategory.OfficeAndSharedSupplies,
+            TotalAmount: 10000m,
+            ExpenseDate: today,
+            Description: "Bulk cleaning supplies",
+            Allocations:
+            [
+                new(v1.Id, 4000m),
+                new(v2.Id, 4000m),
+                new(v3.Id, 1000m)
+            ],
+            SplitMode: "Custom",
+            PaymentMethod: "Cash"));
+        Assert.False(badSplit.IsSuccess);
+
+        // Equal split of 10,000 across 3 vehicles => 3333.34 + 3333.33 + 3333.33 = 10000.00
+        var okSplit = await expenseService.RecordSplitExpenseAsync(new CreateSplitExpenseDto(
+            Category: ExpenseCategory.RentAndUtilities,
+            TotalAmount: 10000m,
+            ExpenseDate: today,
+            Description: "Shared Depot Yard Parking",
+            Allocations: [new(v1.Id), new(v2.Id), new(v3.Id)],
+            SplitMode: "Equal",
+            PaymentMethod: "Cash"));
+
+        Assert.True(okSplit.IsSuccess);
+        Assert.Equal(3, okSplit.Value!.VehicleCount);
+        Assert.Equal(10000m, okSplit.Value.Expenses.Sum(e => e.Amount));
+        Assert.Equal(3333.34m, okSplit.Value.Expenses[0].Amount);
+        Assert.Equal(3333.33m, okSplit.Value.Expenses[1].Amount);
+        Assert.Equal(3333.33m, okSplit.Value.Expenses[2].Amount);
+        Assert.All(okSplit.Value.Expenses, e =>
+        {
+            Assert.Equal(ExpenseScope.Vehicle, e.Scope);
+            Assert.Equal(okSplit.Value.AllocationGroupId, e.AllocationGroupId);
+        });
+
+        var splitAudit = await db.AuditLogs.FirstOrDefaultAsync(a => a.Action == "SplitExpenseAllocated");
+        Assert.NotNull(splitAudit);
+        Assert.Equal(okSplit.Value.AllocationGroupId, splitAudit!.EntityId);
+    }
+
+    [Fact]
+    public async Task FleetLookupService_SeedsStandardGeneralOverheadExpenseCategories()
+    {
+        using var db = CreateInMemoryDbContext("expense_lookups_seed_" + Guid.NewGuid().ToString("N"));
+        var audit = new AuditService(db);
+        var lookupService = new FleetLookupService(db, audit);
+
+        var cats = await lookupService.GetLookupsByCategoryAsync("ExpenseCategory", activeOnly: true);
+        Assert.Contains(cats, c => c.Code == "SaccoLeviesAndFees" && c.MetadataJson!.Contains("FleetGeneral"));
+        Assert.Contains(cats, c => c.Code == "PermitsAndLicenses" && c.MetadataJson!.Contains("FleetGeneral"));
+        Assert.Contains(cats, c => c.Code == "RentAndUtilities" && c.MetadataJson!.Contains("FleetGeneral"));
+        Assert.Contains(cats, c => c.Code == "AdminAndDispatchPayroll" && c.MetadataJson!.Contains("FleetGeneral"));
+        Assert.Contains(cats, c => c.Code == "BankAndMobileMoneyFees" && c.MetadataJson!.Contains("5120"));
+        Assert.Contains(cats, c => c.Code == "OfficeAndSharedSupplies" && c.MetadataJson!.Contains("FleetGeneral"));
+        Assert.Contains(cats, c => c.Code == "ProfessionalAndLegal" && c.MetadataJson!.Contains("FleetGeneral"));
     }
 }

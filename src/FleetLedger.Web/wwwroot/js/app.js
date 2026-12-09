@@ -2359,8 +2359,10 @@
         if (res.ok) {
           if (data.autoMatched) {
             alert(`✅ Payment Auto-Matched!\n\nDepositor: ${data.depositorName}\nAmount: KES ${this.fmtMoney(data.amount)}\nMatched Driver: ${data.driverName}\nAssigned Vehicle: ${data.vehicleRegistration}\n\nThe payment has been automatically credited to the driver and assigned vehicle's daily ledger.`);
+          } else if (data.status === 'MatchedPendingConfirmation' && data.driverName) {
+            alert(`✅ Driver Alias Matched (Awaiting Purpose Confirmation)!\n\nDepositor: ${data.depositorName}\nAmount: KES ${this.fmtMoney(data.amount)}\nMatched Driver: ${data.driverName}\nAssigned Vehicle: ${data.vehicleRegistration || '-'}\n\n${data.message || 'Click "Review & Confirm" in the bank table to route this deposit.'}`);
           } else {
-            alert(`⚠️ Action Required!\n\nPayment of KES ${this.fmtMoney(data.amount)} received from '${data.depositorName}', but no registered driver matches this name.\n\nIt has been placed under 'Action Required' for you to assign.`);
+            alert(`⚠️ Action Required!\n\n${data.message || `Payment of KES ${this.fmtMoney(data.amount)} received from '${data.depositorName}', but no registered driver matches this name.`}`);
           }
           await this.loadBankRecon();
           if (this.loadRemittances) this.loadRemittances();
@@ -2475,7 +2477,7 @@
           if (t.status === 'AutoReconciled' || t.status === 'ManuallyReconciled' || t.status === 'Confirmed' || t.status === 'Allocated') {
             autoMatchedCount++;
             autoMatchedAmount += amt;
-          } else if (t.status === 'NeedsReview' || t.status === 'Unmatched' || t.status === 'PossibleDuplicate' || t.status === 'Failed') {
+          } else if (t.status === 'MatchedPendingConfirmation' || t.status === 'PendingReview' || t.status === 'NeedsReview' || t.status === 'Unmatched' || t.status === 'PossibleDuplicate' || t.status === 'Failed') {
             pendingActionCount++;
             pendingActionAmount += amt;
           }
@@ -2535,7 +2537,8 @@
           const driver = t.matchedDriverName || t.suggestedDriverName;
           const vehicle = t.matchedVehicleRegistration || t.suggestedVehicleRegistration;
           const isMatched = t.status === 'AutoReconciled' || t.status === 'ManuallyReconciled' || t.status === 'Confirmed' || t.status === 'Allocated';
-          const isActionNeeded = t.status === 'NeedsReview' || t.status === 'Unmatched' || t.status === 'PossibleDuplicate' || t.status === 'Failed';
+          const isMatchedPending = t.status === 'MatchedPendingConfirmation';
+          const isActionNeeded = isMatchedPending || t.status === 'PendingReview' || t.status === 'NeedsReview' || t.status === 'Unmatched' || t.status === 'PossibleDuplicate' || t.status === 'Failed';
 
           const driverHtml = driver
             ? `<strong>${this.escapeHtml(driver)}</strong>`
@@ -2547,11 +2550,14 @@
 
           const statusBadge = isMatched
             ? `<span class="badge badge-success">✅ Auto-Matched &amp; Credited</span>`
-            : (isActionNeeded ? `<span class="badge badge-warning">⚠️ Action Required</span>` : `<span class="badge ${this.getReconBadgeClass(t.status)}">${this.formatReconStatus(t.status)}</span>`);
+            : (isMatchedPending
+              ? `<span class="badge badge-info">✓ Matched — Confirm Purpose</span>`
+              : (isActionNeeded ? `<span class="badge badge-warning">⚠️ Action Required</span>` : `<span class="badge ${this.getReconBadgeClass(t.status)}">${this.formatReconStatus(t.status)}</span>`));
 
           let actions = isActionNeeded ? '<span class="badge badge-warning">Needs Review</span>' : '-';
           if (isActionNeeded && this.hasPermission('financial.reconcile')) {
-            actions = `<button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.8rem; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; font-weight:600;" onclick="FleetLedger.openCandidateReview(${t.id})" title="Inspect deposit, identify driver, verify vehicle, and confirm allocation">🔍 Review &amp; Match</button>`;
+            const btnLabel = isMatchedPending ? '✅ Review &amp; Confirm' : '🔍 Review &amp; Match';
+            actions = `<button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.8rem; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; font-weight:600;" onclick="FleetLedger.openCandidateReview(${t.id})" title="Inspect deposit, identify driver, verify vehicle, and confirm allocation">${btnLabel}</button>`;
           } else if (isMatched) {
             const targetId = t.paymentId || t.id;
             const targetType = t.paymentId ? 'Payment' : 'BankTransaction';
@@ -2764,7 +2770,7 @@
         const list = await res.json();
         this._cachedExpensesList = Array.isArray(list) ? list : [];
 
-        // Populate vehicle filter dropdown in Financial Management -> Expenses
+        // Populate vehicle & category filter dropdowns in Financial Management -> Expenses
         const vehFilter = document.getElementById('expenses-vehicle-filter');
         if (vehFilter) {
           const prevVal = vehFilter.value || '';
@@ -2774,7 +2780,7 @@
               seenRegs.set(String(e.vehicleId), e.vehicleRegistration);
             }
           });
-          const options = ['<option value="">All Vehicles &amp; General</option>', '<option value="GENERAL">Fleet General Only</option>'];
+          const options = ['<option value="">All Vehicles &amp; General</option>', '<option value="GENERAL">General Overhead Only</option>'];
           Array.from(seenRegs.entries())
             .sort((a, b) => a[1].localeCompare(b[1]))
             .forEach(([vid, reg]) => options.push(`<option value="${vid}">${this.escapeHtml(reg)}</option>`));
@@ -2784,21 +2790,49 @@
           }
         }
 
+        const catFilter = document.getElementById('expenses-category-filter');
+        if (catFilter) {
+          const prevCat = catFilter.value || '';
+          const seenCats = new Set();
+          this._cachedExpensesList.forEach(e => { if (e.category) seenCats.add(String(e.category)); });
+          const catOpts = ['<option value="">All Categories</option>'];
+          Array.from(seenCats).sort().forEach(c => catOpts.push(`<option value="${this.escapeHtml(c)}">${this.escapeHtml(c)}</option>`));
+          catFilter.innerHTML = catOpts.join('');
+          if (Array.from(catFilter.options).some(o => o.value === prevCat)) {
+            catFilter.value = prevCat;
+          }
+        }
+
         this.filterExpensesTable();
       } catch (err) {
         console.error('Failed to load expenses:', err);
       }
     },
 
+    setExpenseScopeFilter: function (scope) {
+      this._expenseScopeFilter = scope || 'All';
+      document.querySelectorAll('#expenses-scope-pills [data-exp-filter]').forEach(btn => {
+        const isActive = btn.getAttribute('data-exp-filter') === this._expenseScopeFilter;
+        btn.className = `btn btn-sm ${isActive ? 'btn-primary' : 'btn-secondary'}`;
+      });
+      this.filterExpensesTable();
+    },
+
     filterExpensesTable: function () {
       const tbody = document.getElementById('expenses-table-body');
       if (!tbody) return;
       const all = Array.isArray(this._cachedExpensesList) ? this._cachedExpensesList : [];
+      const scopePill = this._expenseScopeFilter || 'All';
       const filterVal = document.getElementById('expenses-vehicle-filter')?.value || '';
+      const catVal = document.getElementById('expenses-category-filter')?.value || '';
       const list = all.filter(e => {
-        if (!filterVal) return true;
-        if (filterVal === 'GENERAL') return !e.vehicleId;
-        return String(e.vehicleId || '') === filterVal;
+        const isGeneral = e.scope === 'FleetGeneral' || e.scope === 2 || !e.vehicleId;
+        if (scopePill === 'Vehicle' && isGeneral) return false;
+        if (scopePill === 'FleetGeneral' && !isGeneral) return false;
+        if (filterVal === 'GENERAL' && !isGeneral) return false;
+        if (filterVal && filterVal !== 'GENERAL' && String(e.vehicleId || '') !== filterVal) return false;
+        if (catVal && String(e.category || '') !== catVal) return false;
+        return true;
       });
 
       if (list.length === 0) {
@@ -2812,8 +2846,16 @@
           ? `<span class="badge badge-success">Active</span>`
           : `<span class="badge badge-secondary" title="${this.escapeHtml(e.voidReason || 'Reversed')}">Reversed</span>`;
 
-        const isMaintGl = (e.category === 'Repairs' || e.category === 'Maintenance' || e.maintenanceRecordId);
-        const glTag = isMaintGl ? ' <span class="badge badge-secondary" style="font-size:0.68rem;">GL 5020</span>' : '';
+        const isGeneral = e.scope === 'FleetGeneral' || e.scope === 2 || !e.vehicleId;
+        const scopeCell = isGeneral
+          ? `<span class="badge badge-secondary" title="Fleet-wide / business overhead (excluded from per-vehicle P&amp;L)">🏢 General Overhead</span>`
+          : `<strong>${this.escapeHtml(e.vehicleRegistration || 'Vehicle')}</strong>${e.allocationGroupId ? ` <span class="badge badge-info" style="font-size:0.66rem;" title="Shared split batch ${this.escapeHtml(e.allocationGroupId)}">🔀 Split</span>` : ''}`;
+
+        const isMaintGl = (e.category === 'Repairs' || e.category === 'Maintenance' || e.category === 'Tyres' || e.category === 'SpareParts' || e.maintenanceRecordId);
+        const isBankFeeGl = e.category === 'BankAndMobileMoneyFees';
+        const glTag = isMaintGl
+          ? ' <span class="badge badge-secondary" style="font-size:0.68rem;">GL 5020</span>'
+          : (isBankFeeGl ? ' <span class="badge badge-secondary" style="font-size:0.68rem;">GL 5120</span>' : '');
 
         let actions = '-';
         const isCreditUnpaid = (e.paymentMethod || '').toLowerCase().includes('credit') && !e.isCreditSettled;
@@ -2823,7 +2865,7 @@
           actions = `
             <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
               ${isCreditUnpaid ? `<button type="button" class="btn btn-primary" style="padding:3px 10px; font-size:0.75rem;" onclick="FleetLedger.openSettleExpenseModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.description || '')}')" title="Pay this unpaid Credit bill">💳 Pay Bill</button>` : ''}
-              <button type="button" class="btn btn-secondary" style="padding:3px 10px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openExpenseReversalModeModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.category || '')}', '${this.escapeHtml(e.vehicleRegistration || 'Fleet General')}')" title="Guided cancel, reverse, or supplier refund">
+              <button type="button" class="btn btn-secondary" style="padding:3px 10px; font-size:0.75rem; color:#EF4444; border-color:rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.08);" onclick="FleetLedger.openExpenseReversalModeModal(${e.id}, ${e.amount}, '${this.escapeHtml(e.category || '')}', '${this.escapeHtml(e.vehicleRegistration || 'General Overhead')}')" title="Guided cancel, reverse, or supplier refund">
                 🚫 Reverse / Refund
               </button>
             </div>
@@ -2835,7 +2877,7 @@
         return `
           <tr>
             <td>${e.expenseDate ? e.expenseDate.substring(0, 10) : ''}</td>
-            <td><strong>${this.escapeHtml(e.vehicleRegistration || 'Fleet General')}</strong></td>
+            <td>${scopeCell}</td>
             <td><span class="badge badge-info">${this.escapeHtml(e.category || 'General')}</span>${glTag}</td>
             <td>${this.escapeHtml(e.description || '-')}</td>
             <td class="num"><strong>${this.fmtMoney(e.amount)}</strong></td>
@@ -5562,7 +5604,8 @@
             lockVehicle: false
           };
       const preselectedVehicleId = opts.vehicleId ?? null;
-      const requestedScope = opts.scope || (preselectedVehicleId ? 'Vehicle' : 'General');
+      const rawScope = opts.scope || (preselectedVehicleId ? 'Vehicle' : 'FleetGeneral');
+      const requestedScope = rawScope === 'General' ? 'FleetGeneral' : rawScope;
       const lockVehicle = !!opts.lockVehicle && !!preselectedVehicleId;
 
       try {
@@ -5571,9 +5614,10 @@
           fetch('/api/lookups/ExpenseCategory?activeOnly=true')
         ]);
         const vehicles = await vehRes.json();
+        this._expenseActiveVehicles = (Array.isArray(vehicles) ? vehicles : []).filter(v => v.status === 'Active' || v.status === 1);
         const sel = document.getElementById('exp-veh-select');
-        sel.innerHTML = '<option value="">Fleet General (All Vehicles)</option>' +
-          vehicles.map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber)}</option>`).join('');
+        sel.innerHTML = '<option value="">-- Select Vehicle --</option>' +
+          (Array.isArray(vehicles) ? vehicles : []).map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber)}</option>`).join('');
 
         const catSelect = document.getElementById('exp-category');
         if (catSelect && catRes.ok) {
@@ -5581,7 +5625,7 @@
           this._cachedExpenseCategories = categories || [];
           if (categories && categories.length > 0) {
             catSelect.innerHTML = '<option value="" disabled selected>-- Select Expense Category --</option>' +
-              categories.map(c => `<option value="${c.code}">${this.escapeHtml(c.displayName)}</option>`).join('');
+              categories.map(c => `<option value="${this.escapeHtml(c.code)}">${this.escapeHtml(c.displayName)}</option>`).join('');
           }
         }
 
@@ -5590,19 +5634,21 @@
         const form = document.getElementById('form-expense');
         if (form) form.reset();
 
+        this.renderExpenseSplitVehicles();
         const lockBadge = document.getElementById('exp-veh-lock-badge');
         if (sel) {
-          if (requestedScope === 'Vehicle' && preselectedVehicleId) {
-            sel.value = String(preselectedVehicleId);
-          } else {
-            sel.value = '';
-          }
+          sel.value = preselectedVehicleId ? String(preselectedVehicleId) : '';
           sel.disabled = lockVehicle;
           sel.style.borderColor = lockVehicle ? 'var(--color-primary)' : '';
         }
         if (lockBadge) {
           lockBadge.style.display = lockVehicle ? 'inline-block' : 'none';
         }
+        document.querySelectorAll('#exp-scope-selector [data-exp-scope]').forEach(btn => {
+          btn.disabled = lockVehicle && btn.getAttribute('data-exp-scope') !== 'Vehicle';
+        });
+        this.setExpenseModalScope(preselectedVehicleId ? 'Vehicle' : requestedScope);
+
         if (catSelect) catSelect.value = '';
         document.getElementById('exp-date').value = new Date().toISOString().substring(0, 10);
         this.handleExpenseCategoryChange();
@@ -5618,12 +5664,139 @@
           const p = parseFloat(priceInput?.value);
           if (!isNaN(l) && !isNaN(p) && l > 0 && p > 0 && amountInput) {
             amountInput.value = (l * p).toFixed(2);
+            this.updateExpenseSplitPreview();
           }
         };
         if (litresInput) litresInput.oninput = updateFuelTotal;
         if (priceInput) priceInput.oninput = updateFuelTotal;
       } catch (err) {
         alert('Could not open expense form: ' + err.message);
+      }
+    },
+
+    setExpenseModalScope: function (mode) {
+      const normalized = mode === 'Vehicle' ? 'Vehicle' : (mode === 'Split' ? 'Split' : 'FleetGeneral');
+      const hidden = document.getElementById('exp-scope-mode');
+      if (hidden) hidden.value = normalized;
+
+      document.querySelectorAll('#exp-scope-selector [data-exp-scope]').forEach(btn => {
+        const active = btn.getAttribute('data-exp-scope') === normalized;
+        btn.className = `btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`;
+      });
+
+      const presetsBox = document.getElementById('exp-general-presets');
+      const splitPanel = document.getElementById('exp-split-panel');
+      const vehGroup = document.getElementById('exp-vehicle-group');
+      const odoGroup = document.getElementById('exp-odometer-group');
+      const renewBox = document.getElementById('exp-compliance-renew-box');
+      const hintBox = document.getElementById('exp-maint-redirect-hint');
+      const vehSel = document.getElementById('exp-veh-select');
+
+      if (presetsBox) presetsBox.style.display = (normalized === 'FleetGeneral' || normalized === 'Split') ? 'block' : 'none';
+      if (splitPanel) splitPanel.style.display = normalized === 'Split' ? 'block' : 'none';
+      if (vehGroup) vehGroup.style.display = normalized === 'Vehicle' ? 'block' : 'none';
+      if (odoGroup) odoGroup.style.display = normalized === 'Vehicle' ? 'block' : 'none';
+      if (renewBox) renewBox.style.display = normalized === 'Vehicle' ? 'grid' : 'none';
+      if (hintBox) hintBox.style.display = normalized === 'Vehicle' ? 'flex' : 'none';
+      if (vehSel) vehSel.required = (normalized === 'Vehicle');
+
+      if (normalized === 'Split') {
+        this.updateExpenseSplitPreview();
+      }
+    },
+
+    selectExpensePreset: function (catCode) {
+      const catSel = document.getElementById('exp-category');
+      if (!catSel) return;
+      if (!Array.from(catSel.options).some(o => o.value === catCode)) {
+        const opt = document.createElement('option');
+        opt.value = catCode;
+        opt.textContent = catCode;
+        catSel.appendChild(opt);
+      }
+      catSel.value = catCode;
+      this.handleExpenseCategoryChange();
+    },
+
+    renderExpenseSplitVehicles: function () {
+      const container = document.getElementById('exp-split-vehicles-list');
+      if (!container) return;
+      const list = Array.isArray(this._expenseActiveVehicles) ? this._expenseActiveVehicles : [];
+      if (list.length === 0) {
+        container.innerHTML = '<div style="font-size:0.8rem; color:var(--text-muted);">No active vehicles available for split allocation.</div>';
+        return;
+      }
+      container.innerHTML = list.map(v => `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 8px; border-radius:4px; background:var(--bg-card); border:1px solid var(--border-color);">
+          <label style="display:inline-flex; align-items:center; gap:7px; margin:0; cursor:pointer; font-size:0.82rem; font-weight:600;">
+            <input type="checkbox" class="exp-split-veh-chk" value="${v.id}" checked onchange="FleetLedger.updateExpenseSplitPreview()">
+            <span>${this.escapeHtml(v.registrationNumber)}</span>
+          </label>
+          <input type="number" class="form-control exp-split-veh-amt" data-veh-id="${v.id}" step="0.01" min="0" style="width:120px; padding:3px 6px; font-size:0.8rem; text-align:right;" readonly oninput="FleetLedger.updateExpenseSplitPreview()">
+        </div>
+      `).join('');
+      this.updateExpenseSplitPreview();
+    },
+
+    toggleAllSplitVehicles: function (checked) {
+      document.querySelectorAll('.exp-split-veh-chk').forEach(chk => { chk.checked = !!checked; });
+      this.updateExpenseSplitPreview();
+    },
+
+    updateExpenseSplitPreview: function () {
+      const mode = document.querySelector('input[name="exp-split-mode"]:checked')?.value || 'Equal';
+      const total = parseFloat(document.getElementById('exp-amount')?.value || '0') || 0;
+      const chks = Array.from(document.querySelectorAll('.exp-split-veh-chk'));
+      const selectedIds = chks.filter(c => c.checked).map(c => c.value);
+      const summaryEl = document.getElementById('exp-split-summary');
+
+      const totalCents = Math.round(total * 100);
+      const count = selectedIds.length;
+      const baseCents = count > 0 ? Math.floor(totalCents / count) : 0;
+      const remCents = count > 0 ? (totalCents % count) : 0;
+
+      let customSum = 0;
+      let selIdx = 0;
+      chks.forEach(c => {
+        const amtInput = document.querySelector(`.exp-split-veh-amt[data-veh-id="${c.value}"]`);
+        if (!amtInput) return;
+        if (!c.checked) {
+          amtInput.value = '';
+          amtInput.readOnly = true;
+          amtInput.disabled = true;
+          return;
+        }
+        amtInput.disabled = false;
+        if (mode === 'Equal') {
+          amtInput.readOnly = true;
+          const cents = baseCents + (selIdx < remCents ? 1 : 0);
+          amtInput.value = total > 0 ? (cents / 100).toFixed(2) : '0.00';
+          customSum += cents / 100;
+        } else {
+          amtInput.readOnly = false;
+          if (!amtInput.value && total > 0) {
+            const cents = baseCents + (selIdx < remCents ? 1 : 0);
+            amtInput.value = (cents / 100).toFixed(2);
+          }
+          customSum += parseFloat(amtInput.value || '0') || 0;
+        }
+        selIdx++;
+      });
+
+      if (summaryEl) {
+        if (count === 0) {
+          summaryEl.textContent = 'Select at least one active vehicle to split this expense.';
+          summaryEl.style.color = '#EF4444';
+        } else if (total <= 0) {
+          summaryEl.textContent = `${count} active vehicle(s) selected. Enter receipt Amount (KES) below.`;
+          summaryEl.style.color = 'var(--text-muted)';
+        } else if (Math.abs(customSum - total) <= 0.005) {
+          summaryEl.textContent = `Allocated KES ${customSum.toFixed(2)} across ${count} vehicle(s) — matches receipt total exactly.`;
+          summaryEl.style.color = '#10B981';
+        } else {
+          summaryEl.textContent = `Allocated KES ${customSum.toFixed(2)} vs Receipt KES ${total.toFixed(2)} (difference: KES ${(total - customSum).toFixed(2)}).`;
+          summaryEl.style.color = '#EF4444';
+        }
       }
     },
 
@@ -5662,6 +5835,7 @@
 
     saveExpense: async function (e) {
       e.preventDefault();
+      const scopeMode = document.getElementById('exp-scope-mode')?.value || 'FleetGeneral';
       const vehVal = this._expenseLockedVehicleId ? String(this._expenseLockedVehicleId) : (document.getElementById('exp-veh-select')?.value || '');
       const cat = document.getElementById('exp-category').value;
       if (!cat) {
@@ -5674,41 +5848,90 @@
       const amount = parseFloat(document.getElementById('exp-amount').value);
       const date = document.getElementById('exp-date').value;
       const rawDesc = document.getElementById('exp-desc').value.trim();
-      const standardExpEnums = ['Fuel', 'Repairs', 'Tyres', 'Insurance', 'Inspection', 'SaccoFee', 'Compliance', 'CarWash', 'Other'];
+      const standardExpEnums = [
+        'Fuel', 'Repairs', 'Maintenance', 'Tyres', 'Insurance', 'Inspection', 'Licence',
+        'Parking', 'Cleaning', 'SpareParts', 'SaccoFee', 'LoanAmortization', 'AdminOverhead',
+        'Other', 'PoliceBribe', 'ImpoundRelease', 'DriverAllowance', 'CarWash',
+        'SaccoLeviesAndFees', 'PermitsAndLicenses', 'RentAndUtilities', 'AdminAndDispatchPayroll',
+        'BankAndMobileMoneyFees', 'OfficeAndSharedSupplies', 'ProfessionalAndLegal'
+      ];
       const isCustomCat = !standardExpEnums.includes(cat);
       const desc = isCustomCat
         ? (rawDesc ? `[${catDisplayName}] ${rawDesc}` : `${catDisplayName} expense`)
         : (rawDesc || `${catDisplayName} expense`);
       const receipt = document.getElementById('exp-receipt').value.trim();
       const supplier = document.getElementById('exp-supplier').value.trim();
-      const litres = parseFloat(document.getElementById('exp-litres').value) || null;
-      const priceLitre = parseFloat(document.getElementById('exp-price-litre').value) || null;
-
-      const payload = {
-        scope: vehVal ? 'Vehicle' : 'FleetGeneral',
-        vehicleId: vehVal ? parseInt(vehVal) : null,
-        category: cat,
-        amount: amount,
-        expenseDate: new Date(date).toISOString(),
-        description: desc,
-        receiptPath: receipt || null,
-        supplier: supplier || null,
-        paymentMethod: document.getElementById('exp-payment-method')?.value || 'Cash',
-        fuelLitres: cat === 'Fuel' ? litres : null,
-        pricePerLitre: cat === 'Fuel' ? priceLitre : null,
-        renewsDocumentType: document.getElementById('exp-renews-doc')?.value || null,
-        newExpiryDate: document.getElementById('exp-new-expiry')?.value || null
-      };
+      const paymentMethod = document.getElementById('exp-payment-method')?.value || 'Cash';
 
       try {
-        const res = await fetch('/api/expenses', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.message || 'Failed to record expense');
+        if (scopeMode === 'Split') {
+          const splitMode = document.querySelector('input[name="exp-split-mode"]:checked')?.value || 'Equal';
+          const selectedChks = Array.from(document.querySelectorAll('.exp-split-veh-chk:checked'));
+          if (selectedChks.length === 0) {
+            alert('Please select at least one active vehicle to split this expense across.');
+            return;
+          }
+          const allocations = selectedChks.map(c => {
+            const amtEl = document.querySelector(`.exp-split-veh-amt[data-veh-id="${c.value}"]`);
+            return {
+              vehicleId: parseInt(c.value, 10),
+              customAmount: splitMode === 'Custom' ? (parseFloat(amtEl?.value || '0') || 0) : null
+            };
+          });
+          const res = await fetch('/api/expenses/split', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              category: isCustomCat ? 'Other' : cat,
+              totalAmount: amount,
+              expenseDate: new Date(date).toISOString(),
+              description: desc,
+              allocations,
+              splitMode,
+              paymentMethod,
+              supplier: supplier || null,
+              receiptPath: receipt || null
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.message || 'Failed to record split expense');
+          this.showToast(`Split expense recorded across ${data.vehicleCount} vehicle(s) [${data.allocationGroupId}].`, 'success');
+        } else {
+          if (scopeMode === 'Vehicle' && !vehVal) {
+            alert('Please select a vehicle for a vehicle-specific expense.');
+            document.getElementById('exp-veh-select')?.focus();
+            return;
+          }
+          const litres = parseFloat(document.getElementById('exp-litres').value) || null;
+          const priceLitre = parseFloat(document.getElementById('exp-price-litre').value) || null;
+          const odometerVal = parseInt(document.getElementById('exp-odometer')?.value || '', 10);
+
+          const payload = {
+            scope: scopeMode === 'Vehicle' ? 'Vehicle' : 'FleetGeneral',
+            vehicleId: scopeMode === 'Vehicle' ? parseInt(vehVal, 10) : null,
+            category: isCustomCat ? 'Other' : cat,
+            amount: amount,
+            expenseDate: new Date(date).toISOString(),
+            description: desc,
+            receiptPath: receipt || null,
+            supplier: supplier || null,
+            paymentMethod,
+            odometerReading: (scopeMode === 'Vehicle' && !Number.isNaN(odometerVal) && odometerVal > 0) ? odometerVal : null,
+            fuelLitres: cat === 'Fuel' ? litres : null,
+            pricePerLitre: cat === 'Fuel' ? priceLitre : null,
+            renewsDocumentType: scopeMode === 'Vehicle' ? (document.getElementById('exp-renews-doc')?.value || null) : null,
+            newExpiryDate: scopeMode === 'Vehicle' ? (document.getElementById('exp-new-expiry')?.value || null) : null
+          };
+
+          const res = await fetch('/api/expenses', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.message || 'Failed to record expense');
+          }
         }
         this.closeModals();
         this._expenseLockedVehicleId = null;
@@ -5732,14 +5955,15 @@
         ? optionsOrVehicleId
         : {
             vehicleId: optionsOrVehicleId ?? null,
-            mode: 'Maintenance',
+            mode: 'Repair',
             lockVehicle: false,
-            editRecordId: null
+            recordId: null
           };
-      const mode = String(opts.mode || 'Maintenance').toLowerCase() === 'downtime' ? 'downtime' : 'maintenance';
+      const rawMode = String(opts.mode || 'Repair').toLowerCase();
+      const mode = (rawMode === 'downtime' || rawMode === 'offroad' || rawMode === 'off-road') ? 'downtime' : 'maintenance';
       return this.openUnifiedServiceModal(
         opts.vehicleId ?? null,
-        opts.editRecordId ?? null,
+        opts.recordId ?? opts.editRecordId ?? null,
         mode,
         !!opts.lockVehicle
       );
@@ -9847,89 +10071,6 @@
       return this.openDriverShiftHistoryView(driverId, driverName);
     },
 
-    _deprecatedModalDriverShiftHistory: async function (driverId, driverName = '') {
-      try {
-        this._selectedModalHistoryDriverId = driverId;
-        const now = new Date();
-        const year = this._modalHistoryYear || now.getFullYear();
-        const month = this._modalHistoryMonth || (now.getMonth() + 1);
-
-        this.openModal('modal-driver-shift-history');
-
-        const tbody = document.getElementById('modal-dsh-table-tbody');
-        if (tbody) {
-          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:30px; color:var(--text-muted);"><span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Loading driver complete shift history...</td></tr>';
-        }
-
-        const nameEl = document.getElementById('modal-dsh-driver-name');
-        if (nameEl) nameEl.textContent = driverName || `Driver ${driverId}`;
-
-                statusBadgeHtml = `<span class="badge" style="background:rgba(236, 72, 153, 0.15); color:#EC4899; border:1px solid rgba(236, 72, 153, 0.3);">Approved Day Off</span>`;
-              }
-            } else if (item.isVehicleOffRoad) {
-              statusBadgeHtml = `<span class="badge" style="background:rgba(239, 68, 68, 0.15); color:#EF4444; border:1px solid rgba(239, 68, 68, 0.3);">⚠️ Grounded</span>`;
-            } else if (item.scheduleStatus === 'Completed') {
-              statusBadgeHtml = `<span class="badge badge-success">Completed</span>`;
-            } else if (item.scheduleStatus === 'Cancelled') {
-              statusBadgeHtml = `<span class="badge badge-secondary">Cancelled</span>`;
-            } else {
-              statusBadgeHtml = `<span class="badge badge-info">${item.scheduleStatus || 'Scheduled'}</span>`;
-            }
-
-            let remHtml = '';
-            if (item.remittanceStatus === 'Exempted') {
-              remHtml = `<span style="color:#10B981; font-weight:600;">KES 0</span> <span class="badge badge-secondary" style="font-size:0.7rem;">Exempted</span>`;
-            } else {
-              remHtml = `<strong>${this.fmtMoney(item.remittanceExpectedAmount)}</strong>`;
-            }
-
-            let actionsHtml = '';
-            if (item.isDayOff) {
-              actionsHtml = `
-                <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openSwapDayOffModal(${data.driverId}, '${dateStr}')" title="Swap this rest day for another day" style="font-size:0.75rem; padding:4px 8px;">
-                    🔄 Swap Day
-                  </button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.cancelDriverDayOff(${data.driverId}, '${dateStr}')" title="Restore driver to duty" style="font-size:0.75rem; padding:4px 8px; color:var(--color-danger);">
-                    Restore Duty
-                  </button>
-                </div>
-              `;
-            } else {
-              actionsHtml = `
-                <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
-                  <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.openEditShiftModal(${item.shiftId})" title="Adjust or edit shift" style="font-size:0.75rem; padding:4px 8px;">
-                    ✏️ Adjust
-                  </button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.openDriverAdHocDayOffModal(${data.driverId}, '${dateStr}')" title="Give driver day off on this date" style="font-size:0.75rem; padding:4px 8px;">
-                    ☕ Day Off
-                  </button>
-                </div>
-              `;
-            }
-
-            return `
-              <tr>
-                <td><strong>${dateStr}</strong></td>
-                <td>${item.dayOfWeek}</td>
-                <td><span class="badge" style="font-family:monospace; font-size:0.8rem; background:var(--bg-input); border:1px solid var(--border-color); color:var(--text-primary);">${this.escapeHtml(item.vehicleRegistration || '-')}</span></td>
-                <td>
-                  <span style="font-weight:600; font-size:0.82rem;">${item.shiftType || 'FullDay'}</span>
-                  ${item.notes ? `<div style="font-size:0.74rem; color:var(--text-muted); font-style:italic;">"${this.escapeHtml(item.notes)}"</div>` : ''}
-                </td>
-                <td>${statusBadgeHtml}</td>
-                <td class="num">${remHtml}</td>
-                <td style="text-align:right;">${actionsHtml}</td>
-              </tr>
-            `;
-          }).join('');
-        }
-      } catch (err) {
-        console.error('Failed to open driver shift history modal:', err);
-        this.showToast('Error', 'Failed to load driver shift history: ' + err.message, 'danger');
-      }
-    },
-
     openGiveDayOffFromHistoryModal: function () {
       if (!this._selectedModalHistoryDriverId) return;
       this.openDriverAdHocDayOffModal(this._selectedModalHistoryDriverId);
@@ -10157,6 +10298,15 @@
           fetch('/api/vehicles')
         ]);
         const txList = await txRes.json();
+        const drivers = await drvRes.json();
+        const vehicles = await vehRes.json();
+        const tx = (Array.isArray(txList) ? txList : []).find(t => t.id === txId);
+        if (!tx) {
+          alert('Bank transaction could not be found.');
+          return;
+        }
+        const txIdEl = document.getElementById('recon-tx-id');
+        if (txIdEl) txIdEl.value = String(tx.id);
         // Reason why automatic reconciliation stopped (Section 26)
         const reasonBanner = document.getElementById('recon-failure-banner');
         const reasonTitle = reasonBanner ? reasonBanner.firstElementChild : null;
@@ -10207,7 +10357,7 @@
           let fuzzyResult = 'Not matched or ambiguous.';
           let histResult = 'Historical assignment check not completed.';
 
-          if (tx.matchingMethod && tx.matchingMethod.includes('Exact')) {
+          if (tx.matchingMethod && (tx.matchingMethod.includes('Exact') || tx.matchingMethod.includes('Alias') || tx.matchingMethod === 'Matched')) {
             aliasResult = `Found matching alias for driver: ${tx.matchedDriverName || 'Driver'}`;
           }
           if (tx.matchedDriverName) {
@@ -13555,8 +13705,8 @@
           `<tr><td>Operating Revenue (4010)</td><td class="num">${fmt(pl.operatingRevenue)}</td></tr>`,
           `<tr><td>Other Operating Income</td><td class="num">${fmt(pl.otherRevenue)}</td></tr>`,
           `<tr><td><strong>Total Revenue</strong></td><td class="num"><strong>${fmt(pl.totalRevenue)}</strong></td></tr>`,
-          `<tr><td>Direct Operating Expenses</td><td class="num">${fmt(pl.directOperatingExpenses)}</td></tr>`,
-          `<tr><td>Administrative Expenses</td><td class="num">${fmt(pl.administrativeExpenses)}</td></tr>`,
+          `<tr><td>Direct Vehicle Costs (Operating)</td><td class="num">${fmt(pl.directOperatingExpenses)}</td></tr>`,
+          `<tr><td>General &amp; Admin Overhead</td><td class="num">${fmt(pl.administrativeExpenses)}</td></tr>`,
           `<tr><td>Depreciation Expenses</td><td class="num">${fmt(pl.depreciationExpenses)}</td></tr>`,
           `<tr><td>Loan Interest Expenses</td><td class="num">${fmt(pl.interestExpenses)}</td></tr>`,
           `<tr><td><strong>Net Profit / Loss</strong></td><td class="num"><strong>${fmt(pl.netProfitLoss)}</strong></td></tr>`
@@ -14925,8 +15075,8 @@
           `<tr class="stmt-indent"><td>Other Operating Income</td><td class="num">${this.fmtKes(pl.otherRevenue)}</td></tr>`,
           `<tr class="stmt-subtotal"><td>Total Revenue</td><td class="num">${this.fmtKes(pl.totalRevenue)}</td></tr>`,
           '<tr class="stmt-section-hdr"><td colspan="2">Expenses</td></tr>',
-          `<tr class="stmt-indent"><td>Direct Operating Expenses</td><td class="num">${this.fmtKes(pl.directOperatingExpenses)}</td></tr>`,
-          `<tr class="stmt-indent"><td>Administrative Expenses</td><td class="num">${this.fmtKes(pl.administrativeExpenses)}</td></tr>`,
+          `<tr class="stmt-indent"><td>Direct Vehicle Costs (Operating)</td><td class="num">${this.fmtKes(pl.directOperatingExpenses)}</td></tr>`,
+          `<tr class="stmt-indent"><td>General &amp; Admin Overhead</td><td class="num">${this.fmtKes(pl.administrativeExpenses)}</td></tr>`,
           `<tr class="stmt-indent"><td>Depreciation Expenses</td><td class="num">${this.fmtKes(pl.depreciationExpenses)}</td></tr>`,
           `<tr class="stmt-indent"><td>Loan Interest Expenses</td><td class="num">${this.fmtKes(pl.interestExpenses)}</td></tr>`,
           `<tr class="stmt-subtotal"><td>Total Expenses</td><td class="num">${this.fmtKes((pl.directOperatingExpenses || 0) + (pl.administrativeExpenses || 0) + (pl.depreciationExpenses || 0) + (pl.interestExpenses || 0))}</td></tr>`,

@@ -22,6 +22,11 @@ public class FleetLookupService(
 
     public async Task<List<FleetLookupItemDto>> GetLookupsByCategoryAsync(string category, bool activeOnly = true)
     {
+        if (string.Equals(category, "ExpenseCategory", StringComparison.OrdinalIgnoreCase))
+        {
+            await EnsureStandardExpenseCategoriesSeededAsync();
+        }
+
         var query = _dbContext.FleetLookupItems.AsNoTracking()
             .Where(l => l.Category == category);
 
@@ -213,5 +218,37 @@ public class FleetLookupService(
             requestedBy);
 
         return Result<bool>.Success(true);
+    }
+
+    private async Task EnsureStandardExpenseCategoriesSeededAsync()
+    {
+        var existingCodes = await _dbContext.FleetLookupItems
+            .AsNoTracking()
+            .Where(l => l.Category == "ExpenseCategory")
+            .Select(l => l.Code)
+            .ToListAsync();
+        var codeSet = new HashSet<string>(existingCodes, StringComparer.OrdinalIgnoreCase);
+
+        var now = DateTime.UtcNow;
+        var defaults = new List<FleetLookupItem>
+        {
+            new() { Category = "ExpenseCategory", Code = "SaccoLeviesAndFees", DisplayName = "SACCO Levies & Route Fees", Description = "SACCO monthly/membership levies and route/terminal fees not tied to one vehicle", MetadataJson = "{\"defaultScope\":\"FleetGeneral\",\"isDirectOperating\":false,\"glAccount\":\"5110\"}", SortOrder = 20, IsActive = true, IsSystemDefault = true, CreatedAt = now },
+            new() { Category = "ExpenseCategory", Code = "PermitsAndLicenses", DisplayName = "Permits & Business Licenses", Description = "County business permits and general regulatory filings", MetadataJson = "{\"defaultScope\":\"FleetGeneral\",\"isDirectOperating\":false,\"glAccount\":\"5110\"}", SortOrder = 21, IsActive = true, IsSystemDefault = true, CreatedAt = now },
+            new() { Category = "ExpenseCategory", Code = "RentAndUtilities", DisplayName = "Rent & Utilities (Office / Yard)", Description = "Office, yard/depot parking rent, electricity, water, Wi-Fi/internet", MetadataJson = "{\"defaultScope\":\"FleetGeneral\",\"isDirectOperating\":false,\"glAccount\":\"5110\"}", SortOrder = 22, IsActive = true, IsSystemDefault = true, CreatedAt = now },
+            new() { Category = "ExpenseCategory", Code = "AdminAndDispatchPayroll", DisplayName = "Admin & Dispatch Payroll", Description = "Office, dispatch, and admin salaries/allowances not tied to one vehicle", MetadataJson = "{\"defaultScope\":\"FleetGeneral\",\"isDirectOperating\":false,\"glAccount\":\"5110\"}", SortOrder = 23, IsActive = true, IsSystemDefault = true, CreatedAt = now },
+            new() { Category = "ExpenseCategory", Code = "BankAndMobileMoneyFees", DisplayName = "Bank & M-Pesa Paybill Fees", Description = "M-Pesa Paybill charges, bank ledger and transfer fees", MetadataJson = "{\"defaultScope\":\"FleetGeneral\",\"isDirectOperating\":false,\"glAccount\":\"5120\"}", SortOrder = 24, IsActive = true, IsSystemDefault = true, CreatedAt = now },
+            new() { Category = "ExpenseCategory", Code = "OfficeAndSharedSupplies", DisplayName = "Office & Shared Supplies", Description = "Stationery, software subscriptions, shared cleaning supplies, uniforms, first-aid kits", MetadataJson = "{\"defaultScope\":\"FleetGeneral\",\"isDirectOperating\":false,\"glAccount\":\"5110\"}", SortOrder = 25, IsActive = true, IsSystemDefault = true, CreatedAt = now },
+            new() { Category = "ExpenseCategory", Code = "ProfessionalAndLegal", DisplayName = "Professional, Audit & Legal", Description = "Accounting, audit, legal, and consultancy fees", MetadataJson = "{\"defaultScope\":\"FleetGeneral\",\"isDirectOperating\":false,\"glAccount\":\"5110\"}", SortOrder = 26, IsActive = true, IsSystemDefault = true, CreatedAt = now },
+            new() { Category = "ExpenseCategory", Code = "SpareParts", DisplayName = "Spare Parts & Components", Description = "Vehicle spare parts and consumables (GL 5020)", MetadataJson = "{\"defaultScope\":\"Vehicle\",\"isDirectOperating\":true,\"glAccount\":\"5020\"}", SortOrder = 13, IsActive = true, IsSystemDefault = true, CreatedAt = now },
+            new() { Category = "ExpenseCategory", Code = "Insurance", DisplayName = "Vehicle Insurance (5030)", Description = "Comprehensive / third-party vehicle insurance policy", MetadataJson = "{\"defaultScope\":\"Vehicle\",\"isDirectOperating\":true,\"glAccount\":\"5030\"}", SortOrder = 14, IsActive = true, IsSystemDefault = true, CreatedAt = now },
+            new() { Category = "ExpenseCategory", Code = "Inspection", DisplayName = "NTSA Inspection & Licensing (5030)", Description = "Vehicle NTSA inspection, speed governor, and PSV license renewals", MetadataJson = "{\"defaultScope\":\"Vehicle\",\"isDirectOperating\":true,\"glAccount\":\"5030\"}", SortOrder = 15, IsActive = true, IsSystemDefault = true, CreatedAt = now }
+        };
+
+        var missing = defaults.Where(d => !codeSet.Contains(d.Code)).ToList();
+        if (missing.Count > 0)
+        {
+            _dbContext.FleetLookupItems.AddRange(missing);
+            await _dbContext.SaveChangesAsync();
+        }
     }
 }

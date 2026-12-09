@@ -27,7 +27,8 @@ public record ExpenseDto(
     decimal? PricePerLitre,
     int? MaintenanceRecordId,
     DateTime CreatedAt,
-    bool IsCreditSettled = false
+    bool IsCreditSettled = false,
+    string? AllocationGroupId = null
 );
 
 public record SettleCreditExpenseDto(
@@ -94,4 +95,30 @@ public record ExpenseFilterDto(
     DateTime? EndDate = null,
     string? SearchTerm = null,
     bool IncludeVoided = false
+);
+
+public record VehicleExpenseSplitLineDto(
+    int VehicleId,
+    decimal? CustomAmount = null
+);
+
+public record CreateSplitExpenseDto(
+    ExpenseCategory Category,
+    decimal TotalAmount,
+    DateTime ExpenseDate,
+    string Description,
+    IReadOnlyList<VehicleExpenseSplitLineDto> Allocations,
+    string SplitMode = "Equal", // "Equal" | "Custom"
+    string PaymentMethod = "Cash",
+    string? Supplier = null,
+    string? Reference = null,
+    string? ReceiptPath = null,
+    string? Notes = null
+);
+
+public record SplitExpenseResultDto(
+    string AllocationGroupId,
+    decimal TotalAmount,
+    int VehicleCount,
+    IReadOnlyList<ExpenseDto> Expenses
 );

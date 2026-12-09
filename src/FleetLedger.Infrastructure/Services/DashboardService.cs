@@ -257,7 +257,7 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
             decimal vTarget = vRemittances.Sum(r => r.ExpectedAmount);
             decimal vAllocated = vRemittances.Sum(r => r.GetAuthoritativeAllocatedAmount());
             decimal vArrears = vRemittances.Sum(r => Math.Max(0m, r.ExpectedAmount - r.GetAuthoritativeAllocatedAmount()));
-            decimal vExpenses = recentExpenses.Where(e => e.VehicleId == v.Id).Sum(e => e.Amount);
+            decimal vExpenses = recentExpenses.Where(e => e.ExpenseScope == ExpenseScope.Vehicle && e.VehicleId == v.Id).Sum(e => e.Amount);
             decimal vNet = vAllocated - vExpenses;
             decimal collectionRate = vTarget > 0m ? Math.Round((vAllocated / vTarget) * 100m, 1) : 0.0m;
 

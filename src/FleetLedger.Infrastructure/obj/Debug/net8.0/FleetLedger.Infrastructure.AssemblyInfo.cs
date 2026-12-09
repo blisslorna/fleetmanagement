@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("FleetLedger.Infrastructure")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+46ba2bb0df81ecf643f18047d89c2e20367dd447")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6f66b10387a8f750b4126e31bb562eee3b1028d4")]
 [assembly: System.Reflection.AssemblyProductAttribute("FleetLedger.Infrastructure")]
 [assembly: System.Reflection.AssemblyTitleAttribute("FleetLedger.Infrastructure")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

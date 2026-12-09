@@ -351,15 +351,53 @@ public partial class BankReconciliationService(
 
         if (resolution.Status == PaymentResolutionStatus.Matched && resolution.DriverId.HasValue && resolution.VehicleId.HasValue)
         {
+            var requireManualSetting = await _dbContext.SystemSettings
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.SettingKey == "RequireManualDepositRouting", cancellationToken);
+            bool requireManualRouting = requireManualSetting == null ||
+                !bool.TryParse(requireManualSetting.SettingValue, out bool parsedManual) ||
+                parsedManual;
+
             decimal activeLoanBal = await _dbContext.DriverLoans
                 .Where(l => l.DriverId == resolution.DriverId.Value && l.Status == LoanStatus.Active)
                 .SumAsync(l => l.OutstandingPrincipal, cancellationToken);
 
+            // Auto-reconcile immediately when manual routing is disabled and no active driver loan requires split review
+            if (!requireManualRouting && activeLoanBal == 0m)
+            {
+                bankTx.Status = BankTransactionStatus.MatchedPendingConfirmation;
+                bankTx.FinalResolutionStatus = PaymentResolutionStatus.Matched;
+                _dbContext.BankTransactions.Add(bankTx);
+                await _dbContext.SaveChangesAsync(cancellationToken);
+
+                var routeRes = await RouteDepositAsync(new RouteBankDepositDto(
+                    BankTransactionId: bankTx.Id,
+                    Purpose: BankDepositPurpose.VehicleRemittance,
+                    DriverId: resolution.DriverId.Value,
+                    VehicleId: resolution.VehicleId.Value,
+                    DriverLoanId: null,
+                    Reason: $"Auto-Matched via depositor alias '{resolution.MatchedAlias ?? request.DepositorName}'",
+                    OverriddenBy: "AutoRouter"), cancellationToken);
+
+                return new IncomingPaymentResultDto(
+                    AutoMatched: true,
+                    BankTransactionId: bankTx.Id,
+                    PaymentId: routeRes.PaymentId,
+                    DepositorName: request.DepositorName,
+                    Amount: request.Amount,
+                    DriverName: resolution.DriverName,
+                    VehicleRegistration: resolution.VehicleRegistrationNumber,
+                    Status: "AutoReconciled",
+                    Message: routeRes.Summary
+                );
+            }
+
             string loanGuardMsg = activeLoanBal > 0m
-                ? $"Driver '{resolution.DriverName}' has BOTH open vehicle targets/arrears AND an active driver loan (KES {activeLoanBal:N2}). Please review or split allocation."
-                : $"Matched Driver '{resolution.DriverName}' ({resolution.VehicleRegistrationNumber}). Choose Deposit Purpose to confirm and route.";
+                ? $"Matched Driver '{resolution.DriverName}' ({resolution.VehicleRegistrationNumber}) via alias '{resolution.MatchedAlias ?? request.DepositorName}', who also has an active driver loan (KES {activeLoanBal:N2}). Please review or split allocation."
+                : $"Matched Driver '{resolution.DriverName}' ({resolution.VehicleRegistrationNumber}) via alias '{resolution.MatchedAlias ?? request.DepositorName}'. Confirm deposit purpose to credit ledger.";
 
             bankTx.Status = BankTransactionStatus.MatchedPendingConfirmation;
+            bankTx.FinalResolutionStatus = PaymentResolutionStatus.Matched;
             bankTx.ReviewReason = ReconciliationReviewReason.None;
             bankTx.ReviewReasonExplanation = loanGuardMsg;
             _dbContext.BankTransactions.Add(bankTx);
@@ -388,6 +426,31 @@ public partial class BankReconciliationService(
                 VehicleRegistration: resolution.VehicleRegistrationNumber,
                 Status: "MatchedPendingConfirmation",
                 Message: loanGuardMsg
+            );
+        }
+        else if (resolution.Status == PaymentResolutionStatus.DriverMatchedVehicleUnresolved ||
+                 resolution.Status == PaymentResolutionStatus.Ambiguous)
+        {
+            bankTx.Status = BankTransactionStatus.NeedsReview;
+            bankTx.ReviewReason = resolution.Status == PaymentResolutionStatus.Ambiguous
+                ? ReconciliationReviewReason.MultipleDriverCandidates
+                : ReconciliationReviewReason.DriverFoundVehicleUnresolved;
+            bankTx.ReviewReasonExplanation = resolution.ResolutionExplanation;
+            _dbContext.BankTransactions.Add(bankTx);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            await _notificationService.CreateReviewNotificationAsync(bankTx, bankTx.ReviewReasonExplanation);
+
+            return new IncomingPaymentResultDto(
+                AutoMatched: false,
+                BankTransactionId: bankTx.Id,
+                PaymentId: null,
+                DepositorName: request.DepositorName,
+                Amount: request.Amount,
+                DriverName: resolution.DriverName,
+                VehicleRegistration: null,
+                Status: "NeedsAttention",
+                Message: resolution.ResolutionExplanation
             );
         }
         else
@@ -917,12 +980,13 @@ public partial class BankReconciliationService(
             else
             {
                 // Resolve candidates / matched driver using PaymentResolutionService
+                string depName = !string.IsNullOrWhiteSpace(item.DepositorName) ? item.DepositorName : (item.OriginalDepositorName ?? string.Empty);
                 var resolution = await _paymentResolutionService.ResolvePaymentAsync(new PaymentResolutionRequestDto(
                     item.Id,
                     item.TransactionDate,
                     item.Amount,
-                    item.DepositorName,
-                    item.ExternalTransactionReference
+                    depName,
+                    $"{item.ExternalTransactionReference} {item.RawNarration}".Trim()
                 ));
 
                 driverId = resolution.DriverId;
@@ -930,7 +994,9 @@ public partial class BankReconciliationService(
                 vehicleId = resolution.VehicleId;
                 vehicleReg = resolution.VehicleRegistrationNumber;
                 candidates = resolution.AmbiguousCandidates ?? [];
-                matchingMethod = resolution.Status.ToString();
+                matchingMethod = resolution.DriverAliasId.HasValue
+                    ? "ExactAlias"
+                    : (!string.IsNullOrWhiteSpace(resolution.MatchedAlias) ? "Alias" : resolution.Status.ToString());
                 allocationStatus = "Unallocated";
             }
 
