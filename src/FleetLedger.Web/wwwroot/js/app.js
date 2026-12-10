@@ -224,8 +224,7 @@
             const ch = group.querySelector('.nav-children');
             if (ch) {
               if (willOpen) {
-                const count = ch.querySelectorAll('.nav-sub-item').length;
-                ch.style.maxHeight = (count * 40 + 24) + 'px';
+                ch.style.maxHeight = Math.max(ch.scrollHeight + 48, 1600) + 'px';
               } else {
                 ch.style.maxHeight = '0px';
               }
@@ -304,6 +303,9 @@
       } else if (sectionId === 'config-vehicle-occurrences') {
         displayPanelId = 'config-maintenance';
         sectionId = 'config-maintenance';
+      } else if (sectionId === 'backups') {
+        displayPanelId = 'settings';
+        sectionId = 'settings';
       }
 
       this.activeSection = sectionId;
@@ -346,8 +348,7 @@
             }
             const parentCh = parentGroup.querySelector('.nav-children');
             if (parentCh) {
-              const count = parentCh.querySelectorAll('.nav-sub-item').length;
-              parentCh.style.maxHeight = (count * 40 + 24) + 'px';
+              parentCh.style.maxHeight = Math.max(parentCh.scrollHeight + 48, 1600) + 'px';
             }
           } else {
             // Root-level item clicked (e.g. Dashboard or Reports)
@@ -600,6 +601,11 @@
       document.querySelectorAll('[data-accounting-deep="true"]').forEach(el => {
         el.style.display = allow ? '' : 'none';
       });
+      const finGroup = document.getElementById('nav-group-financial');
+      if (finGroup && finGroup.classList.contains('open')) {
+        const finCh = finGroup.querySelector('.nav-children');
+        if (finCh) finCh.style.maxHeight = Math.max(finCh.scrollHeight + 48, 1600) + 'px';
+      }
     },
 
     showAuthModal: function (type) {
@@ -723,10 +729,6 @@
           break;
         case 'users': if (typeof window.loadUsers === 'function') window.loadUsers(); break;
         case 'roles': this.loadRolesMatrix(); break;
-        case 'backups':
-          this.loadSettings();
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-          break;
         case 'audit': this.loadAudit(); break;
       }
     },
@@ -986,7 +988,7 @@
         let metaHtml = '';
         if (a.metadataJson) {
           let prettyMeta = a.metadataJson;
-          try { prettyMeta = JSON.stringify(JSON.parse(a.metadataJson), null, 2); } catch (_) {}
+          try { prettyMeta = JSON.stringify(JSON.parse(a.metadataJson), null, 2); } catch (_) { }
           metaHtml = `
             <div style="grid-column:1 / -1; margin-top:4px;">
               <details onclick="event.stopPropagation()">
@@ -3477,22 +3479,34 @@
         if (wfHolMode) wfHolMode.value = s.holidayUnansweredFallbackMode || 'AutoExempt';
         this.updateWorkflowBadges();
 
-        // Load Backup History only for Owner accounts
-        if (this.hasPermission('admin.backups')) {
-          this.loadBackupHistory();
-        }
         const canEditSettings = this.hasPermission('admin.settings');
-        const canEditHolidayPolicy = this.hasPermission('Settings.HolidayPolicy.Edit');
-        document.querySelectorAll('#view-settings input:not([readonly]), #view-settings select, #view-backups input:not([readonly]), #view-backups select').forEach(el => {
-          if (el.id === 'set-backup-password' || el.id === 'backup-history-search' || el.id === 'backup-history-limit') return;
+        const canEditHolidayPolicy = this.hasAnyPermission(['Settings.HolidayPolicy.Edit', 'admin.settings']);
+        document.querySelectorAll('#view-settings input:not([readonly]), #view-settings select').forEach(el => {
           if (el.id === 'wf-holiday-lead-days' || el.id === 'wf-holiday-cutoff-hour' || el.id === 'wf-holiday-fallback-mode') {
             el.disabled = !canEditHolidayPolicy;
           } else {
             el.disabled = !canEditSettings;
           }
+          if (!el.dataset.dirtyBound) {
+            el.dataset.dirtyBound = '1';
+            const markDirty = () => this.setSettingsDirtyState(true);
+            el.addEventListener('input', markDirty);
+            el.addEventListener('change', markDirty);
+          }
         });
+        this.setSettingsDirtyState(false);
       } catch (err) {
         console.error('Failed to load settings:', err);
+      }
+    },
+
+    setSettingsDirtyState: function (isDirty) {
+      const statusEl = document.getElementById('settings-dirty-status');
+      if (!statusEl) return;
+      if (isDirty) {
+        statusEl.innerHTML = '<strong style="color:#d97706;">● Unsaved changes</strong> — click <strong>Save All Settings</strong> to apply.';
+      } else {
+        statusEl.textContent = 'All changes saved.';
       }
     },
 
@@ -3556,6 +3570,7 @@
         this._syncSettingsField('set-sacco-fee', payload.saccoMonthlyFee);
         this._syncSettingsField('wf-sacco-fee', payload.saccoMonthlyFee);
         this.updateWorkflowBadges();
+        this.setSettingsDirtyState(false);
         this.showToast('System settings and workflow rules saved and audited.', 'success');
       };
 
@@ -3771,9 +3786,9 @@
             <td data-label="Actions">
               <div style="display:inline-flex; gap:6px; flex-wrap:wrap;">
                 ${fileExists
-                  ? `<a class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:5px; text-decoration:none;" href="/api/backup/download?fileName=${encodeURIComponent(b.fileName || '')}" download>⬇ Download</a>
+            ? `<a class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:5px; text-decoration:none;" href="/api/backup/download?fileName=${encodeURIComponent(b.fileName || '')}" download>⬇ Download</a>
                      <button type="button" class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; border-color:rgba(239,68,68,0.45); color:#EF4444;" data-backup-name="${safeName}" onclick="FleetLedger.restoreBackup(this.dataset.backupName)">${UI_ICONS.refresh} Restore</button>`
-                  : `<span style="color:var(--text-muted); font-size:0.82rem;">Unavailable on disk</span>`}
+            : `<span style="color:var(--text-muted); font-size:0.82rem;">Unavailable on disk</span>`}
                 ${b.isSafetySnapshot ? '' : `<button type="button" class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1;" title="${b.isPinned ? 'Unpin (allow auto-prune)' : 'Protect from auto-prune'}" data-backup-name="${safeName}" onclick="FleetLedger.toggleBackupProtection(this.dataset.backupName)">${b.isPinned ? 'Unpin' : 'Pin'}</button>`}
                 <button type="button" class="btn btn-secondary" style="padding:4px 10px; font-size:0.85rem; min-height:32px; line-height:1; color:#EF4444;" data-backup-name="${safeName}" data-backup-protected="${b.isProtected ? '1' : '0'}" onclick="FleetLedger.deleteBackup(this.dataset.backupName, this.dataset.backupProtected === '1')">Delete</button>
               </div>
@@ -5604,10 +5619,10 @@
       const opts = (optionsOrVehicleId && typeof optionsOrVehicleId === 'object')
         ? optionsOrVehicleId
         : {
-            vehicleId: optionsOrVehicleId ?? null,
-            scope: optionsOrVehicleId ? 'Vehicle' : 'General',
-            lockVehicle: false
-          };
+          vehicleId: optionsOrVehicleId ?? null,
+          scope: optionsOrVehicleId ? 'Vehicle' : 'General',
+          lockVehicle: false
+        };
       const preselectedVehicleId = opts.vehicleId ?? null;
       const rawScope = opts.scope || (preselectedVehicleId ? 'Vehicle' : 'FleetGeneral');
       const requestedScope = rawScope === 'General' ? 'FleetGeneral' : rawScope;
@@ -5959,11 +5974,11 @@
       const opts = (optionsOrVehicleId && typeof optionsOrVehicleId === 'object')
         ? optionsOrVehicleId
         : {
-            vehicleId: optionsOrVehicleId ?? null,
-            mode: 'Repair',
-            lockVehicle: false,
-            recordId: null
-          };
+          vehicleId: optionsOrVehicleId ?? null,
+          mode: 'Repair',
+          lockVehicle: false,
+          recordId: null
+        };
       const rawMode = String(opts.mode || 'Repair').toLowerCase();
       const mode = (rawMode === 'downtime' || rawMode === 'offroad' || rawMode === 'off-road') ? 'downtime' : 'maintenance';
       return this.openUnifiedServiceModal(
@@ -9091,10 +9106,10 @@
                 <span>⏰ ${timesStr}</span>
               </div>
               ${item.isPublicHoliday ? (item.isHolidayDecisionPending
-                ? `<div style="font-size:0.74rem; color:#D97706; font-weight:700; margin-top:2px;">Target Held (Pending Decision)</div>`
-                : (item.holidayDecisionStatus === 'Exempted' || (item.indicativeTarget || 0) === 0
-                  ? `<div style="font-size:0.74rem; color:#D97706; font-weight:700; margin-top:2px;">KES 0 (Holiday Exempt)</div>`
-                  : `<div style="font-size:0.74rem; color:#10B981; font-weight:700; margin-top:2px;">Target: ${this.fmtMoney(item.indicativeTarget)} (${this.escapeHtml(item.holidayWorkOutcome || 'Worked')})</div>`)) : ''}
+              ? `<div style="font-size:0.74rem; color:#D97706; font-weight:700; margin-top:2px;">Target Held (Pending Decision)</div>`
+              : (item.holidayDecisionStatus === 'Exempted' || (item.indicativeTarget || 0) === 0
+                ? `<div style="font-size:0.74rem; color:#D97706; font-weight:700; margin-top:2px;">KES 0 (Holiday Exempt)</div>`
+                : `<div style="font-size:0.74rem; color:#10B981; font-weight:700; margin-top:2px;">Target: ${this.fmtMoney(item.indicativeTarget)} (${this.escapeHtml(item.holidayWorkOutcome || 'Worked')})</div>`)) : ''}
               ${item.notes ? `<div style="font-size:0.73rem; color:var(--text-muted); font-style:italic; margin-top:2px;">"${this.escapeHtml(item.notes)}"</div>` : ''}
             </div>
           `;
@@ -9507,7 +9522,7 @@
       unseenUrgent.forEach(item => seenSet.add(item.id));
       try {
         sessionStorage.setItem('fl_seen_action_center_v1', JSON.stringify(Array.from(seenSet)));
-      } catch (_) {}
+      } catch (_) { }
 
       const first = unseenUrgent[0];
       const extraMsg = unseenUrgent.length > 1 ? ` (+${unseenUrgent.length - 1} more urgent)` : '';

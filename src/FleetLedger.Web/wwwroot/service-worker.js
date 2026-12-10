@@ -1,5 +1,5 @@
 /* FleetLedger Production PWA Service Worker */
-const CACHE_VERSION = 'fleetledger-v1.0.139';
+const CACHE_VERSION = 'fleetledger-v1.0.142';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const READ_API_CACHE = `${CACHE_VERSION}-api-read`;

@@ -392,7 +392,7 @@ body {
 }
 
 .nav-group.open .nav-children {
-  max-height: 500px;
+  max-height: 2000px;
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -403,19 +403,19 @@ body {
 
 /* Dynamic space allocated according to number of child items */
 #nav-group-drivers.open .nav-children {
-  max-height: 180px;
+  max-height: 600px;
 }
 
 #nav-group-fleet.open .nav-children {
-  max-height: 180px;
+  max-height: 600px;
 }
 
 #nav-group-financial.open .nav-children {
-  max-height: 480px;
+  max-height: 2000px;
 }
 
 #nav-group-admin.open .nav-children {
-  max-height: 280px;
+  max-height: 600px;
 }
 
 [data-theme="dark"] .nav-group.open .nav-children {

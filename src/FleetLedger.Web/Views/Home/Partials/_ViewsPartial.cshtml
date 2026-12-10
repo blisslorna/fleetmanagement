@@ -1566,321 +1566,145 @@
           </div>
         </section>
 
-        <!-- 15. Settings & Backups View -->
+        <!-- 15. System Settings View -->
         <section id="view-settings" class="view-panel" style="display:none;">
-          <!-- Full System Operations & Workflow Card -->
-          <div class="card-section" style="margin-bottom:20px;">
+          <div class="card-section">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <h2 class="card-title" style="margin:0;">System Operations &amp; End-to-End Workflow</h2>
-                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:3px;">Complete map of EAT target generation, public holidays, downtime, 3-tier routing &amp; fees (5120), FIFO arrears &amp; prepayments (2120), cash driver loans (1130) vs. shortfalls, vehicle loans (2210/5310), month-end close, and Owner-only backups.</div>
+                <h2 class="card-title" style="margin:0;">System Settings</h2>
+                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:3px;">Configure fleet defaults, daily targets, holiday rules, payment matching, and security controls.</div>
               </div>
-              <button type="button" class="btn btn-primary" data-perm-any="admin.settings,Settings.HolidayPolicy.Edit" onclick="FleetLedger.saveWorkflowSettings(this)">Save All Workflow Rules</button>
+              <button type="button" class="btn btn-primary" data-perm-any="admin.settings,Settings.HolidayPolicy.Edit" onclick="FleetLedger.saveWorkflowSettings(this)">Save Settings</button>
             </div>
 
             <div style="padding:20px; display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px;">
-              <!-- 1. Fleet, Drivers & Downtime -->
-              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:10px;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <strong style="font-size:0.95rem;">1. Fleet, Drivers &amp; Downtime Compliance</strong>
-                  <span class="badge badge-info">Operations</span>
+              <!-- 1. General & Fleet Defaults -->
+              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:12px;">
+                <div>
+                  <strong style="font-size:0.95rem;">1. General &amp; Fleet Defaults</strong>
+                  <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Default financial values applied across your fleet.</div>
                 </div>
-                <ol style="margin:0; padding-left:18px; font-size:0.82rem; color:var(--text-muted); line-height:1.5;">
-                  <li><strong>Vehicles &amp; Routes:</strong> Active vehicles hold their own <code>ExpectedDailyRemittance</code> and assigned route; new vehicles never auto-backfill targets before inception.</li>
-                  <li><strong>Drivers &amp; Aliases:</strong> Assign primary/co-drivers, weekly <code>RoutineDayOff</code>, and normalized bank/M-Pesa <strong>Depositor Aliases</strong>.</li>
-                  <li><strong>Vehicle Downtime:</strong> Occurrences (breakdown, accident, service) or statuses <code>UnderMaintenance</code>/<code>Inactive</code> auto-exempt targets to <code>KES 0</code> and pause prepayment consumption.</li>
-                </ol>
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:2px;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Doc Expiry Alert (Days)</label>
-                    <input type="number" id="wf-doc-expiry-days" class="form-control" min="1" max="180" style="padding:4px 8px;">
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Default Daily Target (KES)</label>
+                    <input type="number" id="set-daily-target" class="form-control" min="0" step="100" style="padding:6px 10px;">
                   </div>
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Service Buffer (km)</label>
-                    <input type="number" id="wf-maint-buffer-km" class="form-control" min="0" max="10000" step="100" style="padding:4px 8px;">
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">SACCO Monthly Fee (KES)</label>
+                    <input type="number" id="set-sacco-fee" class="form-control" min="0" step="100" style="padding:6px 10px;">
                   </div>
-                </div>
-                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:4px;">
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('vehicles')">Vehicles &rarr;</button>
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('drivers')">Drivers &rarr;</button>
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('vehicle-downtime')">Downtime &rarr;</button>
+                  <div>
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Default Bank Name</label>
+                    <input type="text" id="set-default-bank" class="form-control" placeholder="Equity Bank" style="padding:6px 10px;">
+                  </div>
+                  <div>
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Operating Currency</label>
+                    <input type="text" id="set-default-currency" class="form-control" readonly style="padding:6px 10px;">
+                  </div>
                 </div>
               </div>
 
-              <!-- 2. EAT Target Generation & Public Holidays -->
-              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:10px;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <strong style="font-size:0.95rem;">2. EAT Daily Targets &amp; Public Holidays</strong>
+              <!-- 2. Daily Targets & Public Holidays -->
+              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                  <div>
+                    <strong style="font-size:0.95rem;">2. Daily Targets &amp; Public Holidays</strong>
+                    <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">How daily targets generate (EAT) and how holidays are handled.</div>
+                  </div>
                   <span id="wf-badge-targets" class="badge badge-success">Automatic</span>
                 </div>
-                <ol style="margin:0; padding-left:18px; font-size:0.82rem; color:var(--text-muted); line-height:1.5;">
-                  <li><strong>EAT Target Generation:</strong> Startup &amp; hourly background jobs create daily targets on Nairobi EAT time (<code>UTC+3</code>) starting from each vehicle's inception date.</li>
-                  <li><strong>Public Holiday Decisions:</strong> Holiday dates hold remittances in <code>PendingHolidayDecision</code> (zero arrears) and alert the Owner to choose <strong>Exempt (0%)</strong>, <strong>Enforce (100%)</strong>, <strong>Reduced (%)</strong>, or <strong>Per-Driver</strong> targets.</li>
-                  <li><strong>Day Close &amp; Shortfalls:</strong> Open days stay <code>Pending</code>; closing a day marks unpaid balances as <code>Underpaid</code> daily remittance shortfalls (never converted into driver loans).</li>
-                </ol>
-                <label style="display:flex; align-items:center; gap:8px; font-size:0.83rem; cursor:pointer;">
-                  <input type="checkbox" id="wf-auto-targets" onchange="FleetLedger.updateWorkflowBadges()"> Auto-generate missed daily targets
+                <label style="display:flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer;">
+                  <input type="checkbox" id="wf-auto-targets" onchange="FleetLedger.updateWorkflowBadges()">
+                  <span>Auto-generate missed daily targets</span>
                 </label>
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Backfill Window (Days)</label>
-                    <input type="number" id="wf-backfill-days" class="form-control" min="1" max="365" style="padding:4px 8px;">
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Backfill Window (Days)</label>
+                    <input type="number" id="wf-backfill-days" class="form-control" min="1" max="365" style="padding:6px 10px;">
                   </div>
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">SACCO Monthly Fee (KES)</label>
-                    <input type="number" id="wf-sacco-fee" class="form-control" min="0" step="100" style="padding:4px 8px;" oninput="FleetLedger._syncSettingsField('set-sacco-fee', this.value)">
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Holiday Advance Alert (Days)</label>
+                    <input type="number" id="wf-holiday-lead-days" class="form-control" min="0" max="30" style="padding:6px 10px;">
                   </div>
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Holiday Lead Alert (Days)</label>
-                    <input type="number" id="wf-holiday-lead-days" class="form-control" min="0" max="30" style="padding:4px 8px;">
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Holiday Cutoff Hour (EAT 0–23)</label>
+                    <input type="number" id="wf-holiday-cutoff-hour" class="form-control" min="0" max="23" style="padding:6px 10px;">
                   </div>
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Holiday Cutoff Hour (EAT)</label>
-                    <input type="number" id="wf-holiday-cutoff-hour" class="form-control" min="0" max="23" style="padding:4px 8px;">
-                  </div>
-                  <div style="grid-column:1 / -1;">
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Unanswered Holiday Fallback</label>
-                    <select id="wf-holiday-fallback-mode" class="form-control" style="padding:4px 8px;">
-                      <option value="AutoExempt">Auto-Exempt (Set KES 0 after cutoff)</option>
-                      <option value="HoldPending">Hold Pending (Keep arrears protected until decided)</option>
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">If Holiday Is Unanswered</label>
+                    <select id="wf-holiday-fallback-mode" class="form-control" style="padding:6px 10px;">
+                      <option value="AutoExempt">Auto-Exempt (KES 0 target)</option>
+                      <option value="HoldPending">Hold Pending (No arrears until decided)</option>
                     </select>
                   </div>
                 </div>
-                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:4px;">
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('remittances')">Daily Remittances &rarr;</button>
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('config-public-holidays')">Public Holidays &rarr;</button>
-                </div>
               </div>
 
-              <!-- 3. 3-Tier Bank/M-Pesa Routing, Loan Protection & Fee Extraction -->
-              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:10px;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <strong style="font-size:0.95rem;">3. 3-Tier Inflow Routing, Protection &amp; Fees</strong>
+              <!-- 3. Payment Matching & Prepayments -->
+              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                  <div>
+                    <strong style="font-size:0.95rem;">3. Payment Matching &amp; Prepayments</strong>
+                    <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Control bank/M-Pesa deposit matching and advance payment use.</div>
+                  </div>
                   <span id="wf-badge-routing" class="badge badge-warning">Manual Review</span>
                 </div>
-                <ol style="margin:0; padding-left:18px; font-size:0.82rem; color:var(--text-muted); line-height:1.5;">
-                  <li><strong>3-Tier Matching &amp; Fee Extraction:</strong> Webhooks, API &amp; CSV inflows run Exact Alias &rarr; Fuzzy Confidence &rarr; Manual Review; M-Pesa/bank charges post cleanly to <code>5120</code> while gross credit clears to <code>1020</code>/<code>1030</code>.</li>
-                  <li><strong>Purpose Routing &amp; Loan Protection:</strong> Routing to <code>DriverLoanRepayment</code> or <code>BusinessLoanRepayment</code> requires an active pending loan matching the selected driver/vehicle (no overpayment or misattribution).</li>
-                  <li><strong>Direct Owner Receipts:</strong> Record cash/M-Pesa handoffs directly into the ledger with <code>X-Idempotency-Key</code> protection.</li>
-                </ol>
-                <label style="display:flex; align-items:center; gap:8px; font-size:0.83rem; cursor:pointer;">
-                  <input type="checkbox" id="wf-manual-routing" onchange="FleetLedger.updateWorkflowBadges()"> Require manual purpose routing before applying
+                <label style="display:flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer;">
+                  <input type="checkbox" id="wf-manual-routing" onchange="FleetLedger.updateWorkflowBadges()">
+                  <span>Require manual review before applying incoming deposits</span>
                 </label>
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-                  <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Match Confidence (%)</label>
-                    <input type="number" id="set-matching-threshold" class="form-control" min="0" max="100" style="padding:4px 8px;">
-                  </div>
-                  <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Auto-Confirm Threshold (%)</label>
-                    <input type="number" id="wf-auto-confirm-conf" class="form-control" min="0" max="100" style="padding:4px 8px;">
-                  </div>
-                </div>
-                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:4px;">
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('bank-recon')">Inflows &amp; Reconciliation &rarr;</button>
-                </div>
-              </div>
-
-              <!-- 4. FIFO Arrears Settlement & Tomorrow Prepayments (2120) -->
-              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:10px;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <strong style="font-size:0.95rem;">4. FIFO Arrears &amp; Tomorrow Prepayments (2120)</strong>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                  <label style="display:flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer; margin:0;">
+                    <input type="checkbox" id="wf-auto-prepayments" onchange="FleetLedger.updateWorkflowBadges()">
+                    <span>Auto-apply vehicle prepayments on active driving days</span>
+                  </label>
                   <span id="wf-badge-prepay" class="badge badge-success">Automatic</span>
                 </div>
-                <ol style="margin:0; padding-left:18px; font-size:0.82rem; color:var(--text-muted); line-height:1.5;">
-                  <li><strong>FIFO Arrears First:</strong> Vehicle remittance allocations always settle the oldest open/<code>Underpaid</code> daily remittance first in chronological order before current-day targets.</li>
-                  <li><strong>Tomorrow Prepayment (<code>2120</code>):</strong> Surplus above settled arrears is held in <code>2120 Unearned Vehicle Prepayments</code> when confirmed as a vehicle prepayment.</li>
-                  <li><strong>Maturity &amp; Protection:</strong> Prepayments auto-apply only on active operating days (never burned on holidays or downtime) and recognize revenue once per due day.</li>
-                </ol>
-                <label style="display:flex; align-items:center; gap:8px; font-size:0.83rem; cursor:pointer;">
-                  <input type="checkbox" id="wf-auto-prepayments" onchange="FleetLedger.updateWorkflowBadges()"> Auto-apply allocated vehicle prepayments
-                </label>
-                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:4px;">
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('prepayments')">Prepayment Ledger &rarr;</button>
-                </div>
-              </div>
-
-              <!-- 5. Cash-Funded Driver Loans (1130), Shortfall Separation & Vehicle Loans -->
-              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:10px;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <strong style="font-size:0.95rem;">5. Cash Driver Loans (1130) &amp; Vehicle Financing</strong>
-                  <span class="badge badge-info">Subledgers</span>
-                </div>
-                <ol style="margin:0; padding-left:18px; font-size:0.82rem; color:var(--text-muted); line-height:1.5;">
-                  <li><strong>Separate Driver Loans (<code>1130</code>):</strong> Driver loans strictly disburse real liquid cash (<code>1010</code>/<code>1020</code>/<code>1030</code>) with live balance checks &amp; overdraft guards — daily shortfalls remain solely in <code>DailyRemittances</code>.</li>
-                  <li><strong>Vehicle-Tagged Business Loans (<code>2210</code>/<code>5310</code>):</strong> Track lender proceeds to liquid accounts or directly to <code>1510 Vehicles</code>; repayments deduct chosen liquid accounts and tag <code>5310</code> interest by <code>VehicleId</code> for per-vehicle P&amp;L.</li>
-                  <li><strong>Savings &amp; Expenses:</strong> Driver savings (<code>2130</code>) and workshop/operating bills stay tied to GL control accounts.</li>
-                </ol>
-                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:4px;">
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('accounting-dloans')">Driver Loans &rarr;</button>
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('accounting-bloans')">Business Loans &rarr;</button>
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('expenses')">Expenses &rarr;</button>
-                </div>
-              </div>
-
-              <!-- 6. Double-Entry GL, Month-End Close, Audit & Owner Backups -->
-              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:10px;">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <strong style="font-size:0.95rem;">6. GL Integrity, Month-End Close &amp; Owner Backups</strong>
-                  <span class="badge badge-success">Enforced</span>
-                </div>
-                <ol style="margin:0; padding-left:18px; font-size:0.82rem; color:var(--text-muted); line-height:1.5;">
-                  <li><strong>Double-Entry GL &amp; Month-End Close:</strong> Every financial journal requires <code>Debits == Credits</code> in <code>KES</code>; guided Month-End checks pending bank items, depreciation (<code>5210</code>/<code>1590</code>), and 12-area tie-out before period lock.</li>
-                  <li><strong>Classified Audit Trail:</strong> All access denials, mutations, and restores log with classification &amp; severity.</li>
-                  <li><strong>Owner-Only Backups:</strong> Encrypted <code>.flb</code> archives reside outside <code>wwwroot</code>; restores require typed <code>RESTORE</code> confirmation and create a pre-restore safety snapshot.</li>
-                </ol>
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Session Lock (Mins, 0=Off)</label>
-                    <input type="number" id="wf-session-lock-min" class="form-control" min="0" max="240" style="padding:4px 8px;">
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Minimum Match Confidence (%)</label>
+                    <input type="number" id="set-matching-threshold" class="form-control" min="0" max="100" style="padding:6px 10px;">
                   </div>
                   <div>
-                    <label style="font-size:0.76rem; color:var(--text-muted); display:block;">Period Auto-Lock (Days, 0=Off)</label>
-                    <input type="number" id="wf-auto-lock-days" class="form-control" min="0" max="365" style="padding:4px 8px;">
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Auto-Confirm Threshold (%)</label>
+                    <input type="number" id="wf-auto-confirm-conf" class="form-control" min="0" max="100" style="padding:6px 10px;">
                   </div>
                 </div>
-                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:4px;">
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('accounting-periods')">Month-End Close &rarr;</button>
-                  <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('audit')">Audit Trail &rarr;</button>
-                  <button type="button" class="btn btn-secondary" data-owner-only="true" style="font-size:0.75rem; padding:4px 8px;" onclick="FleetLedger.navigateTo('backups')">Backup &amp; Recovery &rarr;</button>
-                </div>
               </div>
-            </div>
-          </div>
 
-          <div class="card-section">
-            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-              <h2 class="card-title" style="margin:0;">Fleet System Settings</h2>
-              <button type="button" class="btn btn-primary btn-sm" data-perm-any="admin.settings" onclick="FleetLedger.saveWorkflowSettings(this)">Save System Settings</button>
+              <!-- 4. Compliance Alerts & Security Controls -->
+              <div style="padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); display:flex; flex-direction:column; gap:12px;">
+                <div>
+                  <strong style="font-size:0.95rem;">4. Alerts &amp; Security Controls</strong>
+                  <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Reminder thresholds, inactivity lock, and accounting period lock.</div>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                  <div>
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Document Expiry Alert (Days)</label>
+                    <input type="number" id="wf-doc-expiry-days" class="form-control" min="1" max="180" style="padding:6px 10px;">
+                  </div>
+                  <div>
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Service Due Warning (km)</label>
+                    <input type="number" id="wf-maint-buffer-km" class="form-control" min="0" max="10000" step="100" style="padding:6px 10px;">
+                  </div>
+                  <div>
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Session Auto-Lock (Mins, 0=Off)</label>
+                    <input type="number" id="wf-session-lock-min" class="form-control" min="0" max="240" style="padding:6px 10px;">
+                  </div>
+                  <div>
+                    <label class="form-label" style="font-size:0.78rem; margin-bottom:4px;">Auto-Lock Prior Month (Days, 0=Off)</label>
+                    <input type="number" id="wf-auto-lock-days" class="form-control" min="0" max="365" style="padding:6px 10px;">
+                  </div>
+                </div>
+              </div>
             </div>
-            <div style="padding:24px; display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:16px;">
-              <div class="form-group">
-                <label class="form-label">Operating Currency</label>
-                <input type="text" id="set-default-currency" class="form-control" readonly>
-              </div>
-              <div class="form-group">
-                <label class="form-label">Standard Daily Remittance Target (KES)</label>
-                <input type="number" id="set-daily-target" class="form-control" min="0" step="100">
-              </div>
-              <div class="form-group">
-                <label class="form-label">SACCO Monthly Fee (KES)</label>
-                <input type="number" id="set-sacco-fee" class="form-control" min="0" step="100" oninput="FleetLedger._syncSettingsField('wf-sacco-fee', this.value)">
-              </div>
-              <div class="form-group">
-                <label class="form-label">Default Bank Name</label>
-                <input type="text" id="set-default-bank" class="form-control" placeholder="Equity Bank">
-              </div>
-              <div class="form-group" style="grid-column:1 / -1;">
-                <label class="form-label">Database Connection (Masked)</label>
-                <div id="set-masked-conn" style="padding:10px; background:var(--bg-input); border:1px solid var(--border-color); border-radius:6px; font-family:monospace; font-size:0.85rem;">-</div>
-              </div>
-            </div>
-          </div>
-        </section>
 
-        <!-- 15B. Dedicated Backup & Recovery View (Owner Only) -->
-        <section id="view-backups" class="view-panel" style="display:none;">
-          <div class="card-section" style="margin-bottom:20px;">
-            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-              <div>
-                <h2 class="card-title" style="margin:0;">Backup Policy &amp; Encryption</h2>
-                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:3px;">Configure automated server schedules, archive retention limits, and DPAPI encryption credentials.</div>
-              </div>
-              <button type="button" class="btn btn-primary btn-sm" data-owner-only="true" data-perm-any="admin.backups,admin.settings" onclick="FleetLedger.saveWorkflowSettings(this)">Save Backup Settings</button>
-            </div>
-            <div style="padding:24px; display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:16px;">
-              <div class="form-group owner-backup-only" data-owner-only="true" style="margin:0;">
-                <label class="form-label">Server Backup Storage</label>
-                <input type="text" id="set-backup-storage-status" class="form-control" readonly title="Server filesystem paths are kept protected on the backend">
-              </div>
-              <div class="form-group owner-backup-only" data-owner-only="true" style="margin:0;">
-                <label class="form-label">Auto-Backup Schedule</label>
-                <select id="set-auto-backup-schedule" class="form-control">
-                  <option value="0">Disabled</option>
-                  <option value="1">Daily On Startup</option>
-                  <option value="2">Daily On Exit</option>
-                  <option value="3">Every 12 Hours</option>
-                </select>
-              </div>
-              <div class="form-group owner-backup-only" data-owner-only="true" style="margin:0;">
-                <label class="form-label">Startup Cooldown (Minutes)</label>
-                <input type="number" id="wf-startup-backup-cooldown" class="form-control" min="0" max="1440" value="240">
-                <small style="color:var(--text-muted); font-size:0.75rem; display:block; margin-top:4px;">Skips duplicate startup snapshots on rapid restarts (default: 240 min; 0 = off).</small>
-              </div>
-              <div class="form-group owner-backup-only" data-owner-only="true" style="margin:0;">
-                <label class="form-label">Backup Retention (Count)</label>
-                <input type="number" id="wf-backup-retention" class="form-control" min="1" max="365">
-                <small style="color:var(--text-muted); font-size:0.75rem; display:block; margin-top:4px;">Oldest unprotected backups are automatically pruned after a new backup succeeds. Pre-restore safety snapshots and pinned archives are protected from auto-pruning.</small>
-              </div>
-              <div id="backup-encryption-settings-box" class="form-group owner-backup-only" data-owner-only="true" style="grid-column:1 / -1; margin:0; padding:14px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body);">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
-                  <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:600; margin:0;">
-                    <input type="checkbox" id="set-enable-backup-encryption" onchange="FleetLedger.updateBackupEncryptionStatusUi()">
-                    <span>Encrypt Server Backups (.flb)</span>
-                  </label>
-                  <span id="set-backup-cred-status" class="badge badge-secondary">Unencrypted (Passphrase Not Set)</span>
-                </div>
-                <div id="set-backup-cred-hint" style="font-size:0.8rem; color:var(--text-muted); margin-bottom:10px;">
-                  Backups use compressed .flb containers. Configure a DPAPI passphrase and enable encryption to protect new archives with AES-256-GCM.
-                </div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                  <input type="password" id="set-backup-password" class="form-control" style="max-width:280px;" placeholder="Set new DPAPI passphrase (min 6 chars)" autocomplete="new-password">
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.saveBackupPassword(this)">Save Passphrase</button>
-                  <button type="button" class="btn btn-secondary btn-sm" style="color:var(--color-danger);" onclick="FleetLedger.clearBackupPassword(this)">Clear</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Server Backups Section (Owner Only) -->
-          <div id="backup-recovery-section" class="card-section owner-backup-only" data-owner-only="true">
-            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-              <h2 class="card-title" style="margin:0;">Server Database Backups &amp; Safety Snapshots (Owner Only)</h2>
+            <div id="settings-save-bar" data-perm-any="admin.settings,Settings.HolidayPolicy.Edit" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:14px 20px; border-top:1px solid var(--border-color); background:var(--bg-body); border-radius:0 0 var(--radius-md) var(--radius-md);">
+              <span id="settings-dirty-status" style="font-size:0.84rem; color:var(--text-muted);">All changes saved.</span>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <a href="/api/accounting/export-backup" class="btn btn-secondary acct-editor-only" style="text-decoration:none;">📦 Export Full Ledger Backup (.ZIP)</a>
-                <button class="btn btn-primary" onclick="FleetLedger.triggerManualBackup(this)">+ Create Server Backup</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.loadSettings()">Discard Changes</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.saveWorkflowSettings(this)">Save Settings</button>
               </div>
-            </div>
-            <div style="padding:16px 20px 10px 20px;">
-              <p style="color:var(--text-muted); font-size:0.85rem; margin:0 0 12px 0;">Restricted to Owner accounts only. Archives are stored safely outside <code>wwwroot</code>. Every restore requires typed confirmation and verifies a pre-restore safety snapshot before modifying production data.</p>
-              <div id="backup-restore-success-banner" style="display:none; padding:10px 14px; border-radius:var(--radius-sm); background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35); color:var(--text-main); font-size:0.84rem; margin-bottom:12px; justify-content:space-between; align-items:center; gap:10px;">
-                <span id="backup-restore-success-text"></span>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.dismissBackupRestoreBanner()">Dismiss</button>
-              </div>
-              <div id="backup-history-toolbar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 12px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body);">
-                <div id="backup-filter-pills" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-                  <button type="button" class="btn btn-primary btn-sm" data-backup-filter="All" onclick="FleetLedger.setBackupFilter('All')">All</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-backup-filter="Manual" onclick="FleetLedger.setBackupFilter('Manual')">Manual</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-backup-filter="Startup" onclick="FleetLedger.setBackupFilter('Startup')">Startup</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-backup-filter="PreRestoreSafety" onclick="FleetLedger.setBackupFilter('PreRestoreSafety')">Safety Snapshots</button>
-                </div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                  <input type="search" id="backup-history-search" class="form-control" style="max-width:220px; min-height:34px; font-size:0.84rem;" placeholder="Search archive filename..." oninput="FleetLedger.applyBackupHistoryFilters()">
-                  <select id="backup-history-limit" class="form-control" style="width:auto; min-height:34px; font-size:0.84rem;" onchange="FleetLedger.applyBackupHistoryFilters()">
-                    <option value="10" selected>Show 10</option>
-                    <option value="25">Show 25</option>
-                    <option value="50">Show 50</option>
-                    <option value="0">Show All</option>
-                  </select>
-                  <span id="backup-history-count" style="font-size:0.8rem; color:var(--text-muted); white-space:nowrap;"></span>
-                </div>
-              </div>
-            </div>
-            <div class="table-responsive">
-              <table class="data-table mobile-cards">
-                <thead>
-                  <tr>
-                    <th>Archive Name</th>
-                    <th>Created At (EAT / UTC)</th>
-                    <th>Size</th>
-                    <th>Type &amp; Security</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="backup-history-body">
-                  <tr><td colspan="5" style="text-align:center;">Loading backup history...</td></tr>
-                </tbody>
-              </table>
             </div>
           </div>
         </section>

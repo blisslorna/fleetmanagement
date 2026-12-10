@@ -27,7 +27,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="/css/site.css?v=1.0.50">
+  <link rel="stylesheet" href="/css/site.css?v=1.0.51">
   <script>
     (function () {
       const saved = localStorage.getItem('fl_theme') || 'dark';
@@ -43,6 +43,10 @@
 <body>
   <!-- Auth Layout -->
   @if (User.Identity?.IsAuthenticated != true)
+
+
+
+
 
 
 
@@ -101,39 +105,62 @@
           </button>
 
           <!-- Unified Global Action Center Notification Bell & Popover -->
-          <div id="holiday-notif-wrapper" class="holiday-notif-wrapper" data-perm-any="dashboard.view,Shifts.Holiday.View,Shifts.Holiday.ApproveDecision,financial.reconcile,accounting.view,accounting.manage,fleet.view,drivers.view" style="display:none;">
-            <button id="holiday-notif-bell-btn" type="button" class="btn-icon-subtle holiday-bell-btn" title="Action Center" aria-label="Action Center Notifications" aria-expanded="false" aria-controls="holiday-notif-popover" onclick="FleetLedger.toggleHolidayNotifPopover(event)">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <div id="holiday-notif-wrapper" class="holiday-notif-wrapper"
+            data-perm-any="dashboard.view,Shifts.Holiday.View,Shifts.Holiday.ApproveDecision,financial.reconcile,accounting.view,accounting.manage,fleet.view,drivers.view"
+            style="display:none;">
+            <button id="holiday-notif-bell-btn" type="button" class="btn-icon-subtle holiday-bell-btn"
+              title="Action Center" aria-label="Action Center Notifications" aria-expanded="false"
+              aria-controls="holiday-notif-popover" onclick="FleetLedger.toggleHolidayNotifPopover(event)">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
                 <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
               </svg>
-              <span id="holiday-notif-urgent-dot" class="holiday-bell-dot" style="display:none;" aria-hidden="true"></span>
+              <span id="holiday-notif-urgent-dot" class="holiday-bell-dot" style="display:none;"
+                aria-hidden="true"></span>
               <span id="holiday-notif-badge" class="holiday-bell-badge" style="display:none;">0</span>
             </button>
 
-            <div id="holiday-notif-popover" class="holiday-notif-popover" role="dialog" aria-label="Action Center Notifications" style="display:none;">
+            <div id="holiday-notif-popover" class="holiday-notif-popover" role="dialog"
+              aria-label="Action Center Notifications" style="display:none;">
               <div class="holiday-popover-header">
                 <div style="display:flex; align-items:center; gap:8px;">
                   <strong style="font-size:0.95rem; color:var(--text-primary);">Action Center</strong>
                   <span id="holiday-popover-count-badge" class="badge badge-warning" style="font-size:0.72rem;">0</span>
                 </div>
-                <button type="button" id="action-center-dismiss-info-btn" class="action-center-dismiss-btn" style="display:none;" onclick="FleetLedger.dismissAllActionCenterInfo(event)">Dismiss Info</button>
+                <button type="button" id="action-center-dismiss-info-btn" class="action-center-dismiss-btn"
+                  style="display:none;" onclick="FleetLedger.dismissAllActionCenterInfo(event)">Dismiss Info</button>
               </div>
-              <div id="action-center-tabs" class="action-center-tabs" role="tablist" aria-label="Action Center Categories">
-                <button type="button" class="action-center-tab active" data-ac-cat="All" onclick="FleetLedger.setActionCenterCategory('All', event)">All (<span id="ac-tab-count-all">0</span>)</button>
-                <button type="button" class="action-center-tab" data-ac-cat="HolidayTargets" data-perm-any="Shifts.Holiday.View,Shifts.Holiday.ApproveDecision" onclick="FleetLedger.setActionCenterCategory('HolidayTargets', event)">Holidays (<span id="ac-tab-count-holidays">0</span>)</button>
-                <button type="button" class="action-center-tab" data-ac-cat="Accounting" data-perm-any="financial.reconcile,accounting.view,accounting.manage" onclick="FleetLedger.setActionCenterCategory('Accounting', event)">Accounting (<span id="ac-tab-count-accounting">0</span>)</button>
-                <button type="button" class="action-center-tab" data-ac-cat="FleetOps" data-perm-any="fleet.view,fleet.manage,fleet.shifts,drivers.view,drivers.manage" onclick="FleetLedger.setActionCenterCategory('FleetOps', event)">Fleet Ops (<span id="ac-tab-count-fleet">0</span>)</button>
+              <div id="action-center-tabs" class="action-center-tabs" role="tablist"
+                aria-label="Action Center Categories">
+                <button type="button" class="action-center-tab active" data-ac-cat="All"
+                  onclick="FleetLedger.setActionCenterCategory('All', event)">All (<span
+                    id="ac-tab-count-all">0</span>)</button>
+                <button type="button" class="action-center-tab" data-ac-cat="HolidayTargets"
+                  data-perm-any="Shifts.Holiday.View,Shifts.Holiday.ApproveDecision"
+                  onclick="FleetLedger.setActionCenterCategory('HolidayTargets', event)">Holidays (<span
+                    id="ac-tab-count-holidays">0</span>)</button>
+                <button type="button" class="action-center-tab" data-ac-cat="Accounting"
+                  data-perm-any="financial.reconcile,accounting.view,accounting.manage"
+                  onclick="FleetLedger.setActionCenterCategory('Accounting', event)">Accounting (<span
+                    id="ac-tab-count-accounting">0</span>)</button>
+                <button type="button" class="action-center-tab" data-ac-cat="FleetOps"
+                  data-perm-any="fleet.view,fleet.manage,fleet.shifts,drivers.view,drivers.manage"
+                  onclick="FleetLedger.setActionCenterCategory('FleetOps', event)">Fleet Ops (<span
+                    id="ac-tab-count-fleet">0</span>)</button>
               </div>
               <div id="holiday-notif-list" class="holiday-popover-body">
                 <div class="holiday-popover-empty">All caught up! No pending actions right now.</div>
               </div>
               <div class="action-center-footer">
                 <label class="action-center-horizon-label" onclick="event.stopPropagation()">
-                  <input type="checkbox" id="action-center-horizon-toggle" onchange="FleetLedger.toggleActionCenterHorizon(this.checked, event)">
+                  <input type="checkbox" id="action-center-horizon-toggle"
+                    onchange="FleetLedger.toggleActionCenterHorizon(this.checked, event)">
                   <span>Show distant holidays</span>
                 </label>
-                <button type="button" class="action-center-audit-link" data-perm-any="admin.audit,admin.audit_export" onclick="FleetLedger.closeHolidayNotifPopover(); FleetLedger.navigateTo('audit')">Audit Log &rarr;</button>
+                <button type="button" class="action-center-audit-link" data-perm-any="admin.audit,admin.audit_export"
+                  onclick="FleetLedger.closeHolidayNotifPopover(); FleetLedger.navigateTo('audit')">Audit Log
+                  &rarr;</button>
               </div>
             </div>
           </div>
@@ -150,7 +177,7 @@
   @await Html.PartialAsync("Partials/_ModalsPartial")
 
   <!-- Scripts -->
-  <script src="/js/app.js?v=1.0.198"></script>
+  <script src="/js/app.js?v=1.0.201"></script>
   <script src="/js/pwa.js?v=1.0.21"></script>
   <script src="/js/users-admin.js?v=1.0.27"></script>
   <script src="/js/charts.js?v=1.0.19"></script>
