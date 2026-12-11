@@ -9,6 +9,7 @@ window.FleetCharts = (function () {
   let revenueChart = null;
   let revExpChart = null;
   let utilizationChart = null;
+  let ownerTrendChart = null;
   const pendingCharts = {};
 
   const PALETTE = {
@@ -190,7 +191,85 @@ window.FleetCharts = (function () {
     });
   }
 
+  function initOwnerCollectionTrend(canvasId, labels, expectedData, collectedData) {
+    const ctx = document.getElementById(canvasId);
+    if (!ctx) return;
+    if (!isVisible(ctx)) {
+      pendingCharts.ownerTrend = { canvasId, labels, expectedData, collectedData };
+      return;
+    }
+    delete pendingCharts.ownerTrend;
+
+    if (ownerTrendChart && ownerTrendChart.ctx) {
+      const cLabels = ownerTrendChart.data.labels || [];
+      const cExp = ownerTrendChart.data.datasets?.[0]?.data || [];
+      const cCol = ownerTrendChart.data.datasets?.[1]?.data || [];
+      if (arraysEqual(cLabels, labels) && arraysEqual(cExp, expectedData) && arraysEqual(cCol, collectedData)) {
+        return;
+      }
+      ownerTrendChart.data.labels = labels;
+      ownerTrendChart.data.datasets[0].data = expectedData;
+      ownerTrendChart.data.datasets[1].data = collectedData;
+      ownerTrendChart.update('none');
+      return;
+    }
+
+    if (ownerTrendChart) {
+      ownerTrendChart.destroy();
+      ownerTrendChart = null;
+    }
+
+    ownerTrendChart = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: 'Expected (KES)',
+            data: expectedData,
+            backgroundColor: 'rgba(148, 163, 184, 0.35)',
+            borderColor: '#94a3b8',
+            borderWidth: 1,
+            borderRadius: 4
+          },
+          {
+            label: 'Collected (KES)',
+            data: collectedData,
+            backgroundColor: PALETTE.success + 'CC',
+            borderColor: PALETTE.success,
+            borderWidth: 1,
+            borderRadius: 4
+          }
+        ]
+      },
+      options: {
+        ...baseOptions,
+        plugins: {
+          ...baseOptions.plugins,
+          tooltip: {
+            ...baseOptions.plugins.tooltip,
+            callbacks: {
+              label: (item) => `${item.dataset.label}: KES ${Number(item.raw || 0).toLocaleString()}`
+            }
+          }
+        },
+        scales: {
+          x: { ticks: { color: '#64748b' }, grid: { display: false } },
+          y: {
+            beginAtZero: true,
+            ticks: { color: '#64748b', callback: (v) => 'KES ' + Number(v).toLocaleString() },
+            grid: { color: PALETTE.grid }
+          }
+        }
+      }
+    });
+  }
+
   function renderPendingCharts() {
+    if (pendingCharts.ownerTrend) {
+      const p = pendingCharts.ownerTrend;
+      initOwnerCollectionTrend(p.canvasId, p.labels, p.expectedData, p.collectedData);
+    }
     if (pendingCharts.weeklyRevenue) {
       const p = pendingCharts.weeklyRevenue;
       initWeeklyRevenue(p.canvasId, p.labels, p.data);
@@ -206,9 +285,9 @@ window.FleetCharts = (function () {
   }
 
   function destroyAll() {
-    [revenueChart, revExpChart, utilizationChart].forEach(c => c?.destroy());
-    revenueChart = revExpChart = utilizationChart = null;
+    [revenueChart, revExpChart, utilizationChart, ownerTrendChart].forEach(c => c?.destroy());
+    revenueChart = revExpChart = utilizationChart = ownerTrendChart = null;
   }
 
-  return { initWeeklyRevenue, initRevenueVsExpenses, initVehicleUtilization, renderPendingCharts, destroyAll };
+  return { initWeeklyRevenue, initRevenueVsExpenses, initVehicleUtilization, initOwnerCollectionTrend, renderPendingCharts, destroyAll };
 })();

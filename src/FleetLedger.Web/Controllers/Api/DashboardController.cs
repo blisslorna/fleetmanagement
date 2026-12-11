@@ -1,9 +1,11 @@
 using System;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
@@ -19,6 +21,18 @@ public class DashboardController(IDashboardService dashboardService, FleetLedger
 {
     private readonly IDashboardService _dashboardService = dashboardService;
     private readonly FleetLedgerDbContext _dbContext = dbContext;
+
+    [HttpGet("owner-overview")]
+    public async Task<IActionResult> GetOwnerOverview([FromQuery] string range = "7d")
+    {
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        bool canViewFinancials = RolePermissions.HasPermission(role, "financial.view")
+            || RolePermissions.HasPermission(role, "accounting.view")
+            || RolePermissions.HasPermission(role, "financial.export_reports");
+
+        var overview = await _dashboardService.GetOwnerOverviewAsync(range, includeFinancials: canViewFinancials);
+        return Ok(overview);
+    }
 
     [HttpGet("daily-digest")]
     public async Task<IActionResult> GetDailyDigest([FromQuery] string? date = null)

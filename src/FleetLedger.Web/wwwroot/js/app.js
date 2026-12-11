@@ -733,25 +733,33 @@
       }
     },
 
-    currentDashboardPeriod: 'all',
+    currentDashboardPeriod: '7d',
+    _dashboardShiftFilter: 'all',
     _dashboardInterval: null,
     _dashboardVisibilityBound: false,
     _dashboardCache: {},
     _dashboardInFlight: {},
 
+    _normalizeDashboardRange: function (range) {
+      const r = String(range || this.currentDashboardPeriod || '7d').toLowerCase();
+      if (r === '30d' || r === 'all') return '30d';
+      if (r === 'mtd' || r === 'month') return 'mtd';
+      return '7d';
+    },
+
     preloadDashboard: async function () {
       try {
-        const period = this.currentDashboardPeriod || 'all';
+        const range = this._normalizeDashboardRange(this.currentDashboardPeriod);
         this._dashboardCache = this._dashboardCache || {};
-        if (this._dashboardCache[period]) return;
+        if (this._dashboardCache[range]) return;
 
-        const res = await fetch(`/api/dashboard/stats?period=${encodeURIComponent(period)}&_t=${Date.now()}`);
+        const res = await fetch(`/api/dashboard/owner-overview?range=${encodeURIComponent(range)}&_t=${Date.now()}`);
         if (!res.ok) return;
         const d = await res.json();
-        this._dashboardCache[period] = { data: d, timestamp: Date.now() };
+        this._dashboardCache[range] = { data: d, timestamp: Date.now() };
 
         if (this.activeSection === 'dashboard') {
-          this.renderDashboardData(d, period);
+          this.renderDashboardData(d, range);
         }
       } catch (_) { }
     },
@@ -783,12 +791,12 @@
     },
 
     setDashboardPeriod: function (period) {
-      this.currentDashboardPeriod = period || 'all';
+      this.currentDashboardPeriod = this._normalizeDashboardRange(period);
       this.loadDashboard(this.currentDashboardPeriod, { force: true, silent: true });
     },
 
     reloadCurrentDashboard: function () {
-      this.loadDashboard(this.currentDashboardPeriod || 'all', { force: true, silent: true });
+      this.loadDashboard(this._normalizeDashboardRange(this.currentDashboardPeriod), { force: true, silent: true });
     },
 
     // 1. Dashboard Module
@@ -1119,323 +1127,284 @@
     },
 
     loadDashboard: async function (period, options = {}) {
-      period = period || this.currentDashboardPeriod || 'all';
-      this.currentDashboardPeriod = period;
+      const range = this._normalizeDashboardRange(period);
+      this.currentDashboardPeriod = range;
       this.startDashboardAutoRefresh();
       this.loadHolidayNotifications({ allowToast: false });
 
       // Update active toggle in UI
-      const buttons = document.querySelectorAll('#dash-period-selector .btn-period');
-      if (buttons && buttons.length > 0) {
-        buttons.forEach(btn => {
-          btn.classList.toggle('active', btn.getAttribute('data-period') === period);
-        });
-      }
+      document.querySelectorAll('#dash-period-selector .btn-period').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-period') === range);
+      });
 
       this._dashboardCache = this._dashboardCache || {};
-      const cached = this._dashboardCache[period];
+      const cached = this._dashboardCache[range];
       const isVisible = (this.activeSection === 'dashboard');
 
-      // 1. If we have cached data, immediately and silently render it
       if (cached && cached.data) {
         if (isVisible) {
-          this.renderDashboardData(cached.data, period);
+          this.renderDashboardData(cached.data, range);
         }
-        // If cache is fresh (less than 60s) and not forced, return early
         if (!options.force && (Date.now() - cached.timestamp < 60000)) {
           return;
         }
       }
 
-      // 2. Prevent duplicate parallel requests for the same period
       this._dashboardInFlight = this._dashboardInFlight || {};
-      if (this._dashboardInFlight[period]) {
-        return;
-      }
-      this._dashboardInFlight[period] = true;
+      if (this._dashboardInFlight[range]) return;
+      this._dashboardInFlight[range] = true;
 
       try {
-        const [res, statutoryRes] = await Promise.all([
-          fetch(`/api/dashboard/stats?period=${encodeURIComponent(period)}&_t=${Date.now()}`),
-          fetch('/api/vehicles/compliance-alerts?withinDays=30').catch(() => null)
-        ]);
+        const res = await fetch(`/api/dashboard/owner-overview?range=${encodeURIComponent(range)}&_t=${Date.now()}`);
         if (!res.ok) return;
         const d = await res.json();
-        const statutory = (statutoryRes && statutoryRes.ok) ? await statutoryRes.json().catch(() => []) : [];
-        d._mergedComplianceAlerts = this._mergeDashboardComplianceAlerts(d.documentExpiryAlerts || [], statutory || []);
+        this._dashboardCache[range] = { data: d, timestamp: Date.now() };
 
-        this._dashboardCache[period] = { data: d, timestamp: Date.now() };
-
-        // Only update UI if user is currently on the dashboard, otherwise keep silently cached
         if (this.activeSection === 'dashboard') {
-          this.renderDashboardData(d, period);
+          this.renderDashboardData(d, range);
         }
       } catch (err) {
         console.warn('Dashboard silent load warning:', err);
       } finally {
-        this._dashboardInFlight[period] = false;
+        this._dashboardInFlight[range] = false;
       }
     },
 
-    _mergeDashboardComplianceAlerts: function (docAlerts, statutoryAlerts) {
-      const merged = [];
-      const seen = new Set();
-      const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-
-      const pushUnique = (item) => {
-        const exp = (item.expiryDate || '').slice(0, 10);
-        const subj = item.entityType === 'Driver' ? (item.driverId || norm(item.driverName)) : (item.vehicleId || norm(item.vehicleRegistration));
-        const key = `${item.entityType}:${subj}:${norm(item.documentType || item.documentName)}:${exp}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        merged.push(item);
-      };
-
-      (docAlerts || []).forEach(a => pushUnique({
-        ...a,
-        entityType: a.entityType || (a.driverId && !a.vehicleId ? 'Driver' : 'Vehicle')
-      }));
-
-      (statutoryAlerts || []).forEach(s => {
-        const days = typeof s.daysRemaining === 'number' ? s.daysRemaining : 30;
-        const status = days < 0 ? 'Expired' : (days === 0 ? 'Today' : (days <= 2 ? 'TwoDays' : (days <= 7 ? 'OneWeek' : 'Notice30')));
-        pushUnique({
-          id: `stat-${s.vehicleId}-${s.documentType}`,
-          entityType: 'Vehicle',
-          vehicleId: s.vehicleId,
-          driverId: null,
-          vehicleRegistration: s.registrationNumber,
-          driverName: null,
-          documentName: s.documentType,
-          documentType: s.documentType,
-          documentNumber: '',
-          expiryDate: s.expiryDate,
-          daysRemaining: days,
-          status
-        });
+    setDashboardShiftFilter: function (filter) {
+      this._dashboardShiftFilter = filter || 'all';
+      document.querySelectorAll('#dash-shift-filter-pills button[data-shift-filter]').forEach(btn => {
+        const active = btn.getAttribute('data-shift-filter') === this._dashboardShiftFilter;
+        btn.className = active ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary';
       });
-
-      return merged.sort((a, b) => (a.daysRemaining ?? 999) - (b.daysRemaining ?? 999));
+      this._renderDashboardShiftBoard();
     },
 
-    toggleDashboardAlerts: function (forceState) {
-      const list = document.getElementById('dash-doc-alerts-list');
-      const btn = document.getElementById('dash-doc-alerts-toggle');
-      if (!list || !btn) return;
-      const open = typeof forceState === 'boolean' ? forceState : (list.style.display === 'none');
-      this._dashAlertsExpanded = open;
-      list.style.display = open ? 'grid' : 'none';
-      btn.textContent = open ? 'Hide' : 'Show';
+    _renderDashboardShiftBoard: function () {
+      const tbody = document.getElementById('dash-shift-board-body');
+      if (!tbody) return;
+      const rows = this._lastDashboardShiftBoard || [];
+      const f = this._dashboardShiftFilter || 'all';
+
+      const filtered = rows.filter(r => {
+        if (f === 'attention') return r.remittanceState === 'Shortfall' || r.remittanceState === 'Pending';
+        if (f === 'settled') return r.remittanceState === 'Settled' || r.remittanceState === 'Prepaid';
+        if (f === 'exempted') return r.remittanceState === 'Exempted' || r.remittanceState === 'PendingHoliday' || r.shiftStatus === 'VehicleOffRoad' || r.shiftStatus === 'HolidayOff';
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:18px; color:var(--text-muted);">No vehicles match this shift filter for today (EAT).</td></tr>';
+        return;
+      }
+
+      const canRecordRemit = this.hasAnyPermission(['financial.remittance', 'financial.reconcile']);
+      const shiftBadge = (st) => {
+        if (st === 'VehicleOffRoad') return '<span class="badge badge-danger">Vehicle Off-Road</span>';
+        if (st === 'HolidayOff') return '<span class="badge badge-info">Holiday Off</span>';
+        if (st === 'PartialShift') return '<span class="badge badge-warning">Partial Shift</span>';
+        if (st === 'Worked') return '<span class="badge badge-success">Worked</span>';
+        return '<span class="badge badge-secondary">Active</span>';
+      };
+      const stateBadge = (st) => {
+        if (st === 'Settled') return '<span class="badge badge-success">Settled</span>';
+        if (st === 'Prepaid') return '<span class="badge badge-info">Prepaid (2120)</span>';
+        if (st === 'Shortfall') return '<span class="badge badge-danger">Shortfall</span>';
+        if (st === 'Exempted') return '<span class="badge badge-secondary">Exempted (KES 0)</span>';
+        if (st === 'PendingHoliday') return '<span class="badge badge-warning">Pending Holiday</span>';
+        return '<span class="badge badge-warning">Pending</span>';
+      };
+
+      tbody.innerHTML = filtered.map(r => {
+        const varColor = r.varianceKes < 0 ? '#EF4444' : (r.varianceKes > 0 ? '#10B981' : 'var(--text-muted)');
+        const varPrefix = r.varianceKes > 0 ? '+' : '';
+        const groundingHtml = r.groundingNote
+          ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">${this.escapeHtml(r.groundingNote)}</div>`
+          : '';
+        return `
+          <tr>
+            <td><strong>${this.escapeHtml(r.registrationNumber)}</strong>${groundingHtml}</td>
+            <td>${this.escapeHtml(r.assignedDriverName || 'Unassigned')}</td>
+            <td>${shiftBadge(r.shiftStatus)}</td>
+            <td class="num">${this.fmtMoney(r.expectedAmountKes)}</td>
+            <td class="num"><strong style="color:${r.actualCollectedKes > 0 ? '#10B981' : 'var(--text-muted)'};">${this.fmtMoney(r.actualCollectedKes)}</strong></td>
+            <td class="num">${r.prepaymentAppliedKes > 0 ? `<span style="color:#06B6D4; font-weight:600;">${this.fmtMoney(r.prepaymentAppliedKes)}</span>` : '<span style="color:var(--text-muted);">-</span>'}</td>
+            <td class="num" style="color:${varColor}; font-weight:${r.varianceKes !== 0 ? '600' : 'normal'};">${varPrefix}${this.fmtMoney(r.varianceKes)}</td>
+            <td>${stateBadge(r.remittanceState)}</td>
+            <td>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                ${canRecordRemit ? `<button type="button" class="btn btn-primary btn-sm" style="font-size:0.74rem; padding:3px 8px;" onclick="FleetLedger.openManualReceiptModal()">Record Remittance</button>` : ''}
+                <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.74rem; padding:3px 8px;" onclick="FleetLedger.viewVehicleDetails(${r.vehicleId})">View Vehicle</button>
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
     },
 
     _lastRenderedSignatures: {},
 
-    renderDashboardData: function (d, period) {
-      if (!d) return;
-
-      const pKey = period || this.currentDashboardPeriod || 'all';
-      const mergedAlerts = d._mergedComplianceAlerts || d.documentExpiryAlerts || [];
-      const sig = JSON.stringify({
-        p: pKey,
-        c: d.collectedAmount ?? d.todayCollectedAmount,
-        e: d.expectedAmount ?? d.todayExpectedAmount,
-        a: d.totalActiveArrears,
-        v: d.activeVehiclesCount,
-        dr: d.activeDriversCount,
-        pr: d.pendingReconciliationsCount,
-        wt: d.weeklyTrend,
-        vc: d.vehicleStatusCounts,
-        rr: (d.recentRemittances || []).map(r => `${r.id || ''}-${r.remittanceDate || ''}-${r.status}-${r.allocatedAmount}`),
-        da: mergedAlerts.map(a => `${a.entityType || 'Vehicle'}-${a.id}-${a.expiryDate}-${a.status}-${a.documentName}-${a.documentNumber}`)
-      });
-
-      if (this._lastRenderedSignatures[pKey] === sig) {
-        return; // Identical data already displayed: completely skip redraw
+    renderDashboardData: function (d, range) {
+      if (!d || !d.todayPulse) return;
+      const rKey = this._normalizeDashboardRange(range || d.range);
+      const sig = JSON.stringify(d);
+      if (this._lastRenderedSignatures[rKey] === sig) {
+        return;
       }
-      this._lastRenderedSignatures[pKey] = sig;
+      this._lastRenderedSignatures[rKey] = sig;
 
-      // Update Labels based on period
-      const titleEl = document.getElementById('dash-collections-title');
-      const descEl = document.getElementById('dash-period-description');
+      const p = d.todayPulse;
+      const canFin = d.canViewFinancials !== false;
+
+      // Header date & range labels
+      const eatDateEl = document.getElementById('dash-eat-date');
+      if (eatDateEl && d.businessDateEat) {
+        eatDateEl.textContent = `EAT ${String(d.businessDateEat).slice(0, 10)}`;
+      }
       const chartTitleEl = document.getElementById('dash-chart-title');
       const chartSubEl = document.getElementById('dash-chart-subtitle');
-      const arrearsSubEl = document.getElementById('dash-arrears-subtext');
+      const rangeLabel = rKey === '30d' ? 'Last 30 Days' : (rKey === 'mtd' ? 'Month-to-Date' : 'Last 7 Days');
+      if (chartTitleEl) chartTitleEl.textContent = `Expected vs. Collected (${rangeLabel})`;
+      if (chartSubEl) chartSubEl.textContent = `Daily EAT targets vs. actual collections (${String(d.periodStartEat || '').slice(0, 10)} to ${String(d.periodEndEat || '').slice(0, 10)})`;
 
-      let periodName = 'Whole Period';
-      if (period === 'today') periodName = 'Today';
-      else if (period === 'week') periodName = 'This Week';
-      else if (period === 'month') periodName = 'This Month';
-
-      if (titleEl) {
-        titleEl.textContent = period === 'today' ? "Today's Collections" : `${periodName} Collections`;
-      }
-      if (descEl) {
-        descEl.textContent = period === 'all'
-          ? 'All recorded fleet activity'
-          : `Showing activity for ${periodName.toLowerCase()}`;
-      }
-      if (chartTitleEl) {
-        chartTitleEl.textContent = 'Remittance Performance';
-      }
-      if (chartSubEl) {
-        chartSubEl.textContent = 'Daily collected totals';
-      }
-      if (arrearsSubEl) {
-        arrearsSubEl.textContent = period === 'all' ? 'Cumulative deficit' : 'Uncollected deficit';
+      // BAND 1 — 4 Top KPI Cards
+      const elTodayCol = document.getElementById('dash-today-collected');
+      const elTodayExp = document.getElementById('dash-expected-today');
+      if (elTodayCol) elTodayCol.textContent = this.fmtMoney(p.todayCollectedKes);
+      if (elTodayExp) {
+        const extras = [];
+        extras.push(`Target: ${this.fmtMoney(p.todayExpectedKes)} (${Number(p.todayCollectionRatePct || 0).toFixed(1)}%)`);
+        if (p.todayExemptedShiftsCount > 0) extras.push(`${p.todayExemptedShiftsCount} exempted`);
+        if (p.todayPendingHolidayCount > 0) extras.push(`${p.todayPendingHolidayCount} holiday pending`);
+        elTodayExp.textContent = extras.join(' · ');
       }
 
-      const collected = d.collectedAmount !== undefined ? d.collectedAmount : d.todayCollectedAmount;
-      const expected = d.expectedAmount !== undefined ? d.expectedAmount : d.todayExpectedAmount;
-      const arrears = d.totalActiveArrears !== undefined ? d.totalActiveArrears : (d.cumulativeLifetimeArrears ?? 0);
-      const rate = expected > 0 ? ((collected / expected) * 100).toFixed(1) : '0.0';
+      const elActiveVeh = document.getElementById('dash-active-vehicles');
+      const elTotalVeh = document.getElementById('dash-total-vehicles');
+      if (elActiveVeh) elActiveVeh.textContent = `${p.activeVehiclesCount ?? 0} Active`;
+      if (elTotalVeh) elTotalVeh.textContent = `${p.groundedVehiclesCount ?? 0} Grounded · ${p.inactiveVehiclesCount ?? 0} Inactive`;
 
-      const elActiveVehicles = document.getElementById('dash-active-vehicles');
-      const elTotalVehicles = document.getElementById('dash-total-vehicles');
-      const elTodayCollected = document.getElementById('dash-today-collected');
-      const elExpectedToday = document.getElementById('dash-expected-today');
-      const elActiveDrivers = document.getElementById('dash-active-drivers');
-      const elPendingRecon = document.getElementById('dash-pending-recon');
       const elArrears = document.getElementById('dash-arrears');
+      if (elArrears) elArrears.textContent = this.fmtMoney(p.totalOpenRemittanceArrearsKes);
 
-      if (elActiveVehicles) elActiveVehicles.textContent = d.activeVehiclesCount ?? 0;
-      if (elTotalVehicles) elTotalVehicles.textContent = `of ${d.totalVehiclesCount ?? 0} total`;
-      if (elTodayCollected) elTodayCollected.textContent = this.fmtMoney(collected);
-      if (elExpectedToday) elExpectedToday.textContent = `Target: ${this.fmtMoney(expected)} (${rate}%)`;
-      if (elActiveDrivers) elActiveDrivers.textContent = d.activeDriversCount ?? 0;
-      if (elPendingRecon) elPendingRecon.textContent = d.pendingReconciliationsCount ?? 0;
-      if (elArrears) elArrears.textContent = this.fmtMoney(arrears);
+      const mtdCard = document.getElementById('dash-kpi-mtd-net');
+      const elMtdNet = document.getElementById('dash-mtd-net');
+      const elMtdSub = document.getElementById('dash-mtd-net-subtext');
+      if (mtdCard) mtdCard.style.display = canFin ? '' : 'none';
+      if (canFin) {
+        if (elMtdNet) {
+          elMtdNet.textContent = this.fmtMoney(p.mtdNetOperatingPositionKes);
+          elMtdNet.style.color = (p.mtdNetOperatingPositionKes ?? 0) >= 0 ? '#10B981' : '#EF4444';
+        }
+        if (elMtdSub) {
+          elMtdSub.textContent = p.unallocatedInflowsCount > 0
+            ? `${p.unallocatedInflowsCount} unallocated inflow(s): ${this.fmtMoney(p.unallocatedInflowsKes)}`
+            : `MTD Collected ${this.fmtMoney(p.mtdCollectedKes)} − Expenses ${this.fmtMoney((p.mtdDirectVehicleExpensesKes || 0) + (p.mtdGeneralOverheadKes || 0))}`;
+        }
+      }
 
-      // Unified Statutory Document Expiry Alerts (1 card, deduplicated, collapsible)
-      const docAlertsContainer = document.getElementById('dash-document-alerts-container');
-      const docAlertsList = document.getElementById('dash-doc-alerts-list');
-      const docAlertsBadge = document.getElementById('dash-doc-alerts-count-badge');
-      const docAlertsSummary = document.getElementById('dash-doc-alerts-summary');
+      // BAND 2 — Today's Vehicle & Shift Board
+      this._lastDashboardShiftBoard = d.todayShiftBoard || [];
+      this._renderDashboardShiftBoard();
 
-      if (docAlertsContainer && docAlertsList) {
-        const alerts = mergedAlerts;
-        if (alerts.length > 0) {
-          docAlertsContainer.style.display = 'block';
-          const expiredCount = alerts.filter(a => a.status === 'Expired' || (typeof a.daysRemaining === 'number' && a.daysRemaining < 0)).length;
-          const soonCount = alerts.length - expiredCount;
-          if (docAlertsSummary) {
-            const parts = [];
-            if (expiredCount > 0) parts.push(`${expiredCount} expired`);
-            if (soonCount > 0) parts.push(`${soonCount} expiring within 30 days`);
-            docAlertsSummary.textContent = parts.join(' • ');
-          }
-          if (docAlertsBadge) {
-            const hasCritical = alerts.some(a => a.status === 'Expired' || a.status === 'Today');
-            docAlertsBadge.textContent = `${alerts.length} Action${alerts.length === 1 ? '' : 's'} Required`;
-            docAlertsBadge.className = hasCritical ? 'badge badge-danger' : 'badge badge-warning';
-          }
+      // BAND 3 — Trend Chart, Channel Split & Profitability
+      if (window.FleetCharts && Array.isArray(d.collectionTrend)) {
+        const labels = d.collectionTrend.map(t => t.label);
+        const expData = d.collectionTrend.map(t => Number(t.expectedKes || 0));
+        const colData = d.collectionTrend.map(t => Number(t.collectedKes || 0));
+        window.FleetCharts.initOwnerCollectionTrend('owner-collection-trend-chart', labels, expData, colData);
+      }
 
-          docAlertsList.innerHTML = alerts.map(a => {
-            let badgeHtml = '';
-            let cardBorder = 'var(--color-danger, #ef4444)';
-            let icon = '⚠️';
+      const chBar = document.getElementById('dash-channel-split-bar');
+      if (chBar) chBar.style.display = canFin ? 'grid' : 'none';
+      if (canFin && d.channelSplitMtd) {
+        const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+        setTxt('dash-ch-mpesa', this.fmtMoney(d.channelSplitMtd.mpesaKes));
+        setTxt('dash-ch-bank', this.fmtMoney(d.channelSplitMtd.bankKes));
+        setTxt('dash-ch-cash', this.fmtMoney(d.channelSplitMtd.cashKes));
+      }
 
-            if (a.status === 'Expired') {
-              icon = '🚨';
-              badgeHtml = `<span class="badge badge-danger" style="font-size:0.72rem; font-weight:700;">EXPIRED</span>`;
-              cardBorder = 'var(--color-danger, #ef4444)';
-            } else if (a.status === 'Today') {
-              icon = '🚨';
-              badgeHtml = `<span class="badge badge-danger" style="font-size:0.72rem; font-weight:700; animation: pulse 1.5s infinite;">EXPIRES TODAY</span>`;
-              cardBorder = 'var(--color-danger, #ef4444)';
-            } else if (a.status === 'TwoDays') {
-              icon = '⚠️';
-              badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:700; background:#ea580c; color:white;">2 DAYS LEFT</span>`;
-              cardBorder = '#ea580c';
-            } else if (a.status === 'Notice30') {
-              icon = 'ℹ️';
-              badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:600;">${a.daysRemaining} DAYS LEFT</span>`;
-              cardBorder = 'var(--color-warning, #f59e0b)';
-            } else { // OneWeek
-              icon = '⚠️';
-              badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:600;">1 WEEK LEFT</span>`;
-              cardBorder = 'var(--color-warning, #f59e0b)';
-            }
+      const profPanel = document.getElementById('dash-profitability-panel');
+      if (profPanel) profPanel.style.display = canFin ? 'flex' : 'none';
+      if (canFin && d.expenseBreakdownMtd) {
+        const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+        setTxt('dash-exp-direct', this.fmtMoney(d.expenseBreakdownMtd.directVehicleCostsKes));
+        setTxt('dash-exp-gl5020', `GL 5020 Repairs: ${this.fmtMoney(d.expenseBreakdownMtd.gl5020MaintenanceRepairsKes)}`);
+        setTxt('dash-exp-general', this.fmtMoney(d.expenseBreakdownMtd.generalOverheadKes));
+      }
 
-            const expiryFormatted = a.expiryDate ? a.expiryDate.substring(0, 10) : '';
-            const isDriverDoc = a.entityType === 'Driver' || (!!a.driverId && !a.vehicleId);
-            const subjectLabel = isDriverDoc ? (a.driverName || a.vehicleRegistration || 'Fleet Driver') : (a.vehicleRegistration || 'Fleet Vehicle');
-            const entityTag = isDriverDoc
-              ? '<span class="badge badge-secondary" style="font-size:0.65rem; padding:1px 5px;">Driver</span>'
-              : '<span class="badge badge-secondary" style="font-size:0.65rem; padding:1px 5px;">Vehicle</span>';
-            const actionOnClick = isDriverDoc
-              ? `FleetLedger.viewDriverDetails(${a.driverId}, 'compliance')`
-              : `FleetLedger.viewVehicleDetails(${a.vehicleId}, 'documents')`;
-            const actionBtnText = isDriverDoc ? 'View Driver Docs &rarr;' : 'View Vehicle Docs &rarr;';
+      const contribBody = document.getElementById('dash-vehicle-contrib-body');
+      if (contribBody && canFin) {
+        const ranks = d.vehicleContributionRanking || [];
+        if (ranks.length === 0) {
+          contribBody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:14px;">No active vehicles in ranking.</td></tr>';
+        } else {
+          contribBody.innerHTML = ranks.map(v => `
+            <tr style="cursor:pointer;" onclick="FleetLedger.viewVehicleDetails(${v.vehicleId})">
+              <td><strong>${this.escapeHtml(v.registrationNumber)}</strong></td>
+              <td class="num">${this.fmtMoney(v.collectedKes)}</td>
+              <td class="num">${this.fmtMoney(v.directExpensesKes)}</td>
+              <td class="num"><strong style="color:${v.netContributionKes >= 0 ? '#10B981' : '#EF4444'};">${this.fmtMoney(v.netContributionKes)}</strong></td>
+              <td class="num">${v.groundedDays > 0 ? `<span class="badge badge-warning">${v.groundedDays}d</span>` : '<span style="color:var(--text-muted);">0d</span>'}</td>
+            </tr>`).join('');
+        }
+      }
 
-            if (a.status === 'OneWeek' && typeof a.daysRemaining === 'number') {
-              badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:600;">${a.daysRemaining} DAY${a.daysRemaining === 1 ? '' : 'S'} LEFT</span>`;
-            } else if (a.status === 'TwoDays' && typeof a.daysRemaining === 'number') {
-              badgeHtml = `<span class="badge badge-warning" style="font-size:0.72rem; font-weight:700; background:#ea580c; color:white;">${a.daysRemaining} DAY${a.daysRemaining === 1 ? '' : 'S'} LEFT</span>`;
-            }
+      // BAND 4 — Separate Balances Strip & Compact Watchlists
+      const balStrip = document.getElementById('dash-separate-balances-strip');
+      if (balStrip) balStrip.style.display = canFin ? 'grid' : 'none';
+      if (canFin && d.separateBalances) {
+        const sb = d.separateBalances;
+        const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+        setTxt('dash-bal-prepayments', this.fmtMoney(sb.tomorrowPrepayments2120Kes));
+        setTxt('dash-bal-driver-loans', this.fmtMoney(sb.activeDriverLoans1130Kes));
+        setTxt('dash-bal-business-loans', this.fmtMoney(sb.businessLoansOutstandingKes));
+        setTxt('dash-bal-sacco', this.fmtMoney(sb.saccoMonthlyFeesKes));
+      }
 
-            return `
-              <div class="dash-doc-alert-item" style="border-left: 3px solid ${cardBorder};">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                  <div style="display:flex; align-items:center; gap:6px; min-width:0;">
-                    <span style="font-size:1rem; line-height:1;">${icon}</span>
-                    <strong style="font-size:0.88rem; color:var(--text-primary); letter-spacing:0.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(subjectLabel)}</strong>
-                    ${entityTag}
-                  </div>
-                  ${badgeHtml}
-                </div>
-                <div style="margin-bottom:8px;">
-                  <div style="font-size:0.82rem; font-weight:600; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${this.escapeHtml(a.documentName || a.documentType || '')}">
-                    ${this.escapeHtml(a.documentName || a.documentType || '')}
-                  </div>
-                  <div style="font-size:0.74rem; color:var(--text-muted); display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
-                    <span>${a.documentNumber ? `Ref: <code>${this.escapeHtml(a.documentNumber)}</code>` : 'Statutory field'}</span>
-                    <span>Due: <strong>${expiryFormatted}</strong></span>
-                  </div>
-                </div>
-                <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:4px 8px; width:100%; justify-content:center; display:inline-flex; align-items:center; gap:5px; margin-top:auto;" onclick="${actionOnClick}">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
-                  ${actionBtnText}
-                </button>
+      const svcEl = document.getElementById('dash-service-watchlist');
+      if (svcEl) {
+        const items = d.serviceDueWatchlist || [];
+        if (items.length === 0) {
+          svcEl.innerHTML = '<div style="color:var(--text-muted); font-size:0.84rem; padding:8px 0;">All vehicles are within scheduled service intervals.</div>';
+        } else {
+          svcEl.innerHTML = items.map(s => `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--border-color);">
+              <div>
+                <strong>${this.escapeHtml(s.registrationNumber)}</strong>
+                <span style="font-size:0.78rem; color:var(--text-muted); margin-left:6px;">${this.escapeHtml(s.maintenanceType)} · ${this.escapeHtml(s.detail)}</span>
               </div>
-            `;
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span class="badge ${s.urgency === 'Overdue' ? 'badge-danger' : 'badge-warning'}">${s.urgency === 'Overdue' ? 'Overdue' : 'Due Soon'}</span>
+                <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.72rem; padding:2px 8px;" onclick="FleetLedger.openServiceDowntimeModal({ vehicleId: ${s.vehicleId} })">Log</button>
+              </div>
+            </div>`).join('');
+        }
+      }
+
+      const compEl = document.getElementById('dash-compliance-watchlist');
+      if (compEl) {
+        const items = d.expiringComplianceWatchlist || [];
+        if (items.length === 0) {
+          compEl.innerHTML = '<div style="color:var(--text-muted); font-size:0.84rem; padding:8px 0;">No vehicle or driver documents expiring soon.</div>';
+        } else {
+          compEl.innerHTML = items.map(c => {
+            const badgeClass = c.urgency === 'Expired' ? 'badge-danger' : (c.urgency === 'Urgent' ? 'badge-danger' : 'badge-warning');
+            const daysTxt = c.daysRemaining < 0 ? `${Math.abs(c.daysRemaining)}d overdue` : `${c.daysRemaining}d left`;
+            const navAction = c.entityType === 'Driver'
+              ? `FleetLedger.viewDriverDetails(${c.entityId}, 'compliance')`
+              : `FleetLedger.viewVehicleDetails(${c.entityId}, 'documents')`;
+            return `
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--border-color);">
+                <div>
+                  <strong>${this.escapeHtml(c.entityLabel)}</strong>
+                  <span class="badge badge-secondary" style="font-size:0.65rem; padding:1px 5px; margin-left:4px;">${this.escapeHtml(c.entityType)}</span>
+                  <div style="font-size:0.76rem; color:var(--text-muted);">${this.escapeHtml(c.documentName)} · Due ${String(c.expiryDate || '').slice(0, 10)}</div>
+                </div>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <span class="badge ${badgeClass}">${daysTxt}</span>
+                  <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.72rem; padding:2px 8px;" onclick="${navAction}">View</button>
+                </div>
+              </div>`;
           }).join('');
-          const shouldExpand = typeof this._dashAlertsExpanded === 'boolean' ? this._dashAlertsExpanded : (alerts.length <= 3);
-          this.toggleDashboardAlerts(shouldExpand);
-        } else {
-          docAlertsContainer.style.display = 'none';
-        }
-      }
-
-      // Recent Activity / Remittances
-      const tbody = document.getElementById('dash-recent-remittances');
-      if (tbody && d.recentRemittances) {
-        if (d.recentRemittances.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--text-muted);">No recent remittances recorded yet.</td></tr>';
-        } else {
-          tbody.innerHTML = d.recentRemittances.map(r => `
-            <tr>
-              <td>${this.escapeHtml((r.remittanceDate || '').slice(0, 10) || '-')}</td>
-              <td><strong>${this.escapeHtml(r.vehicleRegistration || 'N/A')}</strong></td>
-              <td>${this.escapeHtml(r.driverName || 'Unassigned')}</td>
-              <td class="num">${this.fmtMoney(r.expectedAmount)}</td>
-              <td class="num"><strong>${this.fmtMoney(r.allocatedAmount)}</strong></td>
-              <td><span class="badge ${this.getRemittanceBadgeClass(r.status)}">${this.escapeHtml(r.status)}</span></td>
-            </tr>
-          `).join('');
-        }
-      }
-
-      // Render Charts silently
-      if (window.FleetCharts) {
-        if (d.weeklyTrend && d.weeklyTrend.length > 0) {
-          const labels = d.weeklyTrend.map(t => t.date);
-          const data = d.weeklyTrend.map(t => t.amount);
-          window.FleetCharts.initWeeklyRevenue('revenue-chart', labels, data);
-        }
-        if (d.vehicleStatusCounts && d.vehicleStatusCounts.length > 0) {
-          const labels = d.vehicleStatusCounts.map(s => s.status);
-          const data = d.vehicleStatusCounts.map(s => s.count);
-          window.FleetCharts.initVehicleUtilization('utilization-chart', labels, data);
         }
       }
     },
