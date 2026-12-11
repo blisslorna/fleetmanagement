@@ -1240,16 +1240,16 @@
       }).join('');
     },
 
-    _lastRenderedSignatures: {},
+    _lastRenderedDashboardSig: null,
 
     renderDashboardData: function (d, range) {
       if (!d || !d.todayPulse) return;
       const rKey = this._normalizeDashboardRange(range || d.range);
-      const sig = JSON.stringify(d);
-      if (this._lastRenderedSignatures[rKey] === sig) {
+      const sig = `${rKey}:${JSON.stringify(d)}`;
+      if (this._lastRenderedDashboardSig === sig) {
         return;
       }
-      this._lastRenderedSignatures[rKey] = sig;
+      this._lastRenderedDashboardSig = sig;
 
       const p = d.todayPulse;
       const canFin = d.canViewFinancials !== false;
