@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("FleetLedger.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+7edc9fa78a32a7b9900215baefcfc6436d2d5a6f")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+d9b2f871cc107d86a6fd9690b9d718de51e24009")]
 [assembly: System.Reflection.AssemblyProductAttribute("FleetLedger.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("FleetLedger.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

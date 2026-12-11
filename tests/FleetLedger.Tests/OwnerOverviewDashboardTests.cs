@@ -31,9 +31,10 @@ public class OwnerOverviewDashboardTests
         var v2 = new Vehicle { RegistrationNumber = "KDA 202B", Make = "Toyota", Model = "Hiace", Year = 2021, Capacity = 14, ExpectedDailyRemittance = 10000m, Status = VehicleStatus.UnderMaintenance, CurrentMileage = 80000 };
         db.Vehicles.AddRange(v1, v2);
 
-        var d1 = new Driver { FullName = "John Kamau", PhoneNumber = "0711000111", NationalId = "1001", Status = DriverStatus.Active };
-        var d2 = new Driver { FullName = "Peter Otieno", PhoneNumber = "0711000222", NationalId = "1002", Status = DriverStatus.Active };
-        db.Drivers.AddRange(d1, d2);
+        var d1 = new Driver { FullName = "John Kamau", PhoneNumber = "0711000111", NationalId = "1001", Status = DriverStatus.Active, DriverType = DriverType.PSV };
+        var d2 = new Driver { FullName = "Peter Otieno", PhoneNumber = "0711000222", NationalId = "1002", Status = DriverStatus.Active, DriverType = DriverType.Chauffeur };
+        var d3 = new Driver { FullName = "Grace Wanjiku", PhoneNumber = "0711000333", NationalId = "1003", Status = DriverStatus.Active, DriverType = DriverType.Private };
+        db.Drivers.AddRange(d1, d2, d3);
         await db.SaveChangesAsync();
 
         // Today: v1 active (expected 10,000, paid 6,000 => 4,000 shortfall), v2 grounded/exempted (expected 0, no shortfall)
@@ -66,35 +67,50 @@ public class OwnerOverviewDashboardTests
         var svc = new DashboardService(db);
         var overview = await svc.GetOwnerOverviewAsync("7d", includeFinancials: true);
 
-        // Band 1 assertions
-        Assert.Equal(10000m, overview.TodayPulse.TodayExpectedKes);
-        Assert.Equal(6000m, overview.TodayPulse.TodayCollectedKes);
-        Assert.Equal(60.0m, overview.TodayPulse.TodayCollectionRatePct);
-        Assert.Equal(1, overview.TodayPulse.TodayExemptedShiftsCount);
-        Assert.Equal(1, overview.TodayPulse.ActiveVehiclesCount);
-        Assert.Equal(1, overview.TodayPulse.GroundedVehiclesCount);
+        // SummaryStrip assertions
+        Assert.Equal(10000m, overview.SummaryStrip.TodayExpectedKes);
+        Assert.Equal(6000m, overview.SummaryStrip.TodayCollectedKes);
+        Assert.Equal(60.0m, overview.SummaryStrip.TodayCollectionRatePct);
+        Assert.Equal(1, overview.SummaryStrip.ActiveVehiclesCount);
+        Assert.Equal(2, overview.SummaryStrip.TotalVehiclesCount);
+        Assert.Equal(1, overview.SummaryStrip.GroundedVehiclesCount);
+        Assert.Equal(0, overview.SummaryStrip.InactiveVehiclesCount);
+        Assert.Equal(1, overview.SummaryStrip.GroundedExemptedCount);
+        Assert.Equal(3, overview.SummaryStrip.ActiveDriversCount);
+        Assert.Equal(3, overview.SummaryStrip.TotalDriversCount);
+        Assert.Equal(2, overview.SummaryStrip.AssignedActiveDriversCount);
+        Assert.Equal(1, overview.SummaryStrip.UnassignedActiveDriversCount);
+        Assert.Equal(0, overview.SummaryStrip.UnassignedActiveVehiclesCount);
         // Arrears is ONLY 4,000 (v1 shortfall), NOT 15,000 driver loan and NOT v2 exempted shift
-        Assert.Equal(4000m, overview.TodayPulse.TotalOpenRemittanceArrearsKes);
-        // MTD Net Operating Position = 6,000 - 2,000 (Vehicle) - 3,000 (General) = 1,000
-        Assert.Equal(2000m, overview.TodayPulse.MtdDirectVehicleExpensesKes);
-        Assert.Equal(3000m, overview.TodayPulse.MtdGeneralOverheadKes);
-        Assert.Equal(1000m, overview.TodayPulse.MtdNetOperatingPositionKes);
+        Assert.Equal(4000m, overview.SummaryStrip.TotalOpenRemittanceArrearsKes);
+        // MTD Net Profit = 6,000 - 2,000 (Vehicle) - 3,000 (General) = 1,000
+        Assert.Equal(1000m, overview.SummaryStrip.MtdNetProfitKes);
+        Assert.Equal(5000m, overview.SummaryStrip.TomorrowPrepayments2120Kes);
+        Assert.Equal(15000m, overview.SummaryStrip.ActiveDriverLoans1130Kes);
+        Assert.Equal(250000m, overview.SummaryStrip.BusinessLoansOutstandingKes);
 
-        // Band 3 assertions: v1 Net Contribution uses ONLY Vehicle direct expenses (6,000 - 2,000 = 4,000)
-        var v1Rank = overview.VehicleContributionRanking.Single(x => x.VehicleId == v1.Id);
-        Assert.Equal(6000m, v1Rank.CollectedKes);
-        Assert.Equal(2000m, v1Rank.DirectExpensesKes);
-        Assert.Equal(4000m, v1Rank.NetContributionKes);
-        Assert.Equal(2000m, overview.ExpenseBreakdownMtd.Gl5020MaintenanceRepairsKes);
-        Assert.Equal(3000m, overview.ExpenseBreakdownMtd.GeneralOverheadKes);
-        Assert.Equal(6000m, overview.ChannelSplitMtd.MpesaKes);
+        // Unified FleetRows assertions (each vehicle appears exactly once!)
+        Assert.Equal(2, overview.FleetRows.Count);
+        var v1Row = overview.FleetRows.Single(x => x.VehicleId == v1.Id);
+        Assert.Equal("PSV", v1Row.DriverType);
+        Assert.Equal("Active", v1Row.DriverStatus);
+        Assert.Equal(4000m, v1Row.OpenArrearsKes);
+        Assert.Equal(6000m, v1Row.MtdCollectedKes);
+        Assert.Equal(2000m, v1Row.MtdDirectExpensesKes);
+        Assert.Equal(4000m, v1Row.MtdNetContributionKes);
+        Assert.Equal(15000m, v1Row.DriverLoan1130Kes);
 
-        // Band 4 assertions: Separate balances & service watchlist
-        Assert.Equal(5000m, overview.SeparateBalances.TomorrowPrepayments2120Kes);
-        Assert.Equal(15000m, overview.SeparateBalances.ActiveDriverLoans1130Kes);
-        Assert.Equal(250000m, overview.SeparateBalances.BusinessLoansOutstandingKes);
-        Assert.Single(overview.ServiceDueWatchlist);
-        Assert.Equal("DueSoon", overview.ServiceDueWatchlist[0].Urgency);
+        var v2Row = overview.FleetRows.Single(x => x.VehicleId == v2.Id);
+        Assert.Equal("Exempted", v2Row.RemittanceStatus);
+        Assert.Equal(0m, v2Row.TodayTargetKes);
+        Assert.Equal(0m, v2Row.OpenArrearsKes);
+
+        // MtdTotals assertions (General Overhead excluded from per-vehicle net, included in FleetNetProfitMtdKes)
+        Assert.Equal(2000m, overview.MtdTotals.MtdDirectExpensesKes);
+        Assert.Equal(4000m, overview.MtdTotals.MtdNetContributionKes);
+        Assert.Equal(3000m, overview.MtdTotals.GeneralOverheadMtdKes);
+        Assert.Equal(1000m, overview.MtdTotals.FleetNetProfitMtdKes);
+        Assert.Equal(6000m, overview.MtdTotals.ChannelSplitMtd.MpesaKes);
     }
 
     [Fact]
@@ -115,8 +131,10 @@ public class OwnerOverviewDashboardTests
         var overview = await svc.GetOwnerOverviewAsync("mtd", includeFinancials: false);
 
         Assert.False(overview.CanViewFinancials);
-        Assert.Equal(0m, overview.TodayPulse.MtdNetOperatingPositionKes);
-        Assert.Equal(0m, overview.SeparateBalances.ActiveDriverLoans1130Kes);
-        Assert.Empty(overview.VehicleContributionRanking);
+        Assert.Equal(0m, overview.SummaryStrip.MtdNetProfitKes);
+        Assert.Equal(0m, overview.SummaryStrip.ActiveDriverLoans1130Kes);
+        Assert.Equal(0m, overview.MtdTotals.FleetNetProfitMtdKes);
+        Assert.Single(overview.FleetRows);
+        Assert.Equal(0m, overview.FleetRows[0].MtdNetContributionKes);
     }
 }

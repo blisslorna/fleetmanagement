@@ -65,76 +65,56 @@
           </div>
         </section>
 
-        <!-- 1. Dashboard View — 4-Band Owner Overview (EAT / UTC+3) -->
+        <!-- 1. Dashboard View — Unified Single-Table Owner Overview (EAT / UTC+3) -->
         <section id="view-dashboard" class="view-panel">
-          <!-- Compact Owner Overview Header Bar -->
-          <div class="dashboard-header-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
-            <div>
-              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                <h2 style="margin:0; font-size:1.45rem; font-weight:700; color:var(--text-main);">Owner Overview</h2>
-                <span id="dash-eat-date" class="badge badge-info" style="font-size:0.76rem;">EAT Today</span>
-              </div>
-              <span id="dash-period-description" style="font-size:0.82rem; color:var(--text-muted);">Live daily operations, collections, and profitability in East Africa Time (UTC+3)</span>
+          <!-- Header Bar -->
+          <div class="dashboard-header-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <h2 style="margin:0; font-size:1.4rem; font-weight:700; color:var(--text-main);">Owner Overview</h2>
+              <span id="dash-eat-date" class="badge badge-info" style="font-size:0.76rem;">EAT Today</span>
             </div>
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <div class="segmented-control" id="dash-period-selector" style="display:flex; background:var(--bg-card); border:1px solid var(--border-color); border-radius:8px; padding:3px; gap:2px;">
-                <button type="button" class="btn-period active" data-period="7d" onclick="FleetLedger.setDashboardPeriod('7d')">7d</button>
-                <button type="button" class="btn-period" data-period="30d" onclick="FleetLedger.setDashboardPeriod('30d')">30d</button>
-                <button type="button" class="btn-period" data-period="mtd" onclick="FleetLedger.setDashboardPeriod('mtd')">MTD</button>
-              </div>
               <button type="button" class="btn btn-primary btn-sm" data-perm-any="financial.remittance,financial.reconcile" onclick="FleetLedger.openManualReceiptModal()">+ Record Remittance</button>
               <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.maintenance,fleet.manage,fleet.shifts" onclick="FleetLedger.openServiceDowntimeModal()">+ Log Service / Downtime</button>
               <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal()">+ Record Expense</button>
             </div>
           </div>
 
-          <!-- BAND 1: Today's Pulse (4 Top KPI Cards) -->
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:14px; margin-bottom:18px;">
-            <div class="kpi-card highlight-card card-collections" onclick="FleetLedger.navigateTo('remittances')" title="Open Daily Remittances">
-              <div class="kpi-header">
-                <span class="kpi-title">Today's Remittances (EAT)</span>
-                <div class="kpi-icon emerald"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg></div>
+          <!-- 4-Slot Unified Summary Bar -->
+          <div id="dash-summary-strip" class="card-section" style="margin-bottom:18px; padding:0; overflow:hidden; font-variant-numeric:tabular-nums;">
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));">
+              <div style="padding:16px 20px; border-right:1px solid var(--border-color); cursor:pointer;" onclick="FleetLedger.navigateTo('remittances')" title="Open Daily Remittances">
+                <div style="font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted);">Today's Collections (EAT)</div>
+                <div id="dash-strip-today" style="font-size:1.2rem; font-weight:700; color:var(--text-main); margin-top:4px;">-</div>
+                <div id="dash-strip-today-sub" style="font-size:0.77rem; color:var(--text-muted); margin-top:3px;">-</div>
               </div>
-              <div id="dash-today-collected" class="kpi-value">-</div>
-              <div id="dash-expected-today" class="kpi-subtext">Target: -</div>
-            </div>
-
-            <div class="kpi-card card-vehicles" onclick="FleetLedger.navigateTo('vehicles')" title="Open Fleet Vehicles">
-              <div class="kpi-header">
-                <span class="kpi-title">Fleet Readiness</span>
-                <div class="kpi-icon blue"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon></svg></div>
+              <div id="dash-strip-readiness-col" style="padding:16px 20px; border-right:1px solid var(--border-color);">
+                <div style="font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted);">Active Fleet &amp; Drivers</div>
+                <div style="font-size:1.08rem; font-weight:700; color:var(--text-main); margin-top:5px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <a href="javascript:void(0)" id="dash-strip-vehicles-link" onclick="FleetLedger.navigateTo('vehicles')" style="color:var(--text-main); text-decoration:none; border-bottom:1px dashed var(--border-color);" title="Open Fleet → Vehicles">- / - Vehicles</a>
+                  <span style="color:var(--text-muted); font-weight:400;">&middot;</span>
+                  <a href="javascript:void(0)" id="dash-strip-drivers-link" onclick="FleetLedger.navigateTo('drivers')" style="color:var(--text-main); text-decoration:none; border-bottom:1px dashed var(--border-color);" title="Open Fleet → Drivers">- / - Drivers</a>
+                </div>
+                <div id="dash-strip-readiness-sub" style="font-size:0.77rem; color:var(--text-muted); margin-top:4px;">-</div>
               </div>
-              <div id="dash-active-vehicles" class="kpi-value">-</div>
-              <div id="dash-total-vehicles" class="kpi-subtext">Active · Grounded · Inactive</div>
-            </div>
-
-            <div class="kpi-card danger-card card-arrears" onclick="FleetLedger.navigateTo('remittances')" title="View Open Remittance Arrears">
-              <div class="kpi-header">
-                <span class="kpi-title">Open Remittance Arrears</span>
-                <div class="kpi-icon red"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg></div>
+              <div id="dash-strip-arrears-col" style="padding:16px 20px; border-right:1px solid var(--border-color); cursor:pointer;" onclick="FleetLedger.filterDashboardArrearsClick()" title="Filter Fleet Table to Shortfall / Pending">
+                <div style="font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted);">Open Remittance Arrears</div>
+                <div id="dash-strip-arrears" style="font-size:1.2rem; font-weight:700; color:var(--color-danger); margin-top:4px;">-</div>
+                <div id="dash-strip-arrears-sub" style="font-size:0.77rem; color:var(--text-muted); margin-top:3px;">Shortfalls only (excludes 1130 loans)</div>
               </div>
-              <div id="dash-arrears" class="kpi-value" style="color:var(--color-danger);">-</div>
-              <div id="dash-arrears-subtext" class="kpi-subtext">Remittance shortfalls only (excludes 1130 loans)</div>
-            </div>
-
-            <div id="dash-kpi-mtd-net" class="kpi-card card-recon" onclick="FleetLedger.navigateTo('bank-recon')" title="Review MTD Operating Position &amp; Unallocated Inflows">
-              <div class="kpi-header">
-                <span class="kpi-title">MTD Net Operating Position</span>
-                <div class="kpi-icon amber"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></div>
+              <div id="dash-strip-profit-col" style="padding:16px 20px; cursor:pointer;" onclick="FleetLedger.navigateTo('reports')" title="Open Vehicle Scorecard &amp; P&amp;L">
+                <div style="font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted);">This Month Net Profit</div>
+                <div id="dash-strip-profit" style="font-size:1.2rem; font-weight:700; margin-top:4px;">-</div>
+                <div id="dash-strip-profit-sub" style="font-size:0.77rem; color:var(--text-muted); margin-top:3px;">-</div>
               </div>
-              <div id="dash-mtd-net" class="kpi-value">-</div>
-              <div id="dash-mtd-net-subtext" class="kpi-subtext">Collected − Direct &amp; General Expenses</div>
             </div>
           </div>
 
-          <!-- BAND 2: Today's Vehicle & Shift Board -->
-          <div class="card-section" style="margin-bottom:18px;">
-            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-              <div>
-                <h3 class="card-title" style="margin:0; font-size:1.05rem;">Today's Vehicle &amp; Shift Board</h3>
-                <span id="dash-shift-board-subtitle" style="font-size:0.8rem; color:var(--text-muted);">Live EAT roster — targets, collections, 2120 prepayments &amp; groundings</span>
-              </div>
-              <div id="dash-shift-filter-pills" style="display:flex; gap:6px; flex-wrap:wrap;">
+          <!-- Single Unified Fleet Table -->
+          <div id="dash-fleet-board-block" class="card-section" style="margin-bottom:24px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:14px 18px; border-bottom:1px solid var(--border-color);">
+              <input type="search" id="dash-board-search" class="form-control" style="max-width:250px; min-height:34px; font-size:0.84rem;" placeholder="Search vehicle or driver..." oninput="FleetLedger._renderDashboardShiftBoard()">
+              <div id="dash-shift-filter-pills" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                 <button type="button" class="btn btn-sm btn-primary" data-shift-filter="all" onclick="FleetLedger.setDashboardShiftFilter('all')">All</button>
                 <button type="button" class="btn btn-sm btn-secondary" data-shift-filter="attention" onclick="FleetLedger.setDashboardShiftFilter('attention')">Shortfall / Pending</button>
                 <button type="button" class="btn btn-sm btn-secondary" data-shift-filter="settled" onclick="FleetLedger.setDashboardShiftFilter('settled')">Settled</button>
@@ -142,147 +122,27 @@
               </div>
             </div>
             <div class="table-responsive">
-              <table class="data-table mobile-cards">
+              <table class="data-table mobile-cards" style="font-variant-numeric:tabular-nums;">
                 <thead>
                   <tr>
-                    <th>Vehicle</th>
-                    <th>Driver</th>
-                    <th>Shift Status</th>
-                    <th class="num">Expected</th>
-                    <th class="num">Collected</th>
-                    <th class="num">2120 Prepaid</th>
-                    <th class="num">Variance</th>
-                    <th>State</th>
-                    <th>Actions</th>
+                    <th>Vehicle &amp; Driver</th>
+                    <th>Today Status</th>
+                    <th class="num" style="text-align:right;">Today (Collected / Target)</th>
+                    <th class="num" id="dash-col-mtd-net" style="text-align:right;">This Month Net</th>
+                    <th class="num" style="text-align:right;">Open Arrears &amp; Loan</th>
+                    <th style="text-align:right; white-space:nowrap;">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="dash-shift-board-body">
-                  <tr><td colspan="9" style="text-align:center; padding:18px; color:var(--text-muted);">Loading today's shift board...</td></tr>
+                  <tr><td colspan="6" style="text-align:center; padding:22px; color:var(--text-muted);">Loading fleet overview...</td></tr>
                 </tbody>
               </table>
             </div>
-          </div>
-
-          <!-- BAND 3: Collection Trend & Profitability Panels -->
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:16px; margin-bottom:18px;">
-            <!-- Left Panel: Collection Trend + Channel Split -->
-            <div class="card-section" style="margin-bottom:0; display:flex; flex-direction:column;">
-              <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                <div>
-                  <h3 class="card-title" id="dash-chart-title" style="margin:0; font-size:1rem;">Expected vs. Collected Trend</h3>
-                  <span id="dash-chart-subtitle" style="font-size:0.78rem; color:var(--text-muted);">Daily EAT remittance performance</span>
-                </div>
-              </div>
-              <div style="height:230px; position:relative; padding:8px 14px 6px;">
-                <canvas id="owner-collection-trend-chart"></canvas>
-              </div>
-              <div id="dash-channel-split-bar" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; padding:12px 16px; border-top:1px solid var(--border-color); margin-top:auto;">
-                <div style="padding:8px 10px; border-radius:6px; background:var(--bg-body); border:1px solid var(--border-color);">
-                  <div style="font-size:0.72rem; color:var(--text-muted);">M-Pesa</div>
-                  <div id="dash-ch-mpesa" style="font-weight:700; font-size:0.9rem; color:#10B981;">-</div>
-                </div>
-                <div style="padding:8px 10px; border-radius:6px; background:var(--bg-body); border:1px solid var(--border-color);">
-                  <div style="font-size:0.72rem; color:var(--text-muted);">Bank</div>
-                  <div id="dash-ch-bank" style="font-weight:700; font-size:0.9rem; color:#3B82F6;">-</div>
-                </div>
-                <div style="padding:8px 10px; border-radius:6px; background:var(--bg-body); border:1px solid var(--border-color);">
-                  <div style="font-size:0.72rem; color:var(--text-muted);">Cash</div>
-                  <div id="dash-ch-cash" style="font-weight:700; font-size:0.9rem; color:#F59E0B;">-</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Right Panel: Direct Vehicle Costs vs General Overhead + Per-Vehicle Contribution -->
-            <div id="dash-profitability-panel" class="card-section" style="margin-bottom:0; display:flex; flex-direction:column;">
-              <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                <div>
-                  <h3 class="card-title" style="margin:0; font-size:1rem;">Costs &amp; Vehicle Net Contribution</h3>
-                  <span style="font-size:0.78rem; color:var(--text-muted);">Direct Vehicle Costs (GL 5020 + Direct) vs. General Overhead</span>
-                </div>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.navigateTo('expenses')">Expenses &rarr;</button>
-              </div>
-              <div style="padding:12px 16px; display:grid; grid-template-columns:1fr 1fr; gap:10px; border-bottom:1px solid var(--border-color);">
-                <div style="padding:10px 12px; border-radius:6px; background:var(--bg-body); border:1px solid var(--border-color); border-left:3px solid #3B82F6;">
-                  <div style="font-size:0.73rem; color:var(--text-muted);">Direct Vehicle Costs</div>
-                  <div id="dash-exp-direct" style="font-size:1.05rem; font-weight:700;">-</div>
-                  <div id="dash-exp-gl5020" style="font-size:0.72rem; color:var(--text-muted);">GL 5020 Repairs: -</div>
-                </div>
-                <div style="padding:10px 12px; border-radius:6px; background:var(--bg-body); border:1px solid var(--border-color); border-left:3px solid #8B5CF6;">
-                  <div style="font-size:0.73rem; color:var(--text-muted);">General Overhead</div>
-                  <div id="dash-exp-general" style="font-size:1.05rem; font-weight:700;">-</div>
-                  <div style="font-size:0.72rem; color:var(--text-muted);">Excluded from vehicle P&amp;L</div>
-                </div>
-              </div>
-              <div class="table-responsive" style="max-height:210px; overflow-y:auto;">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>Vehicle</th>
-                      <th class="num">Collected</th>
-                      <th class="num">Direct Costs</th>
-                      <th class="num">Net Contribution</th>
-                      <th class="num">Off-Road</th>
-                    </tr>
-                  </thead>
-                  <tbody id="dash-vehicle-contrib-body">
-                    <tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:14px;">Loading vehicle contributions...</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          <!-- BAND 4: Separate Balances Strip & Compact Watchlists -->
-          <div id="dash-separate-balances-strip" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin-bottom:18px;">
-            <div class="card-section" style="margin:0; padding:12px 16px; border-left:3px solid #06B6D4; cursor:pointer;" onclick="FleetLedger.navigateTo('prepayments')" title="View Vehicle Prepayments (GL 2120)">
-              <div style="font-size:0.74rem; color:var(--text-muted); font-weight:600;">Tomorrow Prepayments (GL 2120)</div>
-              <div id="dash-bal-prepayments" style="font-size:1.15rem; font-weight:700; margin-top:4px;">-</div>
-              <div style="font-size:0.72rem; color:var(--text-muted);">Unearned advance reserve</div>
-            </div>
-            <div class="card-section" style="margin:0; padding:12px 16px; border-left:3px solid #F59E0B; cursor:pointer;" onclick="FleetLedger.navigateTo('accounting-dloans')" title="View Active Driver Loans (GL 1130)">
-              <div style="font-size:0.74rem; color:var(--text-muted); font-weight:600;">Active Driver Loans (GL 1130)</div>
-              <div id="dash-bal-driver-loans" style="font-size:1.15rem; font-weight:700; margin-top:4px;">-</div>
-              <div style="font-size:0.72rem; color:var(--text-muted);">Separate from remittance arrears</div>
-            </div>
-            <div class="card-section" style="margin:0; padding:12px 16px; border-left:3px solid #8B5CF6; cursor:pointer;" onclick="FleetLedger.navigateTo('accounting-bloans')" title="View Business Loans (GL 2310/1310)">
-              <div style="font-size:0.74rem; color:var(--text-muted); font-weight:600;">Business Loans (GL 2310 / 1310)</div>
-              <div id="dash-bal-business-loans" style="font-size:1.15rem; font-weight:700; margin-top:4px;">-</div>
-              <div style="font-size:0.72rem; color:var(--text-muted);">Outstanding fleet financing</div>
-            </div>
-            <div class="card-section" style="margin:0; padding:12px 16px; border-left:3px solid #10B981; cursor:pointer;" onclick="FleetLedger.navigateTo('expenses')" title="View SACCO Monthly Fees">
-              <div style="font-size:0.74rem; color:var(--text-muted); font-weight:600;">SACCO Monthly Fees</div>
-              <div id="dash-bal-sacco" style="font-size:1.15rem; font-weight:700; margin-top:4px;">-</div>
-              <div style="font-size:0.72rem; color:var(--text-muted);">Distinct from daily driving targets</div>
-            </div>
-          </div>
-
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px; margin-bottom:24px;">
-            <!-- Watchlist 1: Service / Mileage Due -->
-            <div class="card-section" style="margin:0;">
-              <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
-                <div>
-                  <h3 class="card-title" style="margin:0; font-size:0.98rem;">Service &amp; Mileage Watchlist</h3>
-                  <span style="font-size:0.76rem; color:var(--text-muted);">Vehicles approaching or overdue for scheduled service</span>
-                </div>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.navigateTo('maintenance')">Maintenance &rarr;</button>
-              </div>
-              <div id="dash-service-watchlist" style="padding:10px 16px;">
-                <div style="color:var(--text-muted); font-size:0.84rem; padding:10px 0;">Loading service watchlist...</div>
-              </div>
-            </div>
-
-            <!-- Watchlist 2: Expiring Compliance Items -->
-            <div class="card-section" style="margin:0;">
-              <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
-                <div>
-                  <h3 class="card-title" style="margin:0; font-size:0.98rem;">Expiring Compliance Watchlist</h3>
-                  <span style="font-size:0.76rem; color:var(--text-muted);">Upcoming vehicle &amp; driver document renewals</span>
-                </div>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.navigateTo('vehicles')">Vehicles &rarr;</button>
-              </div>
-              <div id="dash-compliance-watchlist" style="padding:10px 16px;">
-                <div style="color:var(--text-muted); font-size:0.84rem; padding:10px 0;">Loading compliance watchlist...</div>
-              </div>
+            <!-- Single Clean Bottom Summary Strip -->
+            <div id="dash-unified-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px; padding:14px 18px; border-top:1px solid var(--border-color); background:var(--bg-body); font-size:0.84rem; font-variant-numeric:tabular-nums;">
+              <div id="dash-footer-overhead" style="color:var(--text-muted);">-</div>
+              <div id="dash-footer-channels" style="color:var(--text-muted);">-</div>
+              <div id="dash-footer-net-profit" style="font-weight:700; font-size:0.94rem;">-</div>
             </div>
           </div>
         </section>

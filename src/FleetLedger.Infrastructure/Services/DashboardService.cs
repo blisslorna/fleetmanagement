@@ -322,30 +322,16 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
         );
     }
 
-    public async Task<OwnerOverviewDto> GetOwnerOverviewAsync(string range = "7d", bool includeFinancials = true)
+    public async Task<OwnerOverviewDto> GetOwnerOverviewAsync(string range = "mtd", bool includeFinancials = true)
     {
         var todayEat = BusinessTime.GetCurrentBusinessDateEat().Date;
         var mtdStart = new DateTime(todayEat.Year, todayEat.Month, 1);
 
-        var normalizedRange = (range ?? "7d").Trim().ToLowerInvariant();
-        DateTime periodStart = normalizedRange switch
-        {
-            "30d" => todayEat.AddDays(-29),
-            "mtd" => mtdStart,
-            _ => todayEat.AddDays(-6)
-        };
-        if (normalizedRange != "30d" && normalizedRange != "mtd")
-        {
-            normalizedRange = "7d";
-        }
+        var saccoSetting = await _dbContext.SystemSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.SettingKey == "SaccoMonthlyFee");
+        decimal saccoMonthlyFeePerVehicle = decimal.TryParse(saccoSetting?.SettingValue, out var parsedSacco) ? parsedSacco : 2500m;
 
-        // Load relevant system settings with safe defaults
-        var settingsRows = await _dbContext.SystemSettings.AsNoTracking().ToListAsync();
-        int maintenanceBufferKm = TryParseIntSetting(settingsRows, "MaintenanceOverdueMileageBuffer", 500);
-        int docExpiryAlertDays = TryParseIntSetting(settingsRows, "DocumentExpiryWarningDays", 30);
-        decimal saccoMonthlyFeePerVehicle = TryParseDecimalSetting(settingsRows, "SaccoMonthlyFee", 2500m);
-
-        // Fetch vehicles and active assignments
         var allVehicles = await _dbContext.Vehicles
             .AsNoTracking()
             .Where(v => v.Status != VehicleStatus.Sold && v.Status != VehicleStatus.Decommissioned)
@@ -365,14 +351,13 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
                      && (d.EndDate == null || d.EndDate >= todayEat))
             .ToListAsync();
 
-        var periodDowntimes = await _dbContext.VehicleDowntimes
+        var mtdDowntimes = await _dbContext.VehicleDowntimes
             .AsNoTracking()
             .Where(d => d.Status != "Cancelled"
                      && d.StartDate <= todayEat
-                     && (d.EndDate == null || d.EndDate >= periodStart))
+                     && (d.EndDate == null || d.EndDate >= mtdStart))
             .ToListAsync();
 
-        // Fetch today's remittances (EAT)
         var todayRemittances = await _dbContext.DailyRemittances
             .AsNoTracking()
             .Include(dr => dr.Driver)
@@ -386,17 +371,86 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
             .GroupBy(r => r.VehicleId)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Id).First());
 
-        // Fleet readiness counts (Band 1)
+        // Cumulative Open Remittance Arrears (strictly DailyRemittances <= todayEat; never includes 1130 driver loans)
+        var openArrearsRemittances = await _dbContext.DailyRemittances
+            .AsNoTracking()
+            .Include(dr => dr.Allocations)
+            .Include(dr => dr.Adjustments)
+            .Where(dr => dr.RemittanceDate <= todayEat
+                      && dr.Status != DailyRemittanceStatus.Exempted
+                      && dr.Status != DailyRemittanceStatus.PendingHolidayDecision
+                      && !dr.IsHolidayDecisionPending
+                      && dr.Status != DailyRemittanceStatus.FullyPaid
+                      && dr.Status != DailyRemittanceStatus.Overpaid)
+            .ToListAsync();
+
+        var arrearsByVehicle = openArrearsRemittances
+            .GroupBy(r => r.VehicleId)
+            .ToDictionary(g => g.Key, g => g.Sum(r => r.GetAuthoritativeBalance()));
+        decimal totalOpenArrearsKes = arrearsByVehicle.Values.Sum();
+
+        // MTD remittances, expenses, driver loans, and channel split
+        var mtdRemittances = includeFinancials
+            ? await _dbContext.DailyRemittances
+                .AsNoTracking()
+                .Include(dr => dr.Allocations)
+                .Include(dr => dr.Adjustments)
+                .Include(dr => dr.DriverShifts)
+                .Where(dr => dr.RemittanceDate >= mtdStart && dr.RemittanceDate <= todayEat)
+                .ToListAsync()
+            : [];
+
+        var mtdExpenses = includeFinancials
+            ? await _dbContext.Expenses
+                .AsNoTracking()
+                .Where(e => e.Status == ExpenseStatus.Active && e.ExpenseDate >= mtdStart && e.ExpenseDate <= todayEat)
+                .ToListAsync()
+            : [];
+
+        var activeDriverLoans = includeFinancials
+            ? await _dbContext.DriverLoans
+                .AsNoTracking()
+                .Where(l => l.Status == LoanStatus.Active && l.OutstandingPrincipal > 0m)
+                .ToListAsync()
+            : [];
+
+        var loanByDriver = activeDriverLoans
+            .GroupBy(l => l.DriverId)
+            .ToDictionary(g => g.Key, g => g.Sum(l => l.OutstandingPrincipal));
+        decimal activeDriverLoans1130Kes = activeDriverLoans.Sum(l => l.OutstandingPrincipal);
+
+        decimal generalOverheadMtdKes = mtdExpenses
+            .Where(e => e.ExpenseScope == ExpenseScope.FleetGeneral)
+            .Sum(e => e.Amount);
+        var directVehicleExpenses = mtdExpenses
+            .Where(e => e.ExpenseScope == ExpenseScope.Vehicle)
+            .ToList();
+
+        var allDrivers = await _dbContext.Drivers
+            .AsNoTracking()
+            .Where(d => d.Status != DriverStatus.Left)
+            .ToListAsync();
+        int totalDriversCount = allDrivers.Count;
+        var activeDriverIds = allDrivers
+            .Where(d => d.Status == DriverStatus.Active)
+            .Select(d => d.Id)
+            .ToHashSet();
+        int activeDriversCount = activeDriverIds.Count;
+        var driverById = allDrivers.ToDictionary(d => d.Id);
+
+        // Build unified FleetRows (one row per vehicle)
         int activeVehiclesCount = 0;
         int groundedVehiclesCount = 0;
         int inactiveVehiclesCount = 0;
-
-        // Build Band 2 — Today's Vehicle & Shift Board
-        var shiftBoard = new List<OwnerVehicleShiftRowDto>();
-        int todayExemptedShiftsCount = 0;
-        int todayPendingHolidayCount = 0;
+        int groundedExemptedCount = 0;
+        int unassignedActiveVehiclesCount = 0;
+        var assignedActiveDriverIdsToday = new HashSet<int>();
         decimal todayExpectedKes = 0m;
         decimal todayCollectedKes = 0m;
+        decimal mtdTargetTotalKes = 0m;
+        decimal mtdCollectedTotalKes = 0m;
+        decimal mtdDirectExpensesTotalKes = 0m;
+        var fleetRows = new List<OwnerUnifiedFleetRowDto>();
 
         foreach (var v in allVehicles)
         {
@@ -407,18 +461,31 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
             bool isInactive = v.Status == VehicleStatus.Inactive;
             bool isGrounded = !isInactive && (v.Status == VehicleStatus.UnderMaintenance || v.Status == VehicleStatus.Suspended || hasFullDayDowntime);
 
-            if (isInactive) inactiveVehiclesCount++;
-            else if (isGrounded) groundedVehiclesCount++;
-            else activeVehiclesCount++;
-
             var assign = activeAssignments
                 .Where(a => a.VehicleId == v.Id)
                 .OrderBy(a => a.IsCoDriver)
                 .FirstOrDefault();
 
-            string driverName = rem?.Driver?.FullName
-                ?? assign?.Driver?.FullName
-                ?? "Unassigned";
+            int? driverId = rem?.DriverId ?? assign?.DriverId;
+            Domain.Entities.Driver? resolvedDriver = rem?.Driver ?? assign?.Driver;
+            if (resolvedDriver == null && driverId.HasValue)
+            {
+                driverById.TryGetValue(driverId.Value, out resolvedDriver);
+            }
+
+            string driverName = resolvedDriver?.FullName ?? "Unassigned";
+            string? driverStatusStr = resolvedDriver?.Status.ToString();
+            string? driverTypeStr = resolvedDriver?.DriverType.ToString();
+
+            bool hasAssignedActiveDriver = resolvedDriver != null && activeDriverIds.Contains(resolvedDriver.Id);
+            if (hasAssignedActiveDriver)
+            {
+                assignedActiveDriverIdsToday.Add(resolvedDriver!.Id);
+            }
+            foreach (var a in activeAssignments.Where(x => x.VehicleId == v.Id && activeDriverIds.Contains(x.DriverId)))
+            {
+                assignedActiveDriverIdsToday.Add(a.DriverId);
+            }
 
             bool isPendingHoliday = rem != null && (rem.Status == DailyRemittanceStatus.PendingHolidayDecision || rem.IsHolidayDecisionPending);
             var shifts = rem?.DriverShifts?.ToList() ?? [];
@@ -433,8 +500,16 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
                 (shifts.Count > 0 && shifts.All(s => s.IsDayOff || s.ScheduleStatus == ScheduleStatus.DayOff || s.ScheduleStatus == ScheduleStatus.VehicleOffRoad || s.ScheduleStatus == ScheduleStatus.Cancelled))
             );
 
-            if (isPendingHoliday) todayPendingHolidayCount++;
-            if (isExempted) todayExemptedShiftsCount++;
+            if (isInactive) inactiveVehiclesCount++;
+            else if (isGrounded) groundedVehiclesCount++;
+            else activeVehiclesCount++;
+
+            if (isGrounded || isExempted) groundedExemptedCount++;
+
+            if (!isInactive && !isGrounded && !hasAssignedActiveDriver)
+            {
+                unassignedActiveVehiclesCount++;
+            }
 
             string shiftStatus = hasOffRoadShift || isGrounded
                 ? "VehicleOffRoad"
@@ -446,7 +521,7 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
                             ? "Worked"
                             : "Active";
 
-            decimal expectedKes = (isExempted || isPendingHoliday)
+            decimal todayTargetKes = (isExempted || isPendingHoliday)
                 ? 0m
                 : (rem != null ? rem.GetEffectiveTarget() : Math.Max(0m, v.ExpectedDailyRemittance));
 
@@ -456,239 +531,105 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
 
             decimal collectedKes = rem?.GetAuthoritativeAllocatedAmount() ?? 0m;
 
-            todayExpectedKes += expectedKes;
+            todayExpectedKes += todayTargetKes;
             todayCollectedKes += collectedKes;
 
-            decimal varianceKes = expectedKes == 0m ? collectedKes : (collectedKes - expectedKes);
-
-            string remittanceState = isPendingHoliday
+            string remittanceStatus = isPendingHoliday
                 ? "PendingHoliday"
                 : isExempted
                     ? "Exempted"
-                    : (expectedKes > 0m && collectedKes >= expectedKes && prepaymentAppliedKes > 0m)
+                    : (todayTargetKes > 0m && collectedKes >= todayTargetKes && prepaymentAppliedKes > 0m)
                         ? "Prepaid"
-                        : (expectedKes > 0m && collectedKes >= expectedKes)
+                        : (todayTargetKes > 0m && collectedKes >= todayTargetKes)
                             ? "Settled"
-                            : (collectedKes > 0m && collectedKes < expectedKes)
+                            : (collectedKes > 0m && collectedKes < todayTargetKes)
                                 ? "Shortfall"
                                 : "Pending";
 
-            string? groundingNote = vehDowntime?.Reason
-                ?? shifts.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.OccurrenceReason))?.OccurrenceReason
-                ?? (v.Status == VehicleStatus.UnderMaintenance ? "Under Maintenance"
-                    : v.Status == VehicleStatus.Suspended ? "Suspended / Impounded"
-                    : isInactive ? "Vehicle Inactive"
-                    : null);
+            string? statusNote = isPendingHoliday
+                ? "Holiday Decision Pending"
+                : vehDowntime?.Reason
+                  ?? shifts.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.OccurrenceReason))?.OccurrenceReason
+                  ?? (v.Status == VehicleStatus.UnderMaintenance ? "Under Maintenance"
+                      : v.Status == VehicleStatus.Suspended ? "Suspended / Impounded"
+                      : isInactive ? "Vehicle Inactive"
+                      : null);
 
-            shiftBoard.Add(new OwnerVehicleShiftRowDto(
+            arrearsByVehicle.TryGetValue(v.Id, out decimal openArrears);
+
+            decimal vMtdTarget = 0m, vMtdCollected = 0m, vMtdDirectExp = 0m, vDriverLoan = 0m;
+            int groundedDays = 0;
+
+            if (includeFinancials)
+            {
+                var vRems = mtdRemittances.Where(r => r.VehicleId == v.Id).ToList();
+                vMtdTarget = vRems
+                    .Where(r => r.Status != DailyRemittanceStatus.Exempted && r.Status != DailyRemittanceStatus.PendingHolidayDecision && !r.IsHolidayDecisionPending)
+                    .Sum(r => r.GetEffectiveTarget());
+                vMtdCollected = vRems.Sum(r => r.GetAuthoritativeAllocatedAmount());
+                vMtdDirectExp = directVehicleExpenses.Where(e => e.VehicleId == v.Id).Sum(e => e.Amount);
+
+                var groundedDaysSet = new HashSet<DateTime>();
+                foreach (var r in vRems)
+                {
+                    if (r.Status == DailyRemittanceStatus.Exempted || r.DriverShifts.Any(s => s.ScheduleStatus == ScheduleStatus.VehicleOffRoad))
+                        groundedDaysSet.Add(r.RemittanceDate.Date);
+                }
+                foreach (var dt in mtdDowntimes.Where(d => d.VehicleId == v.Id && !d.IsPartialDay))
+                {
+                    var dStart = dt.StartDate.Date < mtdStart ? mtdStart : dt.StartDate.Date;
+                    var dEnd = (dt.EndDate?.Date ?? todayEat) > todayEat ? todayEat : (dt.EndDate?.Date ?? todayEat);
+                    for (var cur = dStart; cur <= dEnd; cur = cur.AddDays(1))
+                        groundedDaysSet.Add(cur);
+                }
+                groundedDays = groundedDaysSet.Count;
+
+                if (driverId.HasValue && loanByDriver.TryGetValue(driverId.Value, out decimal drvLoanBal))
+                {
+                    vDriverLoan = drvLoanBal;
+                }
+
+                mtdTargetTotalKes += vMtdTarget;
+                mtdCollectedTotalKes += vMtdCollected;
+                mtdDirectExpensesTotalKes += vMtdDirectExp;
+            }
+
+            fleetRows.Add(new OwnerUnifiedFleetRowDto(
                 VehicleId: v.Id,
                 RemittanceId: rem?.Id,
                 RegistrationNumber: v.RegistrationNumber,
                 AssignedDriverName: driverName,
+                DriverStatus: driverStatusStr,
+                DriverType: driverTypeStr,
                 ShiftStatus: shiftStatus,
-                ExpectedAmountKes: expectedKes,
-                ActualCollectedKes: collectedKes,
-                PrepaymentAppliedKes: prepaymentAppliedKes,
-                VarianceKes: varianceKes,
-                RemittanceState: remittanceState,
-                GroundingNote: groundingNote
+                TodayTargetKes: todayTargetKes,
+                TodayCollectedKes: collectedKes,
+                PrepaymentApplied2120Kes: prepaymentAppliedKes,
+                RemittanceStatus: remittanceStatus,
+                StatusNote: statusNote,
+                MtdCollectedKes: vMtdCollected,
+                MtdDirectExpensesKes: vMtdDirectExp,
+                MtdNetContributionKes: vMtdCollected - vMtdDirectExp,
+                OpenArrearsKes: openArrears,
+                DriverLoan1130Kes: vDriverLoan,
+                GroundedDays: groundedDays
             ));
         }
+
+        int assignedActiveDriversCount = assignedActiveDriverIdsToday.Count;
+        int unassignedActiveDriversCount = Math.Max(0, activeDriversCount - assignedActiveDriversCount);
 
         decimal todayCollectionRatePct = todayExpectedKes > 0m
             ? Math.Round((todayCollectedKes / todayExpectedKes) * 100m, 1)
             : (todayCollectedKes > 0m ? 100m : 0m);
 
-        // Open Remittance Arrears (strictly DailyRemittances <= todayEat; never includes 1130 driver loans)
-        var openArrearsRemittances = await _dbContext.DailyRemittances
-            .AsNoTracking()
-            .Include(dr => dr.Allocations)
-            .Include(dr => dr.Adjustments)
-            .Where(dr => dr.RemittanceDate <= todayEat
-                      && dr.Status != DailyRemittanceStatus.Exempted
-                      && dr.Status != DailyRemittanceStatus.PendingHolidayDecision
-                      && !dr.IsHolidayDecisionPending
-                      && dr.Status != DailyRemittanceStatus.FullyPaid
-                      && dr.Status != DailyRemittanceStatus.Overpaid)
-            .ToListAsync();
-
-        decimal totalOpenArrearsKes = openArrearsRemittances.Sum(r => r.GetAuthoritativeBalance());
-
-        // Unallocated bank/M-Pesa inflows
-        var unallocatedTxns = await _dbContext.BankTransactions
-            .AsNoTracking()
-            .Where(t => t.Status == BankTransactionStatus.NeedsReview || t.Status == BankTransactionStatus.MatchedPendingConfirmation)
-            .Select(t => t.Amount)
-            .ToListAsync();
-        decimal unallocatedInflowsKes = includeFinancials ? unallocatedTxns.Sum() : 0m;
-        int unallocatedInflowsCount = unallocatedTxns.Count;
-
-        // MTD & Range remittances for Band 1 & Band 3
-        var minRemDate = periodStart < mtdStart ? periodStart : mtdStart;
-        var spanRemittances = await _dbContext.DailyRemittances
-            .AsNoTracking()
-            .Include(dr => dr.Vehicle)
-            .Include(dr => dr.Allocations)
-            .Include(dr => dr.Adjustments)
-            .Include(dr => dr.DriverShifts)
-            .Where(dr => dr.RemittanceDate >= minRemDate && dr.RemittanceDate <= todayEat)
-            .ToListAsync();
-
-        decimal mtdCollectedKes = includeFinancials
-            ? spanRemittances.Where(r => r.RemittanceDate >= mtdStart).Sum(r => r.GetAuthoritativeAllocatedAmount())
-            : 0m;
-
-        // Active expenses across min(periodStart, mtdStart)..todayEat
-        var spanExpenses = includeFinancials
-            ? await _dbContext.Expenses
-                .AsNoTracking()
-                .Where(e => e.Status == ExpenseStatus.Active && e.ExpenseDate >= minRemDate && e.ExpenseDate <= todayEat)
-                .ToListAsync()
-            : [];
-
-        decimal mtdDirectVehicleExpensesKes = spanExpenses
-            .Where(e => e.ExpenseDate >= mtdStart && e.ExpenseScope == ExpenseScope.Vehicle)
-            .Sum(e => e.Amount);
-        decimal mtdGeneralOverheadKes = spanExpenses
-            .Where(e => e.ExpenseDate >= mtdStart && e.ExpenseScope == ExpenseScope.FleetGeneral)
-            .Sum(e => e.Amount);
-        decimal mtdNetOperatingPositionKes = includeFinancials
-            ? (mtdCollectedKes - mtdDirectVehicleExpensesKes - mtdGeneralOverheadKes)
-            : 0m;
-
-        var todayPulse = new OwnerTodayPulseDto(
-            TodayCollectedKes: todayCollectedKes,
-            TodayExpectedKes: todayExpectedKes,
-            TodayCollectionRatePct: todayCollectionRatePct,
-            TodayExemptedShiftsCount: todayExemptedShiftsCount,
-            TodayPendingHolidayCount: todayPendingHolidayCount,
-            ActiveVehiclesCount: activeVehiclesCount,
-            GroundedVehiclesCount: groundedVehiclesCount,
-            InactiveVehiclesCount: inactiveVehiclesCount,
-            TotalOpenRemittanceArrearsKes: totalOpenArrearsKes,
-            MtdCollectedKes: mtdCollectedKes,
-            MtdDirectVehicleExpensesKes: mtdDirectVehicleExpensesKes,
-            MtdGeneralOverheadKes: mtdGeneralOverheadKes,
-            MtdNetOperatingPositionKes: mtdNetOperatingPositionKes,
-            UnallocatedInflowsKes: unallocatedInflowsKes,
-            UnallocatedInflowsCount: unallocatedInflowsCount
-        );
-
-        // Band 3a — Collection Trend (EAT daily series across periodStart..todayEat)
-        var trendDays = (todayEat - periodStart).Days + 1;
-        var rangeRemittances = spanRemittances.Where(r => r.RemittanceDate >= periodStart).ToList();
-        var collectionTrend = Enumerable.Range(0, Math.Max(1, trendDays))
-            .Select(offset => periodStart.AddDays(offset))
-            .Select(day =>
-            {
-                var dayRems = rangeRemittances.Where(r => r.RemittanceDate.Date == day).ToList();
-                decimal exp = dayRems
-                    .Where(r => r.Status != DailyRemittanceStatus.Exempted && r.Status != DailyRemittanceStatus.PendingHolidayDecision && !r.IsHolidayDecisionPending)
-                    .Sum(r => r.GetEffectiveTarget());
-                decimal col = dayRems.Sum(r => r.GetAuthoritativeAllocatedAmount());
-                decimal exm = dayRems
-                    .Where(r => r.Status == DailyRemittanceStatus.Exempted)
-                    .Sum(r => Math.Max(0m, r.Vehicle?.ExpectedDailyRemittance ?? 0m));
-                return new OwnerCollectionTrendPointDto(day, day.ToString("MMM dd"), exp, col, exm);
-            })
-            .ToList();
-
-        // Band 3b — Channel Split (M-Pesa / Bank / Cash) for selected period
-        decimal mpesaKes = 0m, bankKes = 0m, cashKes = 0m;
-        if (includeFinancials)
-        {
-            var periodPayments = await _dbContext.Payments
-                .AsNoTracking()
-                .Include(p => p.BankTransaction)
-                .Where(p => p.Status == PaymentStatus.Confirmed && p.PaymentDate >= periodStart && p.PaymentDate <= todayEat.AddDays(1).AddTicks(-1))
-                .ToListAsync();
-
-            foreach (var p in periodPayments)
-            {
-                string channelHint = $"{p.BankTransaction?.SourceChannel} {p.BankTransaction?.BankName} {p.Notes}";
-                if (channelHint.Contains("mpesa", StringComparison.OrdinalIgnoreCase) || channelHint.Contains("m-pesa", StringComparison.OrdinalIgnoreCase) || channelHint.Contains("paybill", StringComparison.OrdinalIgnoreCase))
-                {
-                    mpesaKes += p.Amount;
-                }
-                else if (p.BankTransactionId.HasValue || channelHint.Contains("bank", StringComparison.OrdinalIgnoreCase) || channelHint.Contains("equity", StringComparison.OrdinalIgnoreCase) || channelHint.Contains("kcb", StringComparison.OrdinalIgnoreCase))
-                {
-                    bankKes += p.Amount;
-                }
-                else
-                {
-                    cashKes += p.Amount;
-                }
-            }
-        }
-        var channelSplit = new OwnerChannelSplitDto(mpesaKes, bankKes, cashKes, mpesaKes + bankKes + cashKes);
-
-        // Band 3c — Expense Breakdown (Direct Vehicle GL 5020 + Other Direct vs. General Overhead)
-        var rangeExpenses = spanExpenses.Where(e => e.ExpenseDate >= periodStart).ToList();
-        var directVehicleRangeExpenses = rangeExpenses.Where(e => e.ExpenseScope == ExpenseScope.Vehicle).ToList();
-        decimal directVehicleCostsKes = directVehicleRangeExpenses.Sum(e => e.Amount);
-        decimal gl5020Kes = directVehicleRangeExpenses
-            .Where(e => e.Category == ExpenseCategory.Maintenance
-                     || e.Category == ExpenseCategory.Repairs
-                     || e.Category == ExpenseCategory.Tyres
-                     || e.Category == ExpenseCategory.SpareParts)
-            .Sum(e => e.Amount);
-        decimal otherDirectKes = directVehicleCostsKes - gl5020Kes;
-        decimal generalOverheadKes = rangeExpenses.Where(e => e.ExpenseScope == ExpenseScope.FleetGeneral).Sum(e => e.Amount);
-        var expenseBreakdown = new OwnerExpenseBreakdownDto(
-            DirectVehicleCostsKes: directVehicleCostsKes,
-            Gl5020MaintenanceRepairsKes: gl5020Kes,
-            OtherDirectVehicleCostsKes: otherDirectKes,
-            GeneralOverheadKes: generalOverheadKes,
-            TotalExpensesKes: directVehicleCostsKes + generalOverheadKes
-        );
-
-        // Band 3d — Per-Vehicle Net Contribution Ranking (Scope == Vehicle direct expenses only)
-        var vehicleContributionRanking = new List<OwnerVehicleContributionDto>();
-        if (includeFinancials)
-        {
-            foreach (var v in allVehicles)
-            {
-                decimal vCollected = rangeRemittances.Where(r => r.VehicleId == v.Id).Sum(r => r.GetAuthoritativeAllocatedAmount());
-                decimal vDirectExp = directVehicleRangeExpenses.Where(e => e.VehicleId == v.Id).Sum(e => e.Amount);
-
-                var groundedDateSet = new HashSet<DateTime>();
-                foreach (var r in rangeRemittances.Where(r => r.VehicleId == v.Id))
-                {
-                    if (r.Status == DailyRemittanceStatus.Exempted || r.DriverShifts.Any(s => s.ScheduleStatus == ScheduleStatus.VehicleOffRoad))
-                    {
-                        groundedDateSet.Add(r.RemittanceDate.Date);
-                    }
-                }
-                foreach (var dt in periodDowntimes.Where(d => d.VehicleId == v.Id && !d.IsPartialDay))
-                {
-                    var dStart = dt.StartDate.Date < periodStart ? periodStart : dt.StartDate.Date;
-                    var dEnd = (dt.EndDate?.Date ?? todayEat) > todayEat ? todayEat : (dt.EndDate?.Date ?? todayEat);
-                    for (var cur = dStart; cur <= dEnd; cur = cur.AddDays(1))
-                    {
-                        groundedDateSet.Add(cur);
-                    }
-                }
-
-                vehicleContributionRanking.Add(new OwnerVehicleContributionDto(
-                    VehicleId: v.Id,
-                    RegistrationNumber: v.RegistrationNumber,
-                    CollectedKes: vCollected,
-                    DirectExpensesKes: vDirectExp,
-                    NetContributionKes: vCollected - vDirectExp,
-                    GroundedDays: groundedDateSet.Count
-                ));
-            }
-            vehicleContributionRanking = vehicleContributionRanking
-                .OrderByDescending(x => x.NetContributionKes)
-                .ThenBy(x => x.RegistrationNumber)
-                .ToList();
-        }
-
-        // Band 4a — Separate Balances (strictly separated from remittance arrears)
         decimal prepayments2120Kes = 0m;
-        decimal driverLoans1130Kes = 0m;
         decimal businessLoansKes = 0m;
         decimal saccoMonthlyFeesKes = 0m;
+        decimal unallocatedInflowsKes = 0m;
+        int unallocatedInflowsCount = 0;
+        decimal mpesaKes = 0m, bankKes = 0m, cashKes = 0m;
+
         if (includeFinancials)
         {
             prepayments2120Kes = await _dbContext.VehiclePrepayments
@@ -696,170 +637,88 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
                 .Where(p => p.LiabilityBalance > 0m)
                 .SumAsync(p => p.LiabilityBalance);
 
-            driverLoans1130Kes = await _dbContext.DriverLoans
-                .AsNoTracking()
-                .Where(l => l.Status == LoanStatus.Active && l.OutstandingPrincipal > 0m)
-                .SumAsync(l => l.OutstandingPrincipal);
-
             businessLoansKes = await _dbContext.BusinessLoans
                 .AsNoTracking()
                 .Where(l => l.Status == LoanStatus.Active && l.OutstandingPrincipal > 0m)
                 .SumAsync(l => l.OutstandingPrincipal);
 
-            decimal postedMtdSacco = spanExpenses
-                .Where(e => e.ExpenseDate >= mtdStart && e.Category == ExpenseCategory.SaccoLeviesAndFees)
+            decimal postedMtdSacco = mtdExpenses
+                .Where(e => e.Category == ExpenseCategory.SaccoLeviesAndFees)
                 .Sum(e => e.Amount);
             saccoMonthlyFeesKes = postedMtdSacco > 0m
                 ? postedMtdSacco
-                : saccoMonthlyFeePerVehicle * (activeVehiclesCount + groundedVehiclesCount);
+                : saccoMonthlyFeePerVehicle * (activeVehiclesCount + groundedExemptedCount);
+
+            var unallocatedTxns = await _dbContext.BankTransactions
+                .AsNoTracking()
+                .Where(t => t.Status == BankTransactionStatus.NeedsReview || t.Status == BankTransactionStatus.MatchedPendingConfirmation)
+                .Select(t => t.Amount)
+                .ToListAsync();
+            unallocatedInflowsKes = unallocatedTxns.Sum();
+            unallocatedInflowsCount = unallocatedTxns.Count;
+
+            var mtdPayments = await _dbContext.Payments
+                .AsNoTracking()
+                .Include(p => p.BankTransaction)
+                .Where(p => p.Status == PaymentStatus.Confirmed && p.PaymentDate >= mtdStart && p.PaymentDate <= todayEat.AddDays(1).AddTicks(-1))
+                .ToListAsync();
+
+            foreach (var p in mtdPayments)
+            {
+                string hint = $"{p.BankTransaction?.SourceChannel} {p.BankTransaction?.BankName} {p.Notes}";
+                if (hint.Contains("mpesa", StringComparison.OrdinalIgnoreCase) || hint.Contains("m-pesa", StringComparison.OrdinalIgnoreCase) || hint.Contains("paybill", StringComparison.OrdinalIgnoreCase))
+                    mpesaKes += p.Amount;
+                else if (p.BankTransactionId.HasValue || hint.Contains("bank", StringComparison.OrdinalIgnoreCase) || hint.Contains("equity", StringComparison.OrdinalIgnoreCase) || hint.Contains("kcb", StringComparison.OrdinalIgnoreCase))
+                    bankKes += p.Amount;
+                else
+                    cashKes += p.Amount;
+            }
         }
 
-        var separateBalances = new OwnerSeparateBalancesDto(
+        decimal mtdNetContributionTotalKes = mtdCollectedTotalKes - mtdDirectExpensesTotalKes;
+        decimal fleetNetProfitMtdKes = includeFinancials ? (mtdNetContributionTotalKes - generalOverheadMtdKes) : 0m;
+
+        var summaryStrip = new OwnerSummaryStripDto(
+            TodayCollectedKes: todayCollectedKes,
+            TodayExpectedKes: todayExpectedKes,
+            TodayCollectionRatePct: todayCollectionRatePct,
+            ActiveVehiclesCount: activeVehiclesCount,
+            TotalVehiclesCount: allVehicles.Count,
+            GroundedVehiclesCount: groundedVehiclesCount,
+            InactiveVehiclesCount: inactiveVehiclesCount,
+            GroundedExemptedCount: groundedExemptedCount,
+            ActiveDriversCount: activeDriversCount,
+            TotalDriversCount: totalDriversCount,
+            AssignedActiveDriversCount: assignedActiveDriversCount,
+            UnassignedActiveDriversCount: unassignedActiveDriversCount,
+            UnassignedActiveVehiclesCount: unassignedActiveVehiclesCount,
+            TotalOpenRemittanceArrearsKes: totalOpenArrearsKes,
+            MtdNetProfitKes: fleetNetProfitMtdKes,
+            ActiveDriverLoans1130Kes: activeDriverLoans1130Kes,
             TomorrowPrepayments2120Kes: prepayments2120Kes,
-            ActiveDriverLoans1130Kes: driverLoans1130Kes,
             BusinessLoansOutstandingKes: businessLoansKes,
-            SaccoMonthlyFeesKes: saccoMonthlyFeesKes
+            SaccoMonthlyFeesKes: saccoMonthlyFeesKes,
+            UnallocatedInflowsKes: unallocatedInflowsKes,
+            UnallocatedInflowsCount: unallocatedInflowsCount
         );
 
-        // Band 4b — Service Due Watchlist
-        var maintenanceRecords = await _dbContext.MaintenanceRecords
-            .AsNoTracking()
-            .Include(m => m.Vehicle)
-            .Where(m => m.Status != MaintenanceStatus.Cancelled
-                     && (m.Status == MaintenanceStatus.Scheduled || m.NextServiceDate != null || m.NextServiceMileage != null))
-            .OrderByDescending(m => m.ServiceDate)
-            .ToListAsync();
-
-        var serviceWatchlist = new List<OwnerServiceWatchItemDto>();
-        foreach (var grp in maintenanceRecords.GroupBy(m => m.VehicleId))
-        {
-            var latest = grp.First();
-            if (latest.Vehicle == null || latest.Vehicle.Status == VehicleStatus.Sold || latest.Vehicle.Status == VehicleStatus.Decommissioned)
-                continue;
-
-            int currentKm = latest.Vehicle.CurrentMileage;
-            bool dateOverdue = latest.NextServiceDate.HasValue && latest.NextServiceDate.Value.Date < todayEat;
-            bool dateDueSoon = latest.NextServiceDate.HasValue && latest.NextServiceDate.Value.Date <= todayEat.AddDays(14);
-            bool kmOverdue = latest.NextServiceMileage.HasValue && currentKm >= latest.NextServiceMileage.Value;
-            bool kmDueSoon = latest.NextServiceMileage.HasValue && currentKm >= (latest.NextServiceMileage.Value - maintenanceBufferKm);
-
-            if (!dateDueSoon && !kmDueSoon && latest.Status != MaintenanceStatus.Scheduled)
-                continue;
-
-            string urgency = (dateOverdue || kmOverdue) ? "Overdue" : "DueSoon";
-            var parts = new List<string>();
-            if (latest.NextServiceDate.HasValue)
-            {
-                int days = (latest.NextServiceDate.Value.Date - todayEat).Days;
-                parts.Add(days < 0 ? $"{Math.Abs(days)}d overdue" : $"in {days}d ({latest.NextServiceDate.Value:MMM dd})");
-            }
-            if (latest.NextServiceMileage.HasValue)
-            {
-                int remKm = latest.NextServiceMileage.Value - currentKm;
-                parts.Add(remKm <= 0 ? $"{Math.Abs(remKm):N0} km overdue" : $"{remKm:N0} km left");
-            }
-            if (parts.Count == 0) parts.Add($"Scheduled {latest.ServiceDate:MMM dd}");
-
-            serviceWatchlist.Add(new OwnerServiceWatchItemDto(
-                VehicleId: latest.VehicleId,
-                RegistrationNumber: latest.Vehicle.RegistrationNumber,
-                MaintenanceType: latest.MaintenanceType.ToString(),
-                NextServiceDate: latest.NextServiceDate,
-                NextServiceMileage: latest.NextServiceMileage,
-                CurrentMileage: currentKm,
-                Urgency: urgency,
-                Detail: string.Join(" · ", parts)
-            ));
-        }
-        serviceWatchlist = serviceWatchlist
-            .OrderBy(w => w.Urgency == "Overdue" ? 0 : 1)
-            .ThenBy(w => w.NextServiceDate ?? DateTime.MaxValue)
-            .Take(8)
-            .ToList();
-
-        // Band 4c — Expiring Compliance Watchlist (within DocumentExpiryWarningDays)
-        var expiryHorizon = todayEat.AddDays(Math.Max(1, docExpiryAlertDays));
-        var complianceWatchlist = new List<OwnerComplianceWatchItemDto>();
-
-        var vehDocs = await _dbContext.VehicleDocuments
-            .AsNoTracking()
-            .Include(d => d.Vehicle)
-            .Where(d => d.ExpiryDate <= expiryHorizon)
-            .OrderBy(d => d.ExpiryDate)
-            .Take(10)
-            .ToListAsync();
-
-        foreach (var d in vehDocs)
-        {
-            int daysRem = (d.ExpiryDate.Date - todayEat).Days;
-            string urgency = daysRem < 0 ? "Expired" : (daysRem <= 7 ? "Urgent" : "Warning");
-            complianceWatchlist.Add(new OwnerComplianceWatchItemDto(
-                EntityType: "Vehicle",
-                EntityId: d.VehicleId,
-                EntityLabel: d.Vehicle?.RegistrationNumber ?? "Vehicle",
-                DocumentName: string.IsNullOrWhiteSpace(d.DocumentName) ? d.DocumentType.ToString() : d.DocumentName,
-                ExpiryDate: d.ExpiryDate,
-                DaysRemaining: daysRem,
-                Urgency: urgency
-            ));
-        }
-
-        var drvDocs = await _dbContext.DriverComplianceRecords
-            .AsNoTracking()
-            .Include(d => d.Driver)
-            .Where(d => d.ExpiryDate != null && d.ExpiryDate.Value <= expiryHorizon)
-            .OrderBy(d => d.ExpiryDate)
-            .Take(10)
-            .ToListAsync();
-
-        foreach (var d in drvDocs)
-        {
-            var expDate = d.ExpiryDate!.Value;
-            int daysRem = (expDate.Date - todayEat).Days;
-            string urgency = daysRem < 0 ? "Expired" : (daysRem <= 7 ? "Urgent" : "Warning");
-            complianceWatchlist.Add(new OwnerComplianceWatchItemDto(
-                EntityType: "Driver",
-                EntityId: d.DriverId,
-                EntityLabel: d.Driver?.FullName ?? "Driver",
-                DocumentName: d.DocumentType.ToString(),
-                ExpiryDate: expDate,
-                DaysRemaining: daysRem,
-                Urgency: urgency
-            ));
-        }
-
-        complianceWatchlist = complianceWatchlist
-            .OrderBy(c => c.DaysRemaining)
-            .Take(8)
-            .ToList();
+        var mtdTotals = new OwnerMtdTotalsDto(
+            MtdTargetKes: mtdTargetTotalKes,
+            MtdCollectedKes: mtdCollectedTotalKes,
+            MtdDirectExpensesKes: mtdDirectExpensesTotalKes,
+            MtdNetContributionKes: mtdNetContributionTotalKes,
+            GeneralOverheadMtdKes: generalOverheadMtdKes,
+            FleetNetProfitMtdKes: fleetNetProfitMtdKes,
+            ChannelSplitMtd: new OwnerChannelSplitDto(mpesaKes, bankKes, cashKes)
+        );
 
         return new OwnerOverviewDto(
-            Range: normalizedRange,
             BusinessDateEat: todayEat,
-            PeriodStartEat: periodStart,
-            PeriodEndEat: todayEat,
+            MtdStartEat: mtdStart,
             CanViewFinancials: includeFinancials,
-            TodayPulse: todayPulse,
-            TodayShiftBoard: shiftBoard,
-            CollectionTrend: collectionTrend,
-            ChannelSplitMtd: channelSplit,
-            ExpenseBreakdownMtd: expenseBreakdown,
-            VehicleContributionRanking: vehicleContributionRanking,
-            SeparateBalances: separateBalances,
-            ServiceDueWatchlist: serviceWatchlist,
-            ExpiringComplianceWatchlist: complianceWatchlist
+            SummaryStrip: summaryStrip,
+            FleetRows: fleetRows,
+            MtdTotals: mtdTotals
         );
-    }
-
-    private static int TryParseIntSetting(IEnumerable<Domain.Entities.SystemSetting> settings, string key, int fallback)
-    {
-        var raw = settings.FirstOrDefault(s => string.Equals(s.SettingKey, key, StringComparison.OrdinalIgnoreCase))?.SettingValue;
-        return int.TryParse(raw, out var val) ? val : fallback;
-    }
-
-    private static decimal TryParseDecimalSetting(IEnumerable<Domain.Entities.SystemSetting> settings, string key, decimal fallback)
-    {
-        var raw = settings.FirstOrDefault(s => string.Equals(s.SettingKey, key, StringComparison.OrdinalIgnoreCase))?.SettingValue;
-        return decimal.TryParse(raw, out var val) ? val : fallback;
     }
 }

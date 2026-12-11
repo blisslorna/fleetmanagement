@@ -56,113 +56,74 @@ public record DashboardSummaryDto(
     decimal TotalCumulativeArrears = 0m
 );
 
-// === 4-Band Owner Overview DTOs (EAT / UTC+3) ===
+// === Unified Single-Table Owner Overview DTOs (EAT / UTC+3) ===
 
 public record OwnerOverviewDto(
-    string Range,
     DateTime BusinessDateEat,
-    DateTime PeriodStartEat,
-    DateTime PeriodEndEat,
+    DateTime MtdStartEat,
     bool CanViewFinancials,
-    OwnerTodayPulseDto TodayPulse,
-    IReadOnlyList<OwnerVehicleShiftRowDto> TodayShiftBoard,
-    IReadOnlyList<OwnerCollectionTrendPointDto> CollectionTrend,
-    OwnerChannelSplitDto ChannelSplitMtd,
-    OwnerExpenseBreakdownDto ExpenseBreakdownMtd,
-    IReadOnlyList<OwnerVehicleContributionDto> VehicleContributionRanking,
-    OwnerSeparateBalancesDto SeparateBalances,
-    IReadOnlyList<OwnerServiceWatchItemDto> ServiceDueWatchlist,
-    IReadOnlyList<OwnerComplianceWatchItemDto> ExpiringComplianceWatchlist
+    OwnerSummaryStripDto SummaryStrip,
+    IReadOnlyList<OwnerUnifiedFleetRowDto> FleetRows,
+    OwnerMtdTotalsDto MtdTotals
 );
 
-public record OwnerTodayPulseDto(
+public record OwnerSummaryStripDto(
     decimal TodayCollectedKes,
     decimal TodayExpectedKes,
     decimal TodayCollectionRatePct,
-    int TodayExemptedShiftsCount,
-    int TodayPendingHolidayCount,
     int ActiveVehiclesCount,
+    int TotalVehiclesCount,
     int GroundedVehiclesCount,
     int InactiveVehiclesCount,
+    int GroundedExemptedCount,
+    int ActiveDriversCount,
+    int TotalDriversCount,
+    int AssignedActiveDriversCount,
+    int UnassignedActiveDriversCount,
+    int UnassignedActiveVehiclesCount,
     decimal TotalOpenRemittanceArrearsKes,
-    decimal MtdCollectedKes,
-    decimal MtdDirectVehicleExpensesKes,
-    decimal MtdGeneralOverheadKes,
-    decimal MtdNetOperatingPositionKes,
+    decimal MtdNetProfitKes,
+    decimal ActiveDriverLoans1130Kes,
+    decimal TomorrowPrepayments2120Kes,
+    decimal BusinessLoansOutstandingKes,
+    decimal SaccoMonthlyFeesKes,
     decimal UnallocatedInflowsKes,
     int UnallocatedInflowsCount
 );
 
-public record OwnerVehicleShiftRowDto(
+public record OwnerUnifiedFleetRowDto(
     int VehicleId,
     int? RemittanceId,
     string RegistrationNumber,
     string AssignedDriverName,
+    string? DriverStatus,
+    string? DriverType,
     string ShiftStatus,
-    decimal ExpectedAmountKes,
-    decimal ActualCollectedKes,
-    decimal PrepaymentAppliedKes,
-    decimal VarianceKes,
-    string RemittanceState,
-    string? GroundingNote
+    decimal TodayTargetKes,
+    decimal TodayCollectedKes,
+    decimal PrepaymentApplied2120Kes,
+    string RemittanceStatus,
+    string? StatusNote,
+    decimal MtdCollectedKes,
+    decimal MtdDirectExpensesKes,
+    decimal MtdNetContributionKes,
+    decimal OpenArrearsKes,
+    decimal DriverLoan1130Kes,
+    int GroundedDays
 );
 
-public record OwnerCollectionTrendPointDto(
-    DateTime Date,
-    string Label,
-    decimal ExpectedKes,
-    decimal CollectedKes,
-    decimal ExemptedKes
+public record OwnerMtdTotalsDto(
+    decimal MtdTargetKes,
+    decimal MtdCollectedKes,
+    decimal MtdDirectExpensesKes,
+    decimal MtdNetContributionKes,
+    decimal GeneralOverheadMtdKes,
+    decimal FleetNetProfitMtdKes,
+    OwnerChannelSplitDto ChannelSplitMtd
 );
 
 public record OwnerChannelSplitDto(
     decimal MpesaKes,
     decimal BankKes,
-    decimal CashKes,
-    decimal TotalKes
-);
-
-public record OwnerExpenseBreakdownDto(
-    decimal DirectVehicleCostsKes,
-    decimal Gl5020MaintenanceRepairsKes,
-    decimal OtherDirectVehicleCostsKes,
-    decimal GeneralOverheadKes,
-    decimal TotalExpensesKes
-);
-
-public record OwnerVehicleContributionDto(
-    int VehicleId,
-    string RegistrationNumber,
-    decimal CollectedKes,
-    decimal DirectExpensesKes,
-    decimal NetContributionKes,
-    int GroundedDays
-);
-
-public record OwnerSeparateBalancesDto(
-    decimal TomorrowPrepayments2120Kes,
-    decimal ActiveDriverLoans1130Kes,
-    decimal BusinessLoansOutstandingKes,
-    decimal SaccoMonthlyFeesKes
-);
-
-public record OwnerServiceWatchItemDto(
-    int VehicleId,
-    string RegistrationNumber,
-    string MaintenanceType,
-    DateTime? NextServiceDate,
-    int? NextServiceMileage,
-    int CurrentMileage,
-    string Urgency, // Overdue, DueSoon
-    string Detail
-);
-
-public record OwnerComplianceWatchItemDto(
-    string EntityType, // Vehicle, Driver
-    int EntityId,
-    string EntityLabel,
-    string DocumentName,
-    DateTime ExpiryDate,
-    int DaysRemaining,
-    string Urgency // Expired, Urgent, Warning
+    decimal CashKes
 );

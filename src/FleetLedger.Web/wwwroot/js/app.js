@@ -539,7 +539,271 @@
         const initial = (user.fullName || user.username || 'O')[0].toUpperCase();
         avatarEl.textContent = initial;
       }
+      this._syncUserProfilePopoverUi(user);
       this.applyRoleNavigation(user.role);
+    },
+
+    _computeUserInitials: function (fullName, username) {
+      const src = String(fullName || username || 'U').trim();
+      const parts = src.split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) {
+        return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+      }
+      return src.slice(0, 2).toUpperCase();
+    },
+
+    _syncUserProfilePopoverUi: function (user) {
+      if (!user) return;
+      const initials = user.initials || this._computeUserInitials(user.fullName, user.username);
+      const initEl = document.getElementById('user-profile-initials');
+      const fullEl = document.getElementById('user-popover-fullname');
+      const roleEl = document.getElementById('user-popover-role');
+      const subEl = document.getElementById('user-popover-sub');
+      if (initEl) initEl.textContent = initials;
+      if (fullEl) fullEl.textContent = user.fullName || user.username || 'User';
+      if (roleEl) roleEl.textContent = user.roleName || user.role || 'Owner';
+      if (subEl) subEl.textContent = user.email || (user.username ? `@${user.username}` : '-');
+    },
+
+    _bindUserProfileOutsideClick: function () {
+      if (this._userProfileGlobalsBound) return;
+      this._userProfileGlobalsBound = true;
+      document.addEventListener('click', (e) => {
+        if (!this._userProfileOpen) return;
+        const wrap = document.getElementById('user-profile-wrapper');
+        if (wrap && !wrap.contains(e.target)) {
+          this.closeUserProfilePopover();
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && this._userProfileOpen) {
+          this.closeUserProfilePopover();
+        }
+      });
+    },
+
+    toggleUserProfilePopover: function (evt) {
+      if (evt) evt.stopPropagation();
+      this._bindUserProfileOutsideClick();
+      if (this._userProfileOpen) {
+        this.closeUserProfilePopover();
+        return;
+      }
+      if (typeof this.closeHolidayNotifPopover === 'function') {
+        this.closeHolidayNotifPopover();
+      }
+      const pop = document.getElementById('popover-user-profile');
+      const btn = document.getElementById('btn-user-profile');
+      if (!pop) return;
+      if (this.currentUser) this._syncUserProfilePopoverUi(this.currentUser);
+      pop.style.display = 'block';
+      this._userProfileOpen = true;
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+    },
+
+    closeUserProfilePopover: function () {
+      const pop = document.getElementById('popover-user-profile');
+      const btn = document.getElementById('btn-user-profile');
+      if (pop) pop.style.display = 'none';
+      this._userProfileOpen = false;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    },
+
+    openSelfProfileModal: async function () {
+      this.closeUserProfilePopover();
+      const errEl = document.getElementById('self-profile-error');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+      try {
+        const res = await fetch('/api/account/me');
+        if (!res.ok) throw new Error('Could not load your profile details.');
+        const p = await res.json();
+        document.getElementById('self-profile-fullname').value = p.fullName || '';
+        document.getElementById('self-profile-email').value = p.email || '';
+        document.getElementById('self-profile-phone').value = p.phoneNumber || '';
+        document.getElementById('self-profile-role').value = p.roleName || 'Owner';
+        const lastLoginEl = document.getElementById('self-profile-lastlogin');
+        if (lastLoginEl) {
+          if (p.lastLoginAtUtc) {
+            const dt = new Date(p.lastLoginAtUtc);
+            const eatMs = dt.getTime() + (3 * 60 * 60 * 1000);
+            const eat = new Date(eatMs);
+            lastLoginEl.value = `${eat.toISOString().slice(0, 16).replace('T', ' ')} EAT`;
+          } else {
+            lastLoginEl.value = 'Current session';
+          }
+        }
+        this._syncUserProfilePopoverUi(p);
+        this.openModal('modal-self-profile');
+      } catch (err) {
+        this.showToast(err.message || 'Failed to load profile.', 'error');
+      }
+    },
+
+    saveSelfProfile: async function (e) {
+      e.preventDefault();
+      const errEl = document.getElementById('self-profile-error');
+      const btn = document.getElementById('btn-save-self-profile');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+
+      const payload = {
+        fullName: (document.getElementById('self-profile-fullname')?.value || '').trim(),
+        email: (document.getElementById('self-profile-email')?.value || '').trim() || null,
+        phoneNumber: (document.getElementById('self-profile-phone')?.value || '').trim() || null
+      };
+
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/account/profile', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          throw new Error(data.message || 'Failed to update profile.');
+        }
+        if (data.profile) {
+          this.currentUser = Object.assign({}, this.currentUser || {}, {
+            fullName: data.profile.fullName,
+            email: data.profile.email,
+            phoneNumber: data.profile.phoneNumber,
+            role: data.profile.roleName || this.currentUser?.role,
+            initials: data.profile.initials
+          });
+          this.updateUserUI(this.currentUser);
+        }
+        this.closeModals();
+        this.showToast('Profile updated successfully.', 'success');
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || 'Failed to update profile.';
+          errEl.style.display = 'block';
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    },
+
+    openChangePasswordModal: function () {
+      this.closeUserProfilePopover();
+      const form = document.getElementById('form-change-password');
+      if (form) form.reset();
+      ['cp-current-password', 'cp-new-password', 'cp-confirm-password'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.type = 'password';
+      });
+      const errEl = document.getElementById('change-pwd-error');
+      const matchEl = document.getElementById('cp-match-hint');
+      const policyEl = document.getElementById('cp-policy-hint');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+      if (matchEl) { matchEl.style.display = 'none'; matchEl.textContent = ''; }
+      if (policyEl) {
+        policyEl.style.color = 'var(--text-muted)';
+        policyEl.textContent = 'Minimum 8 characters with uppercase, lowercase, and a number.';
+      }
+      this.openModal('modal-change-password');
+    },
+
+    togglePasswordVisibility: function (inputId, btn) {
+      const input = document.getElementById(inputId);
+      if (!input) return;
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      if (btn) btn.textContent = showing ? '👁' : '🙈';
+    },
+
+    validateChangePasswordInline: function () {
+      const newPwd = document.getElementById('cp-new-password')?.value || '';
+      const confirmPwd = document.getElementById('cp-confirm-password')?.value || '';
+      const policyEl = document.getElementById('cp-policy-hint');
+      const matchEl = document.getElementById('cp-match-hint');
+
+      const hasLen = newPwd.length >= 8;
+      const hasUpper = /[A-Z]/.test(newPwd);
+      const hasLower = /[a-z]/.test(newPwd);
+      const hasDigit = /\d/.test(newPwd);
+      const policyOk = hasLen && hasUpper && hasLower && hasDigit;
+
+      if (policyEl && newPwd.length > 0) {
+        if (policyOk) {
+          policyEl.style.color = '#10B981';
+          policyEl.textContent = '✓ Password meets complexity requirements.';
+        } else {
+          const missing = [];
+          if (!hasLen) missing.push('8+ characters');
+          if (!hasUpper) missing.push('uppercase letter');
+          if (!hasLower) missing.push('lowercase letter');
+          if (!hasDigit) missing.push('number');
+          policyEl.style.color = '#F59E0B';
+          policyEl.textContent = `Needs: ${missing.join(', ')}.`;
+        }
+      }
+
+      let matchOk = true;
+      if (matchEl) {
+        if (confirmPwd.length === 0) {
+          matchEl.style.display = 'none';
+        } else if (newPwd === confirmPwd) {
+          matchEl.style.display = 'block';
+          matchEl.style.color = '#10B981';
+          matchEl.textContent = '✓ Passwords match.';
+        } else {
+          matchOk = false;
+          matchEl.style.display = 'block';
+          matchEl.style.color = '#EF4444';
+          matchEl.textContent = 'Passwords do not match.';
+        }
+      }
+      return policyOk && matchOk && newPwd === confirmPwd;
+    },
+
+    submitChangePassword: async function (e) {
+      e.preventDefault();
+      const errEl = document.getElementById('change-pwd-error');
+      const btn = document.getElementById('btn-submit-change-password');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+
+      const currentPassword = document.getElementById('cp-current-password')?.value || '';
+      const newPassword = document.getElementById('cp-new-password')?.value || '';
+      const confirmNewPassword = document.getElementById('cp-confirm-password')?.value || '';
+
+      if (newPassword !== confirmNewPassword) {
+        this.validateChangePasswordInline();
+        if (errEl) { errEl.textContent = 'New password and confirmation password do not match.'; errEl.style.display = 'block'; }
+        return;
+      }
+
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/account/change-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ currentPassword, newPassword, confirmNewPassword })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          throw new Error(data.message || 'Failed to update password.');
+        }
+        this.closeModals();
+        this.showToast('Password updated successfully.', 'success');
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || 'Failed to update password.';
+          errEl.style.display = 'block';
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    },
+
+    signOutSelfAccount: async function () {
+      this.closeUserProfilePopover();
+      try {
+        await fetch('/api/account/logout', { method: 'POST' });
+      } catch (_) { }
+      this.currentUser = null;
+      try { localStorage.removeItem('fl_active_section'); } catch (_) { }
+      window.location.href = '/login';
     },
 
     hasPermission: function (permissionKey) {
@@ -735,6 +999,7 @@
 
     currentDashboardPeriod: '7d',
     _dashboardShiftFilter: 'all',
+    _dashboardBottomTab: 'trend',
     _dashboardInterval: null,
     _dashboardVisibilityBound: false,
     _dashboardCache: {},
@@ -1179,61 +1444,124 @@
       this._renderDashboardShiftBoard();
     },
 
+    filterDashboardArrearsClick: function () {
+      this.setDashboardShiftFilter('attention');
+      const board = document.getElementById('dash-fleet-board-block');
+      if (board) board.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+
+    setDashboardBottomTab: function (tab) {
+      this._dashboardBottomTab = tab || 'trend';
+      document.querySelectorAll('#dash-bottom-tabs button[data-bottom-tab]').forEach(btn => {
+        const active = btn.getAttribute('data-bottom-tab') === this._dashboardBottomTab;
+        btn.className = active ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary';
+      });
+      ['trend', 'profit', 'balances'].forEach(t => {
+        const panel = document.getElementById(`dash-tab-panel-${t}`);
+        if (panel) panel.style.display = (t === this._dashboardBottomTab) ? '' : 'none';
+      });
+      const rangeToggle = document.getElementById('dash-period-selector');
+      if (rangeToggle) rangeToggle.style.display = (this._dashboardBottomTab === 'trend') ? 'flex' : 'none';
+
+      if (this._dashboardBottomTab === 'trend' && window.FleetCharts && typeof window.FleetCharts.renderPendingCharts === 'function') {
+        window.FleetCharts.renderPendingCharts();
+      }
+    },
+
     _renderDashboardShiftBoard: function () {
       const tbody = document.getElementById('dash-shift-board-body');
       if (!tbody) return;
       const rows = this._lastDashboardShiftBoard || [];
+      const canFin = this._lastDashboardCanFin !== false;
       const f = this._dashboardShiftFilter || 'all';
+      const q = (document.getElementById('dash-board-search')?.value || '').trim().toLowerCase();
 
       const filtered = rows.filter(r => {
-        if (f === 'attention') return r.remittanceState === 'Shortfall' || r.remittanceState === 'Pending';
-        if (f === 'settled') return r.remittanceState === 'Settled' || r.remittanceState === 'Prepaid';
-        if (f === 'exempted') return r.remittanceState === 'Exempted' || r.remittanceState === 'PendingHoliday' || r.shiftStatus === 'VehicleOffRoad' || r.shiftStatus === 'HolidayOff';
+        if (q) {
+          const hay = `${r.registrationNumber || ''} ${r.assignedDriverName || ''} ${r.statusNote || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (f === 'attention') return r.remittanceStatus === 'Shortfall' || r.remittanceStatus === 'Pending';
+        if (f === 'settled') return r.remittanceStatus === 'Settled' || r.remittanceStatus === 'Prepaid';
+        if (f === 'exempted') return r.remittanceStatus === 'Exempted' || r.remittanceStatus === 'PendingHoliday' || r.shiftStatus === 'VehicleOffRoad' || r.shiftStatus === 'HolidayOff';
         return true;
       });
 
+      const colCount = canFin ? 6 : 5;
       if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:18px; color:var(--text-muted);">No vehicles match this shift filter for today (EAT).</td></tr>';
+        tbody.innerHTML = `<tr><td colspan="${colCount}" style="text-align:center; padding:20px; color:var(--text-muted);">No vehicles match this filter for today (EAT).</td></tr>`;
         return;
       }
 
       const canRecordRemit = this.hasAnyPermission(['financial.remittance', 'financial.reconcile']);
-      const shiftBadge = (st) => {
-        if (st === 'VehicleOffRoad') return '<span class="badge badge-danger">Vehicle Off-Road</span>';
-        if (st === 'HolidayOff') return '<span class="badge badge-info">Holiday Off</span>';
-        if (st === 'PartialShift') return '<span class="badge badge-warning">Partial Shift</span>';
-        if (st === 'Worked') return '<span class="badge badge-success">Worked</span>';
-        return '<span class="badge badge-secondary">Active</span>';
-      };
-      const stateBadge = (st) => {
+      const statusBadgeHtml = (st, shift) => {
         if (st === 'Settled') return '<span class="badge badge-success">Settled</span>';
         if (st === 'Prepaid') return '<span class="badge badge-info">Prepaid (2120)</span>';
         if (st === 'Shortfall') return '<span class="badge badge-danger">Shortfall</span>';
-        if (st === 'Exempted') return '<span class="badge badge-secondary">Exempted (KES 0)</span>';
+        if (st === 'Exempted') return shift === 'VehicleOffRoad' ? '<span class="badge badge-danger">Off-Road · Exempted</span>' : '<span class="badge badge-secondary">Exempted</span>';
         if (st === 'PendingHoliday') return '<span class="badge badge-warning">Pending Holiday</span>';
         return '<span class="badge badge-warning">Pending</span>';
       };
 
       tbody.innerHTML = filtered.map(r => {
-        const varColor = r.varianceKes < 0 ? '#EF4444' : (r.varianceKes > 0 ? '#10B981' : 'var(--text-muted)');
-        const varPrefix = r.varianceKes > 0 ? '+' : '';
-        const groundingHtml = r.groundingNote
-          ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">${this.escapeHtml(r.groundingNote)}</div>`
+        const noteParts = [];
+        if (r.statusNote) noteParts.push(r.statusNote);
+        if (r.shiftStatus === 'PartialShift') noteParts.push('Partial Shift');
+        const noteHtml = noteParts.length > 0
+          ? `<div style="font-size:0.74rem; color:var(--text-muted); margin-top:3px;">${this.escapeHtml(noteParts.join(' · '))}</div>`
           : '';
+
+        const prepaySub = r.prepaymentApplied2120Kes > 0
+          ? `<div style="font-size:0.73rem; color:#06B6D4;">incl. ${this.fmtMoney(r.prepaymentApplied2120Kes)} prepaid (2120)</div>`
+          : '';
+
+        const mtdSubParts = [];
+        if (r.mtdDirectExpensesKes > 0) mtdSubParts.push(`Direct: ${this.fmtMoney(r.mtdDirectExpensesKes)}`);
+        if (r.groundedDays > 0) mtdSubParts.push(`${r.groundedDays}d off-road`);
+        const mtdSubHtml = mtdSubParts.length > 0
+          ? `<div style="font-size:0.73rem; color:var(--text-muted);">${mtdSubParts.join(' · ')}</div>`
+          : '';
+
+        const netColor = r.mtdNetContributionKes > 0 ? '#10B981' : (r.mtdNetContributionKes < 0 ? '#EF4444' : 'var(--text-main)');
+        const loanSubHtml = (canFin && r.driverLoan1130Kes > 0)
+          ? `<div style="font-size:0.74rem; color:#F59E0B; font-weight:600; margin-top:2px;">Loan (1130): ${this.fmtMoney(r.driverLoan1130Kes)}</div>`
+          : '';
+
+        const isUnassigned = !r.assignedDriverName || r.assignedDriverName === 'Unassigned';
+        const isActiveVehicleRow = r.shiftStatus !== 'VehicleOffRoad' && r.remittanceStatus !== 'Exempted';
+        const driverSubHtml = isUnassigned
+          ? `<div style="margin-top:3px;">${isActiveVehicleRow ? '<span class="badge badge-warning" style="font-size:0.68rem; padding:1px 6px;">Unassigned</span>' : '<span style="font-size:0.76rem; color:var(--text-muted);">Unassigned</span>'}</div>`
+          : `<div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+              <span>${this.escapeHtml(r.assignedDriverName)}</span>
+              ${r.driverType ? `<span class="badge badge-secondary" style="font-size:0.66rem; padding:1px 5px;">${this.escapeHtml(r.driverType)}</span>` : ''}
+            </div>`;
+
         return `
           <tr>
-            <td><strong>${this.escapeHtml(r.registrationNumber)}</strong>${groundingHtml}</td>
-            <td>${this.escapeHtml(r.assignedDriverName || 'Unassigned')}</td>
-            <td>${shiftBadge(r.shiftStatus)}</td>
-            <td class="num">${this.fmtMoney(r.expectedAmountKes)}</td>
-            <td class="num"><strong style="color:${r.actualCollectedKes > 0 ? '#10B981' : 'var(--text-muted)'};">${this.fmtMoney(r.actualCollectedKes)}</strong></td>
-            <td class="num">${r.prepaymentAppliedKes > 0 ? `<span style="color:#06B6D4; font-weight:600;">${this.fmtMoney(r.prepaymentAppliedKes)}</span>` : '<span style="color:var(--text-muted);">-</span>'}</td>
-            <td class="num" style="color:${varColor}; font-weight:${r.varianceKes !== 0 ? '600' : 'normal'};">${varPrefix}${this.fmtMoney(r.varianceKes)}</td>
-            <td>${stateBadge(r.remittanceState)}</td>
             <td>
-              <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                ${canRecordRemit ? `<button type="button" class="btn btn-primary btn-sm" style="font-size:0.74rem; padding:3px 8px;" onclick="FleetLedger.openManualReceiptModal()">Record Remittance</button>` : ''}
-                <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.74rem; padding:3px 8px;" onclick="FleetLedger.viewVehicleDetails(${r.vehicleId})">View Vehicle</button>
+              <div style="font-weight:700; color:var(--text-main);">${this.escapeHtml(r.registrationNumber)}</div>
+              ${driverSubHtml}
+            </td>
+            <td>
+              ${statusBadgeHtml(r.remittanceStatus, r.shiftStatus)}
+              ${noteHtml}
+            </td>
+            <td class="num" style="text-align:right; font-variant-numeric:tabular-nums;">
+              <div><strong style="color:${r.todayCollectedKes > 0 ? '#10B981' : 'var(--text-main)'};">${this.fmtMoney(r.todayCollectedKes)}</strong> <span style="color:var(--text-muted);">/ ${this.fmtMoney(r.todayTargetKes)}</span></div>
+              ${prepaySub}
+            </td>
+            ${canFin ? `<td class="num" style="text-align:right; font-variant-numeric:tabular-nums;" title="MTD Collected: ${this.fmtMoney(r.mtdCollectedKes)} | Direct Costs (GL 5020 + Direct): ${this.fmtMoney(r.mtdDirectExpensesKes)}">
+              <strong style="color:${netColor};">${this.fmtMoney(r.mtdNetContributionKes)}</strong>
+              ${mtdSubHtml}
+            </td>` : ''}
+            <td class="num" style="text-align:right; font-variant-numeric:tabular-nums;">
+              <div style="color:${r.openArrearsKes > 0 ? '#EF4444' : 'var(--text-muted)'}; font-weight:${r.openArrearsKes > 0 ? '700' : '500'};">${this.fmtMoney(r.openArrearsKes)}</div>
+              ${loanSubHtml}
+            </td>
+            <td style="text-align:right; white-space:nowrap;">
+              <div style="display:inline-flex; align-items:center; gap:6px; flex-wrap:nowrap;">
+                ${canRecordRemit ? `<button type="button" class="btn btn-primary btn-sm" style="font-size:0.76rem; padding:4px 10px; white-space:nowrap;" onclick="FleetLedger.openManualReceiptModal()">Record Payment</button>` : ''}
+                <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.76rem; padding:4px 10px; white-space:nowrap;" onclick="FleetLedger.viewVehicleDetails(${r.vehicleId})">View</button>
               </div>
             </td>
           </tr>`;
@@ -1242,171 +1570,113 @@
 
     _lastRenderedDashboardSig: null,
 
-    renderDashboardData: function (d, range) {
-      if (!d || !d.todayPulse) return;
-      const rKey = this._normalizeDashboardRange(range || d.range);
-      const sig = `${rKey}:${JSON.stringify(d)}`;
+    renderDashboardData: function (d) {
+      if (!d || !d.summaryStrip) return;
+      const sig = JSON.stringify(d);
       if (this._lastRenderedDashboardSig === sig) {
         return;
       }
       this._lastRenderedDashboardSig = sig;
 
-      const p = d.todayPulse;
+      const s = d.summaryStrip;
+      const t = d.mtdTotals || {};
       const canFin = d.canViewFinancials !== false;
+      this._lastDashboardCanFin = canFin;
 
-      // Header date & range labels
+      // Header EAT Date
       const eatDateEl = document.getElementById('dash-eat-date');
       if (eatDateEl && d.businessDateEat) {
         eatDateEl.textContent = `EAT ${String(d.businessDateEat).slice(0, 10)}`;
       }
-      const chartTitleEl = document.getElementById('dash-chart-title');
-      const chartSubEl = document.getElementById('dash-chart-subtitle');
-      const rangeLabel = rKey === '30d' ? 'Last 30 Days' : (rKey === 'mtd' ? 'Month-to-Date' : 'Last 7 Days');
-      if (chartTitleEl) chartTitleEl.textContent = `Expected vs. Collected (${rangeLabel})`;
-      if (chartSubEl) chartSubEl.textContent = `Daily EAT targets vs. actual collections (${String(d.periodStartEat || '').slice(0, 10)} to ${String(d.periodEndEat || '').slice(0, 10)})`;
 
-      // BAND 1 — 4 Top KPI Cards
-      const elTodayCol = document.getElementById('dash-today-collected');
-      const elTodayExp = document.getElementById('dash-expected-today');
-      if (elTodayCol) elTodayCol.textContent = this.fmtMoney(p.todayCollectedKes);
-      if (elTodayExp) {
-        const extras = [];
-        extras.push(`Target: ${this.fmtMoney(p.todayExpectedKes)} (${Number(p.todayCollectionRatePct || 0).toFixed(1)}%)`);
-        if (p.todayExemptedShiftsCount > 0) extras.push(`${p.todayExemptedShiftsCount} exempted`);
-        if (p.todayPendingHolidayCount > 0) extras.push(`${p.todayPendingHolidayCount} holiday pending`);
-        elTodayExp.textContent = extras.join(' · ');
+      // 4-Slot Summary Strip
+      const elToday = document.getElementById('dash-strip-today');
+      const elTodaySub = document.getElementById('dash-strip-today-sub');
+      if (elToday) elToday.textContent = `${this.fmtMoney(s.todayCollectedKes)} / ${this.fmtMoney(s.todayExpectedKes)}`;
+      if (elTodaySub) {
+        const unallocTxt = (canFin && s.unallocatedInflowsCount > 0)
+          ? ` · <a href="javascript:void(0)" onclick="event.stopPropagation(); FleetLedger.navigateTo('bank-recon')" style="color:#F59E0B; font-weight:600; text-decoration:none;">${s.unallocatedInflowsCount} unallocated (${this.fmtMoney(s.unallocatedInflowsKes)})</a>`
+          : '';
+        elTodaySub.innerHTML = `${Number(s.todayCollectionRatePct || 0).toFixed(1)}% collected${unallocTxt}`;
       }
 
-      const elActiveVeh = document.getElementById('dash-active-vehicles');
-      const elTotalVeh = document.getElementById('dash-total-vehicles');
-      if (elActiveVeh) elActiveVeh.textContent = `${p.activeVehiclesCount ?? 0} Active`;
-      if (elTotalVeh) elTotalVeh.textContent = `${p.groundedVehiclesCount ?? 0} Grounded · ${p.inactiveVehiclesCount ?? 0} Inactive`;
+      // Slot 2: Active Fleet & Drivers Readiness
+      const elVehLink = document.getElementById('dash-strip-vehicles-link');
+      const elDrvLink = document.getElementById('dash-strip-drivers-link');
+      const elReadySub = document.getElementById('dash-strip-readiness-sub');
+      if (elVehLink) elVehLink.textContent = `${s.activeVehiclesCount ?? 0} / ${s.totalVehiclesCount ?? 0} Vehicles`;
+      if (elDrvLink) elDrvLink.textContent = `${s.activeDriversCount ?? 0} / ${s.totalDriversCount ?? 0} Drivers`;
+      if (elReadySub) {
+        const parts = [];
+        if ((s.groundedVehiclesCount ?? 0) > 0) parts.push(`<span>${s.groundedVehiclesCount} grounded</span>`);
+        if ((s.inactiveVehiclesCount ?? 0) > 0) parts.push(`<span>${s.inactiveVehiclesCount} inactive</span>`);
+        if ((s.unassignedActiveVehiclesCount ?? 0) > 0) {
+          parts.push(`<span style="color:#d97706; font-weight:600;">${s.unassignedActiveVehiclesCount} unassigned vehicle${s.unassignedActiveVehiclesCount === 1 ? '' : 's'}</span>`);
+        }
+        if ((s.unassignedActiveDriversCount ?? 0) > 0) {
+          parts.push(`<span style="color:#d97706; font-weight:600;">${s.unassignedActiveDriversCount} unassigned driver${s.unassignedActiveDriversCount === 1 ? '' : 's'}</span>`);
+        }
+        elReadySub.innerHTML = parts.length > 0 ? parts.join(' · ') : 'All active vehicles & drivers staffed';
+      }
 
-      const elArrears = document.getElementById('dash-arrears');
-      if (elArrears) elArrears.textContent = this.fmtMoney(p.totalOpenRemittanceArrearsKes);
+      // Slot 3: Open Remittance Arrears
+      const elArrears = document.getElementById('dash-strip-arrears');
+      const elArrearsSub = document.getElementById('dash-strip-arrears-sub');
+      const arrearsCol = document.getElementById('dash-strip-arrears-col');
+      if (elArrears) elArrears.textContent = this.fmtMoney(s.totalOpenRemittanceArrearsKes);
+      if (elArrearsSub) {
+        elArrearsSub.textContent = canFin
+          ? `Excludes 1130 loans (${this.fmtMoney(s.activeDriverLoans1130Kes)})`
+          : 'Remittance shortfalls only';
+      }
+      if (arrearsCol && canFin) {
+        arrearsCol.title = `Click to filter shortfalls · Separate balances — Driver Loans (1130): ${this.fmtMoney(s.activeDriverLoans1130Kes)} · Prepayments (2120): ${this.fmtMoney(s.tomorrowPrepayments2120Kes)} · Business Loans (2310): ${this.fmtMoney(s.businessLoansOutstandingKes)}`;
+      }
 
-      const mtdCard = document.getElementById('dash-kpi-mtd-net');
-      const elMtdNet = document.getElementById('dash-mtd-net');
-      const elMtdSub = document.getElementById('dash-mtd-net-subtext');
-      if (mtdCard) mtdCard.style.display = canFin ? '' : 'none';
+      // Slot 4: This Month Net Profit
+      const profitCol = document.getElementById('dash-strip-profit-col');
+      const mtdColHeader = document.getElementById('dash-col-mtd-net');
+      const footerEl = document.getElementById('dash-unified-footer');
+      if (profitCol) profitCol.style.display = canFin ? '' : 'none';
+      if (mtdColHeader) mtdColHeader.style.display = canFin ? '' : 'none';
+      if (footerEl) footerEl.style.display = canFin ? 'flex' : 'none';
+
       if (canFin) {
-        if (elMtdNet) {
-          elMtdNet.textContent = this.fmtMoney(p.mtdNetOperatingPositionKes);
-          elMtdNet.style.color = (p.mtdNetOperatingPositionKes ?? 0) >= 0 ? '#10B981' : '#EF4444';
+        const elProfit = document.getElementById('dash-strip-profit');
+        const elProfitSub = document.getElementById('dash-strip-profit-sub');
+        if (elProfit) {
+          elProfit.textContent = this.fmtMoney(s.mtdNetProfitKes);
+          elProfit.style.color = (s.mtdNetProfitKes ?? 0) >= 0 ? '#10B981' : '#EF4444';
         }
-        if (elMtdSub) {
-          elMtdSub.textContent = p.unallocatedInflowsCount > 0
-            ? `${p.unallocatedInflowsCount} unallocated inflow(s): ${this.fmtMoney(p.unallocatedInflowsKes)}`
-            : `MTD Collected ${this.fmtMoney(p.mtdCollectedKes)} − Expenses ${this.fmtMoney((p.mtdDirectVehicleExpensesKes || 0) + (p.mtdGeneralOverheadKes || 0))}`;
+        if (elProfitSub) {
+          const totalExp = (t.mtdDirectExpensesKes || 0) + (t.generalOverheadMtdKes || 0);
+          elProfitSub.textContent = `Collected ${this.fmtMoney(t.mtdCollectedKes)} − Expenses ${this.fmtMoney(totalExp)}`;
+        }
+        if (profitCol) {
+          profitCol.title = `Prepayments (2120): ${this.fmtMoney(s.tomorrowPrepayments2120Kes)} · Business Loans (2310): ${this.fmtMoney(s.businessLoansOutstandingKes)} · SACCO Monthly Fees: ${this.fmtMoney(s.saccoMonthlyFeesKes)}`;
+        }
+
+        // Single Clean Bottom Summary Strip
+        const ovhEl = document.getElementById('dash-footer-overhead');
+        const chEl = document.getElementById('dash-footer-channels');
+        const netEl = document.getElementById('dash-footer-net-profit');
+        const ch = t.channelSplitMtd || { mpesaKes: 0, bankKes: 0, cashKes: 0 };
+
+        if (ovhEl) {
+          ovhEl.innerHTML = `<strong>General Overhead (MTD):</strong> ${this.fmtMoney(t.generalOverheadMtdKes)} <span style="margin-left:8px;">· 2120 Prepaid: ${this.fmtMoney(s.tomorrowPrepayments2120Kes)} · SACCO: ${this.fmtMoney(s.saccoMonthlyFeesKes)}</span>`;
+        }
+        if (chEl) {
+          chEl.innerHTML = `<strong>Channels:</strong> M-Pesa <span style="color:#10B981; font-weight:600;">${this.fmtMoney(ch.mpesaKes)}</span> · Bank <span style="color:#3B82F6; font-weight:600;">${this.fmtMoney(ch.bankKes)}</span> · Cash <span style="color:#F59E0B; font-weight:600;">${this.fmtMoney(ch.cashKes)}</span>`;
+        }
+        if (netEl) {
+          const netColor = (t.fleetNetProfitMtdKes ?? 0) >= 0 ? '#10B981' : '#EF4444';
+          netEl.innerHTML = `Fleet Net Profit (This Month): <span style="color:${netColor};">${this.fmtMoney(t.fleetNetProfitMtdKes)}</span>`;
         }
       }
 
-      // BAND 2 — Today's Vehicle & Shift Board
-      this._lastDashboardShiftBoard = d.todayShiftBoard || [];
+      // Unified Fleet Table (one row per vehicle)
+      this._lastDashboardShiftBoard = d.fleetRows || [];
       this._renderDashboardShiftBoard();
-
-      // BAND 3 — Trend Chart, Channel Split & Profitability
-      if (window.FleetCharts && Array.isArray(d.collectionTrend)) {
-        const labels = d.collectionTrend.map(t => t.label);
-        const expData = d.collectionTrend.map(t => Number(t.expectedKes || 0));
-        const colData = d.collectionTrend.map(t => Number(t.collectedKes || 0));
-        window.FleetCharts.initOwnerCollectionTrend('owner-collection-trend-chart', labels, expData, colData);
-      }
-
-      const chBar = document.getElementById('dash-channel-split-bar');
-      if (chBar) chBar.style.display = canFin ? 'grid' : 'none';
-      if (canFin && d.channelSplitMtd) {
-        const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-        setTxt('dash-ch-mpesa', this.fmtMoney(d.channelSplitMtd.mpesaKes));
-        setTxt('dash-ch-bank', this.fmtMoney(d.channelSplitMtd.bankKes));
-        setTxt('dash-ch-cash', this.fmtMoney(d.channelSplitMtd.cashKes));
-      }
-
-      const profPanel = document.getElementById('dash-profitability-panel');
-      if (profPanel) profPanel.style.display = canFin ? 'flex' : 'none';
-      if (canFin && d.expenseBreakdownMtd) {
-        const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-        setTxt('dash-exp-direct', this.fmtMoney(d.expenseBreakdownMtd.directVehicleCostsKes));
-        setTxt('dash-exp-gl5020', `GL 5020 Repairs: ${this.fmtMoney(d.expenseBreakdownMtd.gl5020MaintenanceRepairsKes)}`);
-        setTxt('dash-exp-general', this.fmtMoney(d.expenseBreakdownMtd.generalOverheadKes));
-      }
-
-      const contribBody = document.getElementById('dash-vehicle-contrib-body');
-      if (contribBody && canFin) {
-        const ranks = d.vehicleContributionRanking || [];
-        if (ranks.length === 0) {
-          contribBody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:14px;">No active vehicles in ranking.</td></tr>';
-        } else {
-          contribBody.innerHTML = ranks.map(v => `
-            <tr style="cursor:pointer;" onclick="FleetLedger.viewVehicleDetails(${v.vehicleId})">
-              <td><strong>${this.escapeHtml(v.registrationNumber)}</strong></td>
-              <td class="num">${this.fmtMoney(v.collectedKes)}</td>
-              <td class="num">${this.fmtMoney(v.directExpensesKes)}</td>
-              <td class="num"><strong style="color:${v.netContributionKes >= 0 ? '#10B981' : '#EF4444'};">${this.fmtMoney(v.netContributionKes)}</strong></td>
-              <td class="num">${v.groundedDays > 0 ? `<span class="badge badge-warning">${v.groundedDays}d</span>` : '<span style="color:var(--text-muted);">0d</span>'}</td>
-            </tr>`).join('');
-        }
-      }
-
-      // BAND 4 — Separate Balances Strip & Compact Watchlists
-      const balStrip = document.getElementById('dash-separate-balances-strip');
-      if (balStrip) balStrip.style.display = canFin ? 'grid' : 'none';
-      if (canFin && d.separateBalances) {
-        const sb = d.separateBalances;
-        const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-        setTxt('dash-bal-prepayments', this.fmtMoney(sb.tomorrowPrepayments2120Kes));
-        setTxt('dash-bal-driver-loans', this.fmtMoney(sb.activeDriverLoans1130Kes));
-        setTxt('dash-bal-business-loans', this.fmtMoney(sb.businessLoansOutstandingKes));
-        setTxt('dash-bal-sacco', this.fmtMoney(sb.saccoMonthlyFeesKes));
-      }
-
-      const svcEl = document.getElementById('dash-service-watchlist');
-      if (svcEl) {
-        const items = d.serviceDueWatchlist || [];
-        if (items.length === 0) {
-          svcEl.innerHTML = '<div style="color:var(--text-muted); font-size:0.84rem; padding:8px 0;">All vehicles are within scheduled service intervals.</div>';
-        } else {
-          svcEl.innerHTML = items.map(s => `
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--border-color);">
-              <div>
-                <strong>${this.escapeHtml(s.registrationNumber)}</strong>
-                <span style="font-size:0.78rem; color:var(--text-muted); margin-left:6px;">${this.escapeHtml(s.maintenanceType)} · ${this.escapeHtml(s.detail)}</span>
-              </div>
-              <div style="display:flex; align-items:center; gap:6px;">
-                <span class="badge ${s.urgency === 'Overdue' ? 'badge-danger' : 'badge-warning'}">${s.urgency === 'Overdue' ? 'Overdue' : 'Due Soon'}</span>
-                <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.72rem; padding:2px 8px;" onclick="FleetLedger.openServiceDowntimeModal({ vehicleId: ${s.vehicleId} })">Log</button>
-              </div>
-            </div>`).join('');
-        }
-      }
-
-      const compEl = document.getElementById('dash-compliance-watchlist');
-      if (compEl) {
-        const items = d.expiringComplianceWatchlist || [];
-        if (items.length === 0) {
-          compEl.innerHTML = '<div style="color:var(--text-muted); font-size:0.84rem; padding:8px 0;">No vehicle or driver documents expiring soon.</div>';
-        } else {
-          compEl.innerHTML = items.map(c => {
-            const badgeClass = c.urgency === 'Expired' ? 'badge-danger' : (c.urgency === 'Urgent' ? 'badge-danger' : 'badge-warning');
-            const daysTxt = c.daysRemaining < 0 ? `${Math.abs(c.daysRemaining)}d overdue` : `${c.daysRemaining}d left`;
-            const navAction = c.entityType === 'Driver'
-              ? `FleetLedger.viewDriverDetails(${c.entityId}, 'compliance')`
-              : `FleetLedger.viewVehicleDetails(${c.entityId}, 'documents')`;
-            return `
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--border-color);">
-                <div>
-                  <strong>${this.escapeHtml(c.entityLabel)}</strong>
-                  <span class="badge badge-secondary" style="font-size:0.65rem; padding:1px 5px; margin-left:4px;">${this.escapeHtml(c.entityType)}</span>
-                  <div style="font-size:0.76rem; color:var(--text-muted);">${this.escapeHtml(c.documentName)} · Due ${String(c.expiryDate || '').slice(0, 10)}</div>
-                </div>
-                <div style="display:flex; align-items:center; gap:6px;">
-                  <span class="badge ${badgeClass}">${daysTxt}</span>
-                  <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.72rem; padding:2px 8px;" onclick="${navAction}">View</button>
-                </div>
-              </div>`;
-          }).join('');
-        }
-      }
     },
 
     // 2. Vehicles Module
@@ -9228,6 +9498,9 @@
     },
 
     openHolidayNotifPopover: async function () {
+      if (typeof this.closeUserProfilePopover === 'function') {
+        this.closeUserProfilePopover();
+      }
       const pop = document.getElementById('holiday-notif-popover');
       const bell = document.getElementById('holiday-notif-bell-btn');
       if (!pop) return;

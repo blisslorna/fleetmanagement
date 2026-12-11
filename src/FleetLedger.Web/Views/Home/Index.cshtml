@@ -27,7 +27,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="/css/site.css?v=1.0.51">
+  <link rel="stylesheet" href="/css/site.css?v=1.0.52">
   <script>
     (function () {
       const saved = localStorage.getItem('fl_theme') || 'dark';
@@ -164,6 +164,41 @@
               </div>
             </div>
           </div>
+
+          <!-- User Profile Initials Avatar & Dropdown Popover -->
+          <div id="user-profile-wrapper" class="user-profile-wrapper" style="position:relative;">
+            <button id="btn-user-profile" type="button" class="user-avatar-btn"
+              title="My Account" aria-label="User Profile Menu" aria-expanded="false"
+              aria-controls="popover-user-profile" onclick="FleetLedger.toggleUserProfilePopover(event)">
+              <span id="user-profile-initials">--</span>
+            </button>
+
+            <div id="popover-user-profile" class="user-profile-popover" role="menu"
+              aria-label="User Account Menu" style="display:none;">
+              <div class="user-profile-popover-header">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                  <strong id="user-popover-fullname" style="font-size:0.94rem; color:var(--text-main); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</strong>
+                  <span id="user-popover-role" class="badge badge-info" style="font-size:0.68rem; flex-shrink:0;">Owner</span>
+                </div>
+                <div id="user-popover-sub" style="font-size:0.78rem; color:var(--text-muted); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</div>
+              </div>
+              <div class="user-profile-popover-menu">
+                <button type="button" class="user-profile-menu-item" role="menuitem" onclick="FleetLedger.openSelfProfileModal()">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                  <span>My Profile</span>
+                </button>
+                <button type="button" class="user-profile-menu-item" role="menuitem" onclick="FleetLedger.openChangePasswordModal()">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                  <span>Change Password</span>
+                </button>
+                <div class="user-profile-divider"></div>
+                <button type="button" class="user-profile-menu-item danger" role="menuitem" onclick="FleetLedger.signOutSelfAccount()">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -177,7 +212,7 @@
   @await Html.PartialAsync("Partials/_ModalsPartial")
 
   <!-- Scripts -->
-  <script src="/js/app.js?v=1.0.202"></script>
+  <script src="/js/app.js?v=1.0.207"></script>
   <script src="/js/pwa.js?v=1.0.21"></script>
   <script src="/js/users-admin.js?v=1.0.27"></script>
   <script src="/js/charts.js?v=1.0.20"></script>

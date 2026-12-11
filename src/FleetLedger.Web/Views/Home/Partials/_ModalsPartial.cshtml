@@ -3452,3 +3452,87 @@
       </div>
     </div>
   </div>
+
+
+  <!-- Self-Service My Profile Modal -->
+  <div id="modal-self-profile" class="modal-backdrop">
+    <div class="modal-card" style="max-width:480px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title">My Profile</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModals()">✕</button>
+      </div>
+      <form id="form-self-profile" onsubmit="FleetLedger.saveSelfProfile(event)">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:14px;">
+          <div id="self-profile-error" style="display:none; padding:9px 12px; border-radius:6px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.83rem;"></div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="self-profile-fullname">Full Name *</label>
+            <input type="text" id="self-profile-fullname" class="form-control" required minlength="2" maxlength="100" placeholder="Enter your full name">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="self-profile-email">Email Address</label>
+            <input type="email" id="self-profile-email" class="form-control" maxlength="150" placeholder="name@example.com">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="self-profile-phone">Phone Number</label>
+            <input type="tel" id="self-profile-phone" class="form-control" maxlength="40" placeholder="e.g. 0712 345 678">
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; padding-top:6px; border-top:1px solid var(--border-color);">
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Active Role</label>
+              <input type="text" id="self-profile-role" class="form-control" readonly>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Last Login (EAT)</label>
+              <input type="text" id="self-profile-lastlogin" class="form-control" readonly>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModals()">Cancel</button>
+          <button type="submit" id="btn-save-self-profile" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Self-Service Change Password Modal -->
+  <div id="modal-change-password" class="modal-backdrop">
+    <div class="modal-card" style="max-width:460px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title">Change Password</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModals()">✕</button>
+      </div>
+      <form id="form-change-password" onsubmit="FleetLedger.submitChangePassword(event)">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:14px;">
+          <div id="change-pwd-error" style="display:none; padding:9px 12px; border-radius:6px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.83rem;"></div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="cp-current-password">Current Password *</label>
+            <div class="pwd-input-wrap">
+              <input type="password" id="cp-current-password" class="form-control" required autocomplete="current-password" placeholder="Enter current password">
+              <button type="button" class="pwd-eye-btn" aria-label="Toggle current password visibility" onclick="FleetLedger.togglePasswordVisibility('cp-current-password', this)">👁</button>
+            </div>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="cp-new-password">New Password *</label>
+            <div class="pwd-input-wrap">
+              <input type="password" id="cp-new-password" class="form-control" required minlength="8" autocomplete="new-password" placeholder="At least 8 chars, upper, lower &amp; number" oninput="FleetLedger.validateChangePasswordInline()">
+              <button type="button" class="pwd-eye-btn" aria-label="Toggle new password visibility" onclick="FleetLedger.togglePasswordVisibility('cp-new-password', this)">👁</button>
+            </div>
+            <div id="cp-policy-hint" style="font-size:0.75rem; color:var(--text-muted); margin-top:4px;">Minimum 8 characters with uppercase, lowercase, and a number.</div>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="cp-confirm-password">Confirm New Password *</label>
+            <div class="pwd-input-wrap">
+              <input type="password" id="cp-confirm-password" class="form-control" required minlength="8" autocomplete="new-password" placeholder="Re-enter new password" oninput="FleetLedger.validateChangePasswordInline()">
+              <button type="button" class="pwd-eye-btn" aria-label="Toggle confirm password visibility" onclick="FleetLedger.togglePasswordVisibility('cp-confirm-password', this)">👁</button>
+            </div>
+            <div id="cp-match-hint" style="font-size:0.75rem; margin-top:4px; display:none;"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModals()">Cancel</button>
+          <button type="submit" id="btn-submit-change-password" class="btn btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
