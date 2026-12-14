@@ -797,6 +797,19 @@ public partial class DriverService(
             .Where(p => p.DriverId == driverId && p.Status != PaymentStatus.Reversed && p.PaymentDate >= start && p.PaymentDate <= end)
             .ToListAsync();
 
+        var remittanceIds = shifts.Select(s => s.DailyRemittanceId).Distinct().ToList();
+        var shiftCountsByRemittance = await _dbContext.DailyRemittanceDriverShifts
+            .AsNoTracking()
+            .Where(s => remittanceIds.Contains(s.DailyRemittanceId) && !s.IsDayOff && s.ScheduleStatus != ScheduleStatus.Cancelled)
+            .GroupBy(s => s.DailyRemittanceId)
+            .Select(g => new { RemittanceId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.RemittanceId, x => x.Count);
+
+        var holidayDecisions = await _dbContext.PublicHolidayOccurrenceDecisions
+            .AsNoTracking()
+            .Where(d => d.HolidayDate >= DateOnly.FromDateTime(start) && d.HolidayDate <= DateOnly.FromDateTime(end))
+            .ToDictionaryAsync(d => d.HolidayDate);
+
         int worked = 0, holCount = 0, offCount = 0;
         decimal totalTarget = 0m;
         var shiftItems = new List<DriverStatementShiftItemDto>();
@@ -812,8 +825,36 @@ public partial class DriverService(
             if (s.IsDayOff) offCount++;
             else if (s.ScheduleStatus != ScheduleStatus.Cancelled) worked++;
 
-            decimal indTarget = isHol ? 0m : s.IndicativeTarget;
+            decimal indTarget;
+            if (isHol)
+            {
+                if (holidayDecisions.TryGetValue(dOnly, out var hDec))
+                {
+                    indTarget = hDec.DecisionStatus is HolidayDecisionStatus.Exempted or HolidayDecisionStatus.Pending
+                        ? 0m
+                        : (s.IndicativeTarget > 0m ? s.IndicativeTarget : s.DailyRemittance.ExpectedAmount);
+                }
+                else
+                {
+                    indTarget = s.DailyRemittance.Status is DailyRemittanceStatus.Exempted or DailyRemittanceStatus.PendingHolidayDecision
+                        ? 0m
+                        : s.IndicativeTarget;
+                }
+            }
+            else
+            {
+                indTarget = s.IndicativeTarget;
+            }
             totalTarget += indTarget;
+
+            // Attribute collections to this specific driver rather than double-crediting the whole vehicle's CachedAllocatedAmount
+            int activeShiftCount = shiftCountsByRemittance.TryGetValue(s.DailyRemittanceId, out int cnt) ? cnt : 1;
+            decimal driverDayPayments = driverPayments
+                .Where(p => p.PaymentDate.Date == dt && p.VehicleId == s.DailyRemittance.VehicleId)
+                .Sum(p => p.Amount);
+            decimal attributedRemitted = activeShiftCount > 1
+                ? driverDayPayments
+                : (driverDayPayments > 0m ? driverDayPayments : s.DailyRemittance.CachedAllocatedAmount);
 
             shiftItems.Add(new DriverStatementShiftItemDto(
                 Date: dt,
@@ -823,7 +864,7 @@ public partial class DriverService(
                 IsPublicHoliday: isHol,
                 PublicHolidayName: hol?.Name,
                 IndicativeTarget: indTarget,
-                RemittedAmount: s.DailyRemittance.CachedAllocatedAmount
+                RemittedAmount: attributedRemitted
             ));
         }
 

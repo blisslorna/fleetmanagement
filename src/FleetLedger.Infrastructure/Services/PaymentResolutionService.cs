@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Common;
@@ -392,8 +393,36 @@ public partial class PaymentResolutionService(
             .Where(d => d.Status == DriverStatus.Active)
             .ToListAsync();
 
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         var candidates = new List<ResolutionCandidateDriverDto>();
+
+        static bool IsStrongNameMatch(string normalizedInput, string[] inputTokens, string normalizedTarget)
+        {
+            if (string.IsNullOrWhiteSpace(normalizedTarget))
+                return false;
+
+            if (string.Equals(normalizedInput, normalizedTarget, StringComparison.Ordinal))
+                return true;
+
+            var targetTokens = normalizedTarget.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (targetTokens.Length == 0)
+                return false;
+
+            // Never allow a single common word (e.g. "JOHN") to fuzzy-match a multi-word driver name
+            int overlap = inputTokens.Intersect(targetTokens, StringComparer.Ordinal).Count();
+            if (overlap < 2)
+                return false;
+
+            // Accept when all tokens of a multi-word alias/name appear in the narration, or all input tokens match with strong Jaccard overlap
+            bool fullTargetInInput = targetTokens.Length >= 2 && targetTokens.All(t => inputTokens.Contains(t, StringComparer.Ordinal));
+            if (fullTargetInInput)
+                return true;
+
+            int union = inputTokens.Union(targetTokens, StringComparer.Ordinal).Count();
+            double jaccard = union > 0 ? (double)overlap / union : 0.0;
+            bool fullInputInTarget = inputTokens.All(t => targetTokens.Contains(t, StringComparer.Ordinal));
+            return fullInputInTarget && jaccard >= 0.65;
+        }
 
         foreach (var driver in allDrivers)
         {
@@ -402,23 +431,21 @@ public partial class PaymentResolutionService(
 
             string? matchedAlias = null;
 
-            // Check if any alias has token overlap
+            // Check if any alias has exact or strong multi-token match
             foreach (var alias in driver.PaymentNames)
             {
-                var aliasTokens = alias.NormalizedName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (aliasTokens.Length > 0 && (aliasTokens.All(t => tokens.Contains(t)) || tokens.All(t => aliasTokens.Contains(t))))
+                if (IsStrongNameMatch(normalizedDepositor, tokens, alias.NormalizedName))
                 {
                     matchedAlias = alias.RecognizedName;
                     break;
                 }
             }
 
-            // Check if driver's full name tokens match
+            // Check if driver's full name has exact or strong multi-token match
             if (matchedAlias == null)
             {
                 var driverNormalized = DriverService.NormalizeAlias(driver.FullName);
-                var driverTokens = driverNormalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (driverTokens.Length > 0 && (driverTokens.All(t => tokens.Contains(t)) || tokens.All(t => driverTokens.Contains(t))))
+                if (IsStrongNameMatch(normalizedDepositor, tokens, driverNormalized))
                 {
                     matchedAlias = driver.FullName;
                 }

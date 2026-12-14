@@ -2258,62 +2258,6 @@
     </div>
   </div>
 
-  <!-- Owner-Only Database Restore Confirmation Modal -->
-  <div id="restore-backup-modal" class="modal-backdrop" style="display: none; align-items: center; justify-content: center; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 1010;">
-    <div class="modal-card" style="width: 100%; max-width: 520px; background: var(--bg-card); border-radius: 8px; padding: 24px; border-top:4px solid #EF4444;">
-      <div class="modal-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px;">
-        <h2 style="margin:0; color:#EF4444;">Confirm Live Database Restore</h2>
-        <button type="button" class="btn-icon-subtle" onclick="document.getElementById('restore-backup-modal').style.display='none'" title="Close" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
-      </div>
-      <form onsubmit="FleetLedger.confirmRestoreBackup(event)">
-        <input type="hidden" id="restore-backup-filename">
-        <div class="modal-body">
-          <div id="restore-backup-meta-box" style="padding:12px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); margin-bottom:12px; font-size:0.84rem;">
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-              <div style="grid-column:1 / -1;">
-                <span style="color:var(--text-muted);">Archive:</span>
-                <strong id="restore-backup-filename-label" style="word-break:break-all;"></strong>
-              </div>
-              <div>
-                <span style="color:var(--text-muted);">Created:</span>
-                <div id="restore-backup-created-label" style="font-weight:600;"></div>
-              </div>
-              <div>
-                <span style="color:var(--text-muted);">Size:</span>
-                <div id="restore-backup-size-label" style="font-weight:600;"></div>
-              </div>
-              <div>
-                <span style="color:var(--text-muted);">Type:</span>
-                <div id="restore-backup-type-label" style="margin-top:2px;"></div>
-              </div>
-              <div>
-                <span style="color:var(--text-muted);">Security:</span>
-                <div id="restore-backup-enc-label" style="margin-top:2px;"></div>
-              </div>
-            </div>
-          </div>
-          <div style="padding:10px 12px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.1); border-radius:var(--radius-sm); font-size:0.83rem; color:var(--text-main); margin-bottom:12px;">
-            <strong>Pre-Restore Safety Protection:</strong> Restoring this archive replaces live production tables. A verified pre-restore safety snapshot (<code>pre_restore_safety_snapshot_*.flb</code>) is automatically created first and this action is logged as a <strong>Critical</strong> audit event.
-          </div>
-          <div id="restore-backup-password-group" class="form-group" style="display:none; margin-bottom:12px;">
-            <label class="form-label">Archive Decryption Passphrase</label>
-            <input type="password" id="restore-backup-password" class="form-control" placeholder="Enter decryption passphrase (optional if DPAPI stored)" autocomplete="current-password">
-            <small id="restore-backup-password-hint" style="color:var(--text-muted); font-size:0.76rem; display:block; margin-top:4px;"></small>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Type <code>RESTORE</code> or the exact archive filename to confirm:</label>
-            <input type="text" id="restore-backup-confirm-input" class="form-control" placeholder="RESTORE or exact archive filename" autocomplete="off" oninput="FleetLedger.validateRestoreConfirmInput()" required>
-            <small id="restore-backup-confirm-hint" style="color:var(--text-muted); font-size:0.76rem; display:block; margin-top:4px;">Button unlocks when input matches RESTORE or exact archive filename.</small>
-          </div>
-        </div>
-        <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
-          <button type="button" class="btn btn-secondary" onclick="document.getElementById('restore-backup-modal').style.display='none'">Cancel</button>
-          <button type="submit" id="restore-backup-submit-btn" class="btn btn-primary" style="background:#EF4444; border-color:#EF4444;" disabled>Confirm Restore</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <!-- 17. Add Document Modal -->
   <div id="modal-add-document" class="modal-backdrop">
     <div class="modal-card" style="max-width: 540px;">
@@ -3532,6 +3476,51 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModals()">Cancel</button>
           <button type="submit" id="btn-submit-change-password" class="btn btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Idle Session Warning Banner (60s countdown before server-enforced lock) -->
+  <div id="session-idle-warning-banner" role="alert" style="display:none; position:fixed; bottom:20px; right:20px; z-index:99990; background:var(--bg-card); border:1px solid #F59E0B; border-left:4px solid #F59E0B; border-radius:var(--radius-md); padding:12px 16px; box-shadow:0 12px 32px rgba(0,0,0,0.35); max-width:360px; align-items:center; gap:12px;">
+    <div style="flex:1; font-size:0.84rem; color:var(--text-main);">
+      <strong>Session locking soon</strong>
+      <div style="color:var(--text-muted); margin-top:2px;">
+        Inactivity lock in <strong id="session-idle-countdown" style="color:#F59E0B;">60s</strong>. Move mouse or click to stay signed in.
+      </div>
+    </div>
+    <button type="button" class="btn btn-sm btn-secondary" onclick="FleetLedger.extendIdleSession()">Stay Signed In</button>
+  </div>
+
+  <!-- Server-Enforced Session Lock Screen Modal -->
+  <div id="modal-session-lock" class="modal-backdrop" data-locked-screen="true" style="display:none; z-index:100000; backdrop-filter:blur(8px); background:rgba(15,23,42,0.88);">
+    <div class="modal-card" style="max-width:420px; width:92%; border-top:4px solid var(--color-primary);">
+      <div class="modal-header" style="justify-content:center; text-align:center; flex-direction:column; gap:6px; padding-bottom:10px;">
+        <div style="width:46px; height:46px; border-radius:50%; background:rgba(99,102,241,0.15); color:var(--color-primary); display:flex; align-items:center; justify-content:center; margin:0 auto;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+        </div>
+        <h2 class="modal-title" style="margin:0;">Session Locked</h2>
+        <div style="font-size:0.82rem; color:var(--text-muted);">Your session was locked due to inactivity. Re-enter your password to continue.</div>
+      </div>
+      <form id="form-session-unlock" onsubmit="FleetLedger.submitUnlockSession(event)">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div style="padding:10px 12px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body); text-align:center;">
+            <div id="session-lock-fullname" style="font-weight:600; font-size:0.95rem; color:var(--text-main);">-</div>
+            <div id="session-lock-identity" style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">-</div>
+          </div>
+          <input type="hidden" id="session-lock-username">
+          <div id="session-lock-error" style="display:none; padding:8px 10px; border-radius:var(--radius-sm); background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.82rem;"></div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="session-lock-password">Password</label>
+            <div class="pwd-input-wrap">
+              <input type="password" id="session-lock-password" class="form-control" required autocomplete="current-password" placeholder="Enter your password to unlock">
+              <button type="button" class="pwd-eye-btn" aria-label="Toggle unlock password visibility" onclick="FleetLedger.togglePasswordVisibility('session-lock-password', this)">👁</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.switchUserFromLockScreen()">Switch User / Sign Out</button>
+          <button type="submit" id="btn-session-unlock" class="btn btn-primary">Unlock Session</button>
         </div>
       </form>
     </div>

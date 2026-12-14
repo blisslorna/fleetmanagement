@@ -13,11 +13,13 @@ public static class DpapiDataProtector
     private static byte[] GetFallbackKey()
     {
         string? envKey = Environment.GetEnvironmentVariable("FLEETLEDGER_DATA_KEY");
-        string rawKey = !string.IsNullOrWhiteSpace(envKey) 
-            ? envKey 
-            : "FleetLedger.ServerDataProtectionKey.2026.ProductionSecure";
-        
-        return SHA256.HashData(Encoding.UTF8.GetBytes(rawKey));
+        if (string.IsNullOrWhiteSpace(envKey))
+        {
+            throw new CryptographicException(
+                "FLEETLEDGER_DATA_KEY environment variable must be configured when Windows DPAPI is unavailable or cross-machine encryption is requested.");
+        }
+
+        return SHA256.HashData(Encoding.UTF8.GetBytes(envKey));
     }
 
     public static string Protect(string plainText)

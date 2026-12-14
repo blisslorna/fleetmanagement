@@ -70,18 +70,25 @@ public class JournalService(
                 ? "Reference / Voucher # is required for manual journal entries."
                 : "Source record identifier is required.");
 
+        var roundedLines = new List<(JournalLineInputDto Input, decimal Debit, decimal Credit)>(request.Lines.Count);
         foreach (var line in request.Lines)
         {
             if (line.DebitAmount < 0m || line.CreditAmount < 0m)
                 return Result<JournalEntryDto>.Failure("Debit and credit amounts cannot be negative.");
-            if (line.DebitAmount > 0m && line.CreditAmount > 0m)
+
+            decimal debit = Math.Round(line.DebitAmount, 2, MidpointRounding.AwayFromZero);
+            decimal credit = Math.Round(line.CreditAmount, 2, MidpointRounding.AwayFromZero);
+
+            if (debit > 0m && credit > 0m)
                 return Result<JournalEntryDto>.Failure($"Journal line for account {line.AccountCode} cannot have both positive debit and positive credit.");
-            if (line.DebitAmount == 0m && line.CreditAmount == 0m)
+            if (debit == 0m && credit == 0m)
                 return Result<JournalEntryDto>.Failure($"Journal line for account {line.AccountCode} must have a positive debit or credit.");
+
+            roundedLines.Add((line, debit, credit));
         }
 
-        decimal totalDebits = request.Lines.Sum(l => l.DebitAmount);
-        decimal totalCredits = request.Lines.Sum(l => l.CreditAmount);
+        decimal totalDebits = roundedLines.Sum(l => l.Debit);
+        decimal totalCredits = roundedLines.Sum(l => l.Credit);
         if (totalDebits <= 0m || totalDebits != totalCredits)
         {
             return Result<JournalEntryDto>.Failure(
@@ -156,7 +163,7 @@ public class JournalService(
             };
 
             int lineNum = 1;
-            foreach (var lineInput in request.Lines)
+            foreach (var (lineInput, roundedDebit, roundedCredit) in roundedLines)
             {
                 var acct = accounts[lineInput.AccountCode.Trim()];
                 journal.Lines.Add(new JournalEntryLine
@@ -164,8 +171,8 @@ public class JournalService(
                     LineNumber = lineNum++,
                     AccountId = acct.Id,
                     Account = acct,
-                    DebitAmount = lineInput.DebitAmount,
-                    CreditAmount = lineInput.CreditAmount,
+                    DebitAmount = roundedDebit,
+                    CreditAmount = roundedCredit,
                     Description = lineInput.Description?.Trim() ?? request.Description.Trim(),
                     VehicleId = lineInput.VehicleId,
                     DriverId = lineInput.DriverId
@@ -813,14 +820,36 @@ public class JournalService(
 
         var items = new List<SubledgerReconciliationItemDto>();
 
-        // 1. Vehicle Prepayments vs Account 2120
-        decimal subPrepayments = await _dbContext.VehiclePrepayments.AsNoTracking().SumAsync(vp => vp.LiabilityBalance);
+        // 1. Vehicle Prepayments vs Account 2120 (historical balance as of cutoff via PrepaymentMovements)
+        var cutoffEnd = cutoff.AddDays(1).AddTicks(-1);
+        var prepMovementsAsOf = await _dbContext.PrepaymentMovements
+            .AsNoTracking()
+            .Where(m => m.MovementDate <= cutoffEnd)
+            .Select(m => new { m.VehiclePrepaymentId, m.MovementSequence, m.Id, m.LiabilityAfter })
+            .ToListAsync();
+
+        decimal subPrepayments;
+        if (prepMovementsAsOf.Count > 0)
+        {
+            subPrepayments = prepMovementsAsOf
+                .GroupBy(m => m.VehiclePrepaymentId)
+                .Sum(g => g.OrderByDescending(m => m.MovementSequence).ThenByDescending(m => m.Id).First().LiabilityAfter);
+        }
+        else
+        {
+            // Fallback for test fixtures that seed VehiclePrepayments directly without movement rows
+            subPrepayments = await _dbContext.VehiclePrepayments
+                .AsNoTracking()
+                .Where(vp => vp.CreatedAt <= cutoffEnd)
+                .SumAsync(vp => vp.LiabilityBalance);
+        }
+
         decimal gl2120 = GetGlBalance(AccountingCodes.VehiclePrepaymentLiability);
         items.Add(new SubledgerReconciliationItemDto(
             "Vehicle Prepayments (Account 2120)", AccountingCodes.VehiclePrepaymentLiability,
             subPrepayments, gl2120, subPrepayments - gl2120, subPrepayments == gl2120,
             subPrepayments == gl2120 ? 0 : 1,
-            "Authoritative VehiclePrepayments.LiabilityBalance vs GL 2120"));
+            "Historical VehiclePrepayments liability as of cutoff vs GL 2120"));
 
         // 2. Recognized Remittance Revenue vs Account 4010
         decimal subRecognizedRev = await _dbContext.PaymentAllocations
@@ -846,29 +875,53 @@ public class JournalService(
             subSavings == gl2130 ? 0 : 1,
             "DriverSavingsTransactions net balance vs GL 2130"));
 
-        // 4. Driver Loans vs Account 1130
-        decimal subDriverLoans = await _dbContext.DriverLoans
+        // 4. Driver Loans vs Account 1130 (historical principal disbursed <= cutoff minus repayments <= cutoff)
+        var driverLoansAsOf = await _dbContext.DriverLoans
             .AsNoTracking()
+            .Include(l => l.Repayments)
             .Where(l => l.Status != LoanStatus.Reversed && l.DisbursementDate <= cutoff)
-            .SumAsync(l => l.OutstandingPrincipal);
+            .ToListAsync();
+        decimal subDriverLoans = 0m;
+        foreach (var l in driverLoansAsOf)
+        {
+            decimal repaid = 0m;
+            foreach (var r in l.Repayments)
+            {
+                if (!r.IsReversed && r.PaymentDate <= cutoff)
+                    repaid += r.PrincipalPaid;
+            }
+            subDriverLoans += Math.Max(0m, l.PrincipalAmount - repaid);
+        }
         decimal gl1130 = GetGlBalance(AccountingCodes.DriverLoansReceivable);
         items.Add(new SubledgerReconciliationItemDto(
             "Driver Loans Receivable (Account 1130)", AccountingCodes.DriverLoansReceivable,
             subDriverLoans, gl1130, subDriverLoans - gl1130, subDriverLoans == gl1130,
             subDriverLoans == gl1130 ? 0 : 1,
-            "DriverLoans.OutstandingPrincipal vs GL 1130"));
+            "Historical DriverLoans principal net of repayments as of cutoff vs GL 1130"));
 
-        // 5. Business Loans vs Account 2210
-        decimal subBizLoans = await _dbContext.BusinessLoans
+        // 5. Business Loans vs Account 2210 (historical principal <= cutoff minus repayments <= cutoff)
+        var bizLoansAsOf = await _dbContext.BusinessLoans
             .AsNoTracking()
+            .Include(l => l.Repayments)
             .Where(l => l.Status != LoanStatus.Reversed && l.StartDate <= cutoff)
-            .SumAsync(l => l.OutstandingPrincipal);
+            .ToListAsync();
+        decimal subBizLoans = 0m;
+        foreach (var l in bizLoansAsOf)
+        {
+            decimal repaid = 0m;
+            foreach (var r in l.Repayments)
+            {
+                if (!r.IsReversed && r.PaymentDate <= cutoff)
+                    repaid += r.PrincipalPaid;
+            }
+            subBizLoans += Math.Max(0m, l.PrincipalAmount - repaid);
+        }
         decimal gl2210 = GetGlBalance(AccountingCodes.BusinessLoansPayable);
         items.Add(new SubledgerReconciliationItemDto(
             "Business Loans Payable (Account 2210)", AccountingCodes.BusinessLoansPayable,
             subBizLoans, gl2210, subBizLoans - gl2210, subBizLoans == gl2210,
             subBizLoans == gl2210 ? 0 : 1,
-            "BusinessLoans.OutstandingPrincipal vs GL 2210"));
+            "Historical BusinessLoans principal net of repayments as of cutoff vs GL 2210"));
 
         // 6. Fixed Assets Gross Cost vs Account 1510 + 1520
         decimal subAssets = await _dbContext.FixedAssets

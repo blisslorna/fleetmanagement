@@ -5,6 +5,8 @@ using System.Linq;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -20,6 +22,7 @@ using FleetLedger.Application.Interfaces;
 using FleetLedger.Infrastructure;
 using FleetLedger.Infrastructure.Data;
 using FleetLedger.Infrastructure.Services;
+using FleetLedger.Web;
 using FleetLedger.Web.Hubs;
 using FleetLedger.Web.Services;
 
@@ -96,25 +99,45 @@ builder.Services.AddScoped<IFleetPushService, SignalRFleetPushService>();
 builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("SmtpSettings"));
 builder.Services.AddScoped<IEmailService, SmtpEmailService>();
 
-// Rate Limiting: brute-force protection on login + general API throttle
+// Rate Limiting: per-IP brute-force protection on login & password reset + general API throttle
 builder.Services.AddRateLimiter(options =>
 {
-    // Fixed-window: max 5 login attempts per minute per IP
-    options.AddFixedWindowLimiter("login", o =>
-    {
-        o.PermitLimit = 5;
-        o.Window = TimeSpan.FromMinutes(1);
-        o.QueueLimit = 0;
-    });
+    static string GetClientIpKey(HttpContext ctx) =>
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
-    // Sliding-window: 300 API requests per minute per IP
-    options.AddSlidingWindowLimiter("api", o =>
-    {
-        o.PermitLimit = 300;
-        o.Window = TimeSpan.FromMinutes(1);
-        o.SegmentsPerWindow = 6;
-        o.QueueLimit = 0;
-    });
+    // Fixed-window: max 5 login attempts per minute per client IP
+    options.AddPolicy("login", ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: GetClientIpKey(ctx),
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+
+    // Fixed-window: max 5 password-reset / code-verification attempts per 5 minutes per client IP
+    options.AddPolicy("password-reset", ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: GetClientIpKey(ctx),
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(5),
+                QueueLimit = 0
+            }));
+
+    // Sliding-window: 300 API requests per minute per client IP
+    options.AddPolicy("api", ctx =>
+        RateLimitPartition.GetSlidingWindowLimiter(
+            partitionKey: GetClientIpKey(ctx),
+            factory: _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 300,
+                Window = TimeSpan.FromMinutes(1),
+                SegmentsPerWindow = 6,
+                QueueLimit = 0
+            }));
 
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 });
@@ -138,37 +161,8 @@ try
     var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
     await DatabaseInitializer.InitializeAsync(db, seedSampleData: app.Environment.IsDevelopment());
 
-    var ownerAccount = await db.Owners.FirstOrDefaultAsync(o => o.Username == "owner");
-    string ownerHash = hasher.HashPassword("Owner@123", out string ownerSalt);
-    if (ownerAccount == null)
-    {
-        db.Owners.Add(new FleetLedger.Domain.Entities.Owner
-        {
-            Username = "owner",
-            FullName = "Fleet Owner",
-            Email = "owner@fleetledger.app",
-            PhoneNumber = "+254700000000",
-            PasswordHash = ownerHash,
-            PasswordSalt = ownerSalt,
-            Role = RolePermissions.Owner,
-            CreatedAt = DateTime.UtcNow
-        });
-    }
-    else
-    {
-        ownerAccount.PasswordHash = ownerHash;
-        ownerAccount.PasswordSalt = ownerSalt;
-        ownerAccount.Role = RolePermissions.Owner;
-        ownerAccount.UpdatedAt = DateTime.UtcNow;
-    }
-
-    // Ensure User #1 also retains Owner role if it was empty
-    var firstUser = await db.Owners.OrderBy(o => o.Id).FirstOrDefaultAsync();
-    if (firstUser != null && string.IsNullOrWhiteSpace(firstUser.Role))
-    {
-        firstUser.Role = RolePermissions.Owner;
-    }
-    await db.SaveChangesAsync();
+    // Strictly gated to Development first-run only; never resets an existing Owner password in any environment.
+    await StartupOwnerSeeder.EnsureDevelopmentOwnerAsync(db, hasher, app.Environment.IsDevelopment());
 
     var matrixSetting = await db.SystemSettings
         .AsNoTracking()
@@ -225,8 +219,9 @@ app.Use(async (context, next) =>
 {
     if (context.User.Identity is ClaimsIdentity { IsAuthenticated: true } identity)
     {
-        string resolvedRole = identity.FindFirst(ClaimTypes.Role)?.Value ?? RolePermissions.Owner;
-        var username = identity.Name;
+        string? username = identity.Name;
+        string? resolvedRole = null;
+
         if (!string.IsNullOrWhiteSpace(username))
         {
             try
@@ -244,19 +239,80 @@ app.Use(async (context, next) =>
             }
             catch
             {
-                // Fallback to claim or Owner
+                // Fail closed: do not escalate on DB failure
+                resolvedRole = null;
             }
         }
 
-        foreach (var existing in identity.FindAll(ClaimTypes.Role).ToList())
+        // Fail closed if the user was deleted, has no valid role, or session claims are incomplete
+        if (string.IsNullOrWhiteSpace(resolvedRole))
         {
-            identity.RemoveClaim(existing);
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            context.User = new ClaimsPrincipal(new ClaimsIdentity());
+            if (context.Request.Path.StartsWithSegments("/api"))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsync("{\"message\":\"Session is no longer valid. Please log in again.\"}");
+                return;
+            }
         }
-        identity.AddClaim(new Claim(ClaimTypes.Role, resolvedRole));
+        else
+        {
+            foreach (var existing in identity.FindAll(ClaimTypes.Role).ToList())
+            {
+                identity.RemoveClaim(existing);
+            }
+            identity.AddClaim(new Claim(ClaimTypes.Role, resolvedRole));
+        }
     }
     await next();
 });
 app.UseAuthorization();
+
+// Issue readable XSRF-TOKEN cookie and enforce X-CSRF-TOKEN on cookie-authenticated state-changing API calls
+app.Use(async (context, next) =>
+{
+    var antiforgery = context.RequestServices.GetRequiredService<IAntiforgery>();
+    string method = context.Request.Method;
+    var path = context.Request.Path;
+
+    if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method))
+    {
+        var tokens = antiforgery.GetAndStoreTokens(context);
+        if (!string.IsNullOrEmpty(tokens.RequestToken))
+        {
+            context.Response.Cookies.Append("XSRF-TOKEN", tokens.RequestToken, new CookieOptions
+            {
+                HttpOnly = false,
+                SameSite = SameSiteMode.Lax,
+                Secure = context.Request.IsHttps,
+                Path = "/"
+            });
+        }
+    }
+    else if ((HttpMethods.IsPost(method) || HttpMethods.IsPut(method) || HttpMethods.IsDelete(method) || HttpMethods.IsPatch(method)) &&
+             context.User.Identity?.IsAuthenticated == true &&
+             path.StartsWithSegments("/api") &&
+             !path.StartsWithSegments("/api/bank-recon/webhook") &&
+             !path.StartsWithSegments("/api/auth"))
+    {
+        try
+        {
+            await antiforgery.ValidateRequestAsync(context);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync("{\"success\":false,\"message\":\"Invalid or missing CSRF token. Please refresh the page and retry.\"}");
+            return;
+        }
+    }
+
+    await next();
+});
+
 app.UseRateLimiter();
 
 app.MapControllers();
@@ -265,3 +321,40 @@ app.MapHub<FleetHub>("/hubs/fleet");
 app.MapFallbackToController("Index", "Home");
 
 app.Run();
+
+namespace FleetLedger.Web
+{
+    public static class StartupOwnerSeeder
+    {
+        public static async Task EnsureDevelopmentOwnerAsync(
+            FleetLedgerDbContext db,
+            IPasswordHasher hasher,
+            bool isDevelopment)
+        {
+            if (!isDevelopment)
+            {
+                return;
+            }
+
+            bool hasAnyOwners = await db.Owners.AnyAsync();
+            if (hasAnyOwners)
+            {
+                return;
+            }
+
+            string ownerHash = hasher.HashPassword("Owner@123", out string ownerSalt);
+            db.Owners.Add(new FleetLedger.Domain.Entities.Owner
+            {
+                Username = "owner",
+                FullName = "Fleet Owner",
+                Email = "owner@fleetledger.app",
+                PhoneNumber = "+254700000000",
+                PasswordHash = ownerHash,
+                PasswordSalt = ownerSalt,
+                Role = RolePermissions.Owner,
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+    }
+}

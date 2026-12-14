@@ -1,5 +1,5 @@
 /* FleetLedger Production PWA Service Worker */
-const CACHE_VERSION = 'fleetledger-v1.0.154';
+const CACHE_VERSION = 'fleetledger-v1.0.157';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const READ_API_CACHE = `${CACHE_VERSION}-api-read`;
@@ -17,8 +17,11 @@ const STATIC_ASSETS = [
   '/offline.html',
   '/css/site.css',
   '/js/app.js',
+  '/js/modules/admin.js',
+  '/js/modules/accounting.js',
   '/js/users-admin.js',
   '/js/pwa.js',
+  '/js/realtime.js',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',

@@ -79,6 +79,16 @@ public class HolidayDecisionProcessor(
                 bool pastCutoff = dec.HolidayDate < todayOnly || (dec.HolidayDate == todayOnly && nowEat.Hour >= cutoffHour);
                 if (!pastCutoff) continue;
 
+                // Skip decisions whose holiday date lies inside a closed accounting period to avoid infinite 15-min retry loops
+                var decDt = dec.HolidayDate.ToDateTime(TimeOnly.MinValue);
+                bool inClosedPeriod = await _dbContext.AccountingPeriods
+                    .AsNoTracking()
+                    .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed
+                                && decDt >= p.StartDate.Date
+                                && decDt <= p.EndDate.Date, stoppingToken);
+                if (inClosedPeriod)
+                    continue;
+
                 var applyRes = await _remittanceService.ApplyHolidayDecisionInternalAsync(
                     dec.PublicHolidayId,
                     dec.HolidayDate,
@@ -109,6 +119,14 @@ public class HolidayDecisionProcessor(
                 if (created) notifCreated++;
 
                 bool pastCutoff = dec.HolidayDate < todayOnly || (dec.HolidayDate == todayOnly && nowEat.Hour >= cutoffHour);
+                var decDt = dec.HolidayDate.ToDateTime(TimeOnly.MinValue);
+                bool inClosedPeriod = await _dbContext.AccountingPeriods
+                    .AsNoTracking()
+                    .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed
+                                && decDt >= p.StartDate.Date
+                                && decDt <= p.EndDate.Date, stoppingToken);
+                if (inClosedPeriod) continue;
+
                 if (pastCutoff && !dec.FallbackApplied)
                 {
                     dec.FallbackApplied = true;

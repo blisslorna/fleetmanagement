@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Common;
@@ -26,13 +27,13 @@ public class VehicleDocumentService(FleetLedgerDbContext dbContext, IAuditServic
             .OrderBy(d => d.ExpiryDate)
             .ToListAsync();
 
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         return [.. docs.Select(d => MapToDto(d, reg, today))];
     }
 
     public async Task<IReadOnlyList<VehicleDocumentDto>> GetExpiringDocumentsAsync(int daysThreshold = 30)
     {
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         var thresholdDate = today.AddDays(daysThreshold);
 
         var docs = await _dbContext.VehicleDocuments
@@ -46,7 +47,7 @@ public class VehicleDocumentService(FleetLedgerDbContext dbContext, IAuditServic
 
     public async Task<DocumentExpirySummaryDto> GetExpirySummaryAsync()
     {
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         var docs = await _dbContext.VehicleDocuments.ToListAsync();
 
         int expired = 0, critical = 0, expiringSoon = 0, valid = 0;
@@ -76,7 +77,7 @@ public class VehicleDocumentService(FleetLedgerDbContext dbContext, IAuditServic
     {
         var doc = await _dbContext.VehicleDocuments.Include(d => d.Vehicle).FirstOrDefaultAsync(d => d.Id == documentId);
         if (doc == null) return null;
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         return MapToDto(doc, doc.Vehicle?.RegistrationNumber ?? $"ID {doc.VehicleId}", today);
     }
 

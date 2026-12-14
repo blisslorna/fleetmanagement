@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Common;
@@ -54,6 +55,21 @@ public class DriverAssignmentService(FleetLedgerDbContext dbContext, IAuditServi
             {
                 return Result<DriverVehicleAssignmentDto>.Failure(
                     $"Cannot assign driver to vehicle '{vehicle.RegistrationNumber}' because the vehicle is Decommissioned. Please reactivate the vehicle first.");
+            }
+
+            if (vehicle.Status is VehicleStatus.Inactive or VehicleStatus.UnderMaintenance or VehicleStatus.Suspended)
+            {
+                return Result<DriverVehicleAssignmentDto>.Failure(
+                    $"Cannot assign driver to vehicle '{vehicle.RegistrationNumber}' because the vehicle status is '{vehicle.Status}'. Reactivate the vehicle before assigning.");
+            }
+
+            var (enforcementMode, complianceWarnings) = await EvaluateComplianceAndServiceGuardrailsAsync(
+                vehicle, driver, dto.StartDate, dto.EndDate, dto.ShiftType);
+
+            if (string.Equals(enforcementMode, "Block", StringComparison.OrdinalIgnoreCase) && complianceWarnings.Count > 0)
+            {
+                return Result<DriverVehicleAssignmentDto>.Failure(
+                    $"Assignment blocked by compliance policy: {string.Join(" | ", complianceWarnings)}");
             }
 
             // 1. Enforce Driver Invariant: Driver cannot be assigned to another vehicle simultaneously
@@ -134,6 +150,17 @@ public class DriverAssignmentService(FleetLedgerDbContext dbContext, IAuditServi
                 newValue: $"Driver: {driver.FullName} ({driver.Id}) -> Vehicle: {vehicle.RegistrationNumber} ({vehicle.Id}), Shift: {assignment.ShiftType}",
                 description: $"Assigned {driver.FullName} to {vehicle.RegistrationNumber} from {dto.StartDate:yyyy-MM-dd} (Target: {assignment.DailyTarget:N2}, Shift: {assignment.ShiftType})");
 
+            if (complianceWarnings.Count > 0)
+            {
+                await _auditService.LogAsync(
+                    action: "AssignmentComplianceWarning",
+                    entity: "DriverVehicleAssignment",
+                    entityId: assignment.Id.ToString(),
+                    oldValue: null,
+                    newValue: string.Join(" | ", complianceWarnings),
+                    description: $"Compliance/service warnings raised during assignment of {driver.FullName} to {vehicle.RegistrationNumber} (Mode: {enforcementMode}).");
+            }
+
             if (transaction != null)
             {
                 await transaction.CommitAsync();
@@ -156,7 +183,10 @@ public class DriverAssignmentService(FleetLedgerDbContext dbContext, IAuditServi
                 assignment.UpdatedAt,
                 assignment.IsCoDriver,
                 assignment.ShiftType
-            ));
+            )
+            {
+                Warnings = complianceWarnings.Count > 0 ? complianceWarnings : null
+            });
         }
         catch (Exception ex)
         {
@@ -536,5 +566,66 @@ public class DriverAssignmentService(FleetLedgerDbContext dbContext, IAuditServi
             DailyTarget: vehicleTarget,
             Explanation: $"Driver '{assignment.Driver.FullName}' was assigned to '{assignment.Vehicle.RegistrationNumber}' on {date:yyyy-MM-dd} (Vehicle Target: {vehicleTarget:N2})."
         );
+    }
+
+    private async Task<(string Mode, List<string> Warnings)> EvaluateComplianceAndServiceGuardrailsAsync(
+        Vehicle vehicle,
+        Driver driver,
+        DateTime startDate,
+        DateTime? endDate,
+        ShiftType shiftType)
+    {
+        var modeSetting = await _dbContext.SystemSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.SettingKey == "ComplianceEnforcementMode");
+        string mode = string.IsNullOrWhiteSpace(modeSetting?.SettingValue) ? "WarnOnly" : modeSetting.SettingValue.Trim();
+
+        var warnings = new List<string>();
+        if (string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase))
+            return (mode, warnings);
+
+        var todayEat = BusinessTime.GetCurrentBusinessDateEat();
+
+        var expiredVehDocs = await _dbContext.VehicleDocuments
+            .AsNoTracking()
+            .Where(d => d.VehicleId == vehicle.Id && d.ExpiryDate.Date < todayEat)
+            .Select(d => new { d.DocumentType, d.ExpiryDate })
+            .ToListAsync();
+        foreach (var doc in expiredVehDocs)
+            warnings.Add($"Vehicle {vehicle.RegistrationNumber} has expired {doc.DocumentType} (expired {doc.ExpiryDate:yyyy-MM-dd}).");
+
+        var expiredDriverDocs = await _dbContext.DriverComplianceRecords
+            .AsNoTracking()
+            .Where(c => c.DriverId == driver.Id && c.ExpiryDate.HasValue && c.ExpiryDate.Value.Date < todayEat)
+            .Select(c => new { c.DocumentType, c.ExpiryDate })
+            .ToListAsync();
+        foreach (var doc in expiredDriverDocs)
+            warnings.Add($"Driver {driver.FullName} has expired {doc.DocumentType} (expired {doc.ExpiryDate:yyyy-MM-dd}).");
+
+        var latestService = await _dbContext.MaintenanceRecords
+            .AsNoTracking()
+            .Where(m => m.VehicleId == vehicle.Id && m.NextServiceMileage.HasValue && m.Status != MaintenanceStatus.Cancelled)
+            .OrderByDescending(m => m.ServiceDate)
+            .FirstOrDefaultAsync();
+        decimal currentKm = Math.Max(vehicle.CurrentMileage, vehicle.CurrentOdometerKm);
+        if (latestService?.NextServiceMileage.HasValue == true && currentKm >= latestService.NextServiceMileage.Value)
+            warnings.Add($"Vehicle {vehicle.RegistrationNumber} is overdue for service ({currentKm:N0} km >= {latestService.NextServiceMileage.Value:N0} km).");
+
+        if (shiftType != ShiftType.FullDay)
+        {
+            var overlappingSameShift = await _dbContext.DriverVehicleAssignments
+                .AsNoTracking()
+                .Where(a => a.VehicleId == vehicle.Id
+                         && a.DriverId != driver.Id
+                         && a.Status == AssignmentStatus.Active
+                         && a.ShiftType == shiftType
+                         && a.StartDate <= (endDate ?? DateTime.MaxValue)
+                         && (!a.EndDate.HasValue || a.EndDate.Value >= startDate.Date))
+                .AnyAsync();
+            if (overlappingSameShift)
+                warnings.Add($"Vehicle {vehicle.RegistrationNumber} already has another driver assigned to the {shiftType} shift window.");
+        }
+
+        return (mode, warnings);
     }
 }

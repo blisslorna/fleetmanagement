@@ -11,3 +11,4 @@ public record OwnerDto(int Id, string Username, string FullName, string? Email, 
 public record ForgotPasswordDto(string Email);
 public record VerifyCodeDto(string Email, string Code);
 public record ResetPasswordDto(string Email, string Code, string NewPassword);
+public record UnlockSessionDto(string Username, string Password, bool RememberMe = false);

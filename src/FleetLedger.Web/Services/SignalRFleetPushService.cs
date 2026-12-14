@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Web.Hubs;
 
@@ -22,6 +22,12 @@ public class SignalRFleetPushService : IFleetPushService
 
     public Task PushBankReconUpdateAsync()
         => _hub.Clients.Group("BankRecon").SendAsync("bankReconUpdated");
+
+    public Task PushMaintenanceUpdateAsync()
+        => _hub.Clients.Group("Maintenance").SendAsync("maintenanceUpdated");
+
+    public Task PushExpenseUpdateAsync()
+        => _hub.Clients.Group("Expenses").SendAsync("expensesUpdated");
 
     public Task PushNotificationBadgeAsync(int count)
         => _hub.Clients.Group("AllUsers").SendAsync("notificationBadge", count);

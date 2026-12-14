@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using FleetLedger.Domain.Enums;
 
 namespace FleetLedger.Application.DTOs;
@@ -56,7 +57,10 @@ public record DriverVehicleAssignmentDto(
     DateTime? UpdatedAt = null,
     bool IsCoDriver = false,
     ShiftType ShiftType = ShiftType.FullDay
-);
+)
+{
+    public IReadOnlyList<string>? Warnings { get; init; }
+}
 
 public record AssignmentResolutionDto(
     bool Found,

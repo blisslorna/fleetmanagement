@@ -182,12 +182,15 @@ public class AccountController(
         if (HttpContext?.RequestServices?.GetService(typeof(IAuthenticationService)) == null)
             return;
 
+        if (string.IsNullOrWhiteSpace(user.Role))
+            return;
+
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, user.Username),
             new(ClaimTypes.Name, user.Username),
             new("FullName", user.FullName),
-            new(ClaimTypes.Role, string.IsNullOrEmpty(user.Role) ? "Owner" : user.Role)
+            new(ClaimTypes.Role, user.Role)
         };
         if (!string.IsNullOrEmpty(user.Email))
         {
@@ -228,7 +231,7 @@ public class AccountController(
             username = user.Username,
             email = user.Email ?? string.Empty,
             phoneNumber = user.PhoneNumber ?? string.Empty,
-            roleName = string.IsNullOrWhiteSpace(user.Role) ? "Owner" : user.Role,
+            roleName = user.Role ?? string.Empty,
             lastLoginAtUtc = user.LastLoginAt,
             initials = ComputeInitials(user.FullName, user.Username)
         };

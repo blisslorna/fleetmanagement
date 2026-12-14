@@ -17,10 +17,11 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
 
     public async Task<DashboardSummaryDto> GetDashboardSummaryAsync(DateTime? startDate = null, DateTime? endDate = null)
     {
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
 
-        // Fetch today's remittances first and sync vehicle operational status with today's active downtime
+        // Strictly read-only (.AsNoTracking): never mutate DailyRemittance or Vehicle rows during a GET read
         var todayRemittances = await _dbContext.DailyRemittances
+            .AsNoTracking()
             .Include(dr => dr.Vehicle)
             .Include(dr => dr.Allocations)
             .Include(dr => dr.Adjustments)
@@ -28,41 +29,21 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
             .Where(dr => dr.RemittanceDate == today)
             .ToListAsync();
 
-        bool healedToday = false;
-        foreach (var r in todayRemittances)
-        {
-            bool allShiftsGrounded = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => (s.ScheduleStatus == ScheduleStatus.Cancelled || s.ScheduleStatus == ScheduleStatus.VehicleOffRoad) && !string.IsNullOrEmpty(s.OccurrenceReason));
-            bool allShiftsGroundedOrOff = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => s.IsDayOff || ((s.ScheduleStatus == ScheduleStatus.Cancelled || s.ScheduleStatus == ScheduleStatus.VehicleOffRoad) && !string.IsNullOrEmpty(s.OccurrenceReason)));
-            if (allShiftsGroundedOrOff && (r.Status != DailyRemittanceStatus.Exempted || r.ExpectedAmount != 0m))
-            {
-                r.Status = DailyRemittanceStatus.Exempted;
-                r.ExpectedAmount = 0m;
-                healedToday = true;
-            }
+        int totalMatatus = await _dbContext.Vehicles.AsNoTracking().CountAsync(v => v.Status != VehicleStatus.Sold && v.Status != VehicleStatus.Decommissioned);
+        int activeDrivers = await _dbContext.Drivers.AsNoTracking().CountAsync(d => d.Status == DriverStatus.Active);
 
-            if (allShiftsGrounded && r.Vehicle != null && r.Vehicle.Status == VehicleStatus.Active)
-            {
-                string occReason = r.DriverShifts.FirstOrDefault()?.OccurrenceReason ?? "";
-                r.Vehicle.Status = occReason.Contains("Impound", StringComparison.OrdinalIgnoreCase)
-                    ? VehicleStatus.Suspended
-                    : VehicleStatus.UnderMaintenance;
-                healedToday = true;
-            }
-        }
-        if (healedToday)
-        {
-            await _dbContext.SaveChangesAsync();
-        }
-
-        int totalMatatus = await _dbContext.Vehicles.CountAsync(v => v.Status != VehicleStatus.Sold && v.Status != VehicleStatus.Decommissioned);
-        int activeDrivers = await _dbContext.Drivers.CountAsync(d => d.Status == DriverStatus.Active);
-
-        decimal todayExpected = todayRemittances.Where(r => r.Status != DailyRemittanceStatus.Exempted && r.Status != DailyRemittanceStatus.PendingHolidayDecision && !r.IsHolidayDecisionPending).Sum(r => r.GetEffectiveTarget());
+        decimal todayExpected = todayRemittances
+            .Where(r => r.Status != DailyRemittanceStatus.Exempted
+                     && r.Status != DailyRemittanceStatus.PendingHolidayDecision
+                     && !r.IsHolidayDecisionPending
+                     && !(r.DriverShifts.Count > 0 && r.DriverShifts.All(s => s.IsDayOff || ((s.ScheduleStatus == ScheduleStatus.Cancelled || s.ScheduleStatus == ScheduleStatus.VehicleOffRoad) && !string.IsNullOrEmpty(s.OccurrenceReason)))))
+            .Sum(r => r.GetEffectiveTarget());
         decimal todayReceived = todayRemittances.Sum(r => r.GetAuthoritativeAllocatedAmount());
         decimal todayOutstanding = todayRemittances.Sum(r => r.GetAuthoritativeBalance());
 
         // Invariant: Active expenses only
         decimal todayExpenses = await _dbContext.Expenses
+            .AsNoTracking()
             .Where(e => e.Status == ExpenseStatus.Active && e.ExpenseDate == today)
             .SumAsync(e => e.Amount);
 

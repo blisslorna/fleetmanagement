@@ -11,6 +11,7 @@ using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Entities;
 using FleetLedger.Domain.Enums;
 using FleetLedger.Infrastructure.Data;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
@@ -32,6 +33,7 @@ public class ReversalsController(
     /// Evaluates a prospective reversal and projects the financial impact without committing changes.
     /// </summary>
     [HttpPost("preview")]
+    [RequirePermission("financial.view", "financial.void_expense", "financial.reverse_allocation")]
     public async Task<IActionResult> Preview([FromBody] ReversalPreviewRequestDto request)
     {
         if (request == null)
@@ -286,6 +288,7 @@ public class ReversalsController(
     /// Retrieves immutable reversal ledger history for audit and transparency.
     /// </summary>
     [HttpGet("history")]
+    [RequirePermission("financial.view", "financial.void_expense", "financial.reverse_allocation")]
     public async Task<IActionResult> GetHistory(
         [FromQuery] ReversalEntityType? entityType = null,
         [FromQuery] int? entityId = null)

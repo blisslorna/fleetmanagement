@@ -207,6 +207,10 @@ public class ExpenseService(
         if (expense.Status == ExpenseStatus.Voided)
             return Result<ExpenseDto>.Failure("Cannot edit a voided expense. Voided expenses are permanently locked.");
 
+        var expPeriodDate = BusinessTime.ToBusinessDateEat(expense.ExpenseDate);
+        if (await IsDateInClosedPeriodAsync(expPeriodDate))
+            return Result<ExpenseDto>.Failure($"Cannot edit expense dated {expPeriodDate:yyyy-MM-dd} because its accounting period is closed.");
+
         if (dto.Amount <= 0m)
             return Result<ExpenseDto>.Failure("Expense amount must be greater than zero.");
 
@@ -248,6 +252,10 @@ public class ExpenseService(
 
         if (expense.Status == ExpenseStatus.Voided)
             return Result.Success(); // already voided
+
+        var expPeriodDate = BusinessTime.ToBusinessDateEat(expense.ExpenseDate);
+        if (await IsDateInClosedPeriodAsync(expPeriodDate))
+            return Result.Failure($"Cannot void expense dated {expPeriodDate:yyyy-MM-dd} because its accounting period is closed.");
 
         var isRelational = _dbContext.Database.IsRelational();
         var manageTx = isRelational && _dbContext.Database.CurrentTransaction == null;
@@ -404,6 +412,7 @@ public class ExpenseService(
         }
 
         var refSuffix = string.IsNullOrWhiteSpace(dto.Reference) ? "" : $" ({dto.Reference.Trim()})";
+        expense.PaymentMethod = dto.PaymentMethod.Trim();
         expense.Notes = string.IsNullOrWhiteSpace(expense.Notes)
             ? $"[Credit Settled via {dto.PaymentMethod.Trim()}{refSuffix} on {dto.PaymentDate:yyyy-MM-dd}]"
             : $"{expense.Notes} [Credit Settled via {dto.PaymentMethod.Trim()}{refSuffix} on {dto.PaymentDate:yyyy-MM-dd}]";
@@ -721,5 +730,15 @@ public class ExpenseService(
             FleetGeneralExpenses: fleetGeneralTotal,
             CategoryBreakdown: breakdown
         );
+    }
+
+    private async Task<bool> IsDateInClosedPeriodAsync(DateTime date)
+    {
+        var day = date.Date;
+        return await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed
+                        && p.StartDate <= day
+                        && p.EndDate >= day);
     }
 }

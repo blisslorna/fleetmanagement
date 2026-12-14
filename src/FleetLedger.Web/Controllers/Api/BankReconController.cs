@@ -2,12 +2,16 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Entities;
@@ -24,11 +28,28 @@ namespace FleetLedger.Web.Controllers.Api;
 public class BankReconController(
     IBankReconciliationService reconService,
     FleetLedgerDbContext dbContext,
-    IConfiguration configuration) : ControllerBase
+    IConfiguration configuration,
+    IWebHostEnvironment? environment = null,
+    IFleetPushService? pushService = null) : ControllerBase
 {
     private readonly IBankReconciliationService _reconService = reconService;
     private readonly FleetLedgerDbContext _dbContext = dbContext;
     private readonly IConfiguration _configuration = configuration;
+    private readonly IWebHostEnvironment? _environment = environment;
+    private readonly IFleetPushService? _pushService = pushService;
+
+    private async Task NotifyBankReconChangedAsync()
+    {
+        if (_pushService == null) return;
+        try
+        {
+            await _pushService.PushBankReconUpdateAsync();
+            await _pushService.PushRemittanceUpdateAsync();
+            await _pushService.PushDashboardUpdateAsync();
+        }
+        catch { /* Best-effort realtime push */ }
+    }
+    private static readonly JsonSerializerOptions WebhookJsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     [HttpGet("transactions")]
     public async Task<IActionResult> GetTransactions(
@@ -135,6 +156,7 @@ public class BankReconController(
         try
         {
             var txId = await _reconService.RecordManualReceiptAsync(dto);
+            await NotifyBankReconChangedAsync();
             return Ok(new { success = true, bankTransactionId = txId });
         }
         catch (System.Exception ex)
@@ -145,21 +167,41 @@ public class BankReconController(
 
     [HttpPost("webhook")]
     [AllowAnonymous]
-    public async Task<IActionResult> BankWebhook([FromBody] IncomingBankPaymentRequest request)
+    public async Task<IActionResult> BankWebhook()
     {
         var sw = Stopwatch.StartNew();
-        string rawPayload = JsonSerializer.Serialize(request);
+        string rawPayload = await ReadRawBodyAsync();
+        string? remoteIp = HttpContext?.Connection?.RemoteIpAddress?.ToString();
+
+        if (!IsWebhookAuthorized(rawPayload, out string? authError))
+        {
+            sw.Stop();
+            await LogWebhookAuditAsync("Bank", "/api/bank-recon/webhook", "Payment", null, 401, "Failed", rawPayload, authError, sw.ElapsedMilliseconds, remoteIp);
+            return Unauthorized(new { success = false, message = authError });
+        }
+
+        IncomingBankPaymentRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<IncomingBankPaymentRequest>(rawPayload, WebhookJsonOptions);
+        }
+        catch (JsonException jex)
+        {
+            sw.Stop();
+            await LogWebhookAuditAsync("Bank", "/api/bank-recon/webhook", "Payment", null, 400, "Failed", rawPayload, $"Malformed JSON payload: {jex.Message}", sw.ElapsedMilliseconds, remoteIp);
+            return BadRequest(new { success = false, message = "Malformed JSON payload." });
+        }
+
+        if (request == null)
+        {
+            sw.Stop();
+            await LogWebhookAuditAsync("Bank", "/api/bank-recon/webhook", "Payment", null, 400, "Failed", rawPayload, "Empty webhook payload.", sw.ElapsedMilliseconds, remoteIp);
+            return BadRequest(new { success = false, message = "Empty webhook payload." });
+        }
+
         string channel = !string.IsNullOrWhiteSpace(request.SourceChannel)
             ? request.SourceChannel.Trim()
             : (!string.IsNullOrWhiteSpace(request.BankName) ? request.BankName.Trim() : "Bank");
-        string? remoteIp = HttpContext?.Connection?.RemoteIpAddress?.ToString();
-
-        if (!IsWebhookAuthorized(out string? authError))
-        {
-            sw.Stop();
-            await LogWebhookAuditAsync(channel, "/api/bank-recon/webhook", "Payment", request.Reference, 401, "Failed", rawPayload, authError, sw.ElapsedMilliseconds, remoteIp);
-            return Unauthorized(new { success = false, message = authError });
-        }
 
         try
         {
@@ -169,6 +211,7 @@ public class BankReconController(
                 ? "DuplicateIgnored"
                 : "Created";
             await LogWebhookAuditAsync(channel, "/api/bank-recon/webhook", "Payment", request.Reference, 200, outcome, rawPayload, null, sw.ElapsedMilliseconds, remoteIp);
+            if (outcome == "Created") await NotifyBankReconChangedAsync();
             return Ok(result);
         }
         catch (System.Exception ex)
@@ -181,19 +224,39 @@ public class BankReconController(
 
     [HttpPost("webhook/reversal")]
     [AllowAnonymous]
-    public async Task<IActionResult> WebhookReversal([FromBody] WebhookReversalRequestDto request)
+    public async Task<IActionResult> WebhookReversal()
     {
         var sw = Stopwatch.StartNew();
-        string rawPayload = request.RawPayload ?? JsonSerializer.Serialize(request);
-        string channel = string.IsNullOrWhiteSpace(request.SourceChannel) ? "Bank" : request.SourceChannel.Trim();
+        string rawPayload = await ReadRawBodyAsync();
         string? remoteIp = HttpContext?.Connection?.RemoteIpAddress?.ToString();
 
-        if (!IsWebhookAuthorized(out string? authError))
+        if (!IsWebhookAuthorized(rawPayload, out string? authError))
         {
             sw.Stop();
-            await LogWebhookAuditAsync(channel, "/api/bank-recon/webhook/reversal", "Reversal", request.ExternalTransactionId, 401, "Failed", rawPayload, authError, sw.ElapsedMilliseconds, remoteIp);
+            await LogWebhookAuditAsync("Bank", "/api/bank-recon/webhook/reversal", "Reversal", null, 401, "Failed", rawPayload, authError, sw.ElapsedMilliseconds, remoteIp);
             return Unauthorized(new { success = false, message = authError });
         }
+
+        WebhookReversalRequestDto? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<WebhookReversalRequestDto>(rawPayload, WebhookJsonOptions);
+        }
+        catch (JsonException jex)
+        {
+            sw.Stop();
+            await LogWebhookAuditAsync("Bank", "/api/bank-recon/webhook/reversal", "Reversal", null, 400, "Failed", rawPayload, $"Malformed JSON payload: {jex.Message}", sw.ElapsedMilliseconds, remoteIp);
+            return BadRequest(new { success = false, message = "Malformed JSON payload." });
+        }
+
+        if (request == null)
+        {
+            sw.Stop();
+            await LogWebhookAuditAsync("Bank", "/api/bank-recon/webhook/reversal", "Reversal", null, 400, "Failed", rawPayload, "Empty reversal webhook payload.", sw.ElapsedMilliseconds, remoteIp);
+            return BadRequest(new { success = false, message = "Empty reversal webhook payload." });
+        }
+
+        string channel = string.IsNullOrWhiteSpace(request.SourceChannel) ? "Bank" : request.SourceChannel.Trim();
 
         try
         {
@@ -201,6 +264,7 @@ public class BankReconController(
             sw.Stop();
             int statusCode = result.Success ? 200 : 404;
             await LogWebhookAuditAsync(channel, "/api/bank-recon/webhook/reversal", "Reversal", request.ExternalTransactionId, statusCode, result.Outcome, rawPayload, result.Success ? null : result.Message, sw.ElapsedMilliseconds, remoteIp);
+            if (result.Success) await NotifyBankReconChangedAsync();
             return result.Success ? Ok(result) : NotFound(result);
         }
         catch (System.Exception ex)
@@ -211,20 +275,21 @@ public class BankReconController(
         }
     }
 
-    private bool IsWebhookAuthorized(out string? error)
+    private async Task<string> ReadRawBodyAsync()
+    {
+        if (Request?.Body == null)
+            return string.Empty;
+
+        if (Request.Body.CanSeek)
+            Request.Body.Position = 0;
+
+        using var reader = new StreamReader(Request.Body, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        return await reader.ReadToEndAsync();
+    }
+
+    private bool IsWebhookAuthorized(string rawPayload, out string? error)
     {
         error = null;
-        var expectedSecret = _configuration["WebhookSettings:SharedSecret"];
-        if (!string.IsNullOrWhiteSpace(expectedSecret))
-        {
-            var provided = Request?.Headers["X-Webhook-Secret"].FirstOrDefault()
-                ?? Request?.Headers["X-Signature"].FirstOrDefault();
-            if (!string.Equals(provided, expectedSecret, StringComparison.Ordinal))
-            {
-                error = "Invalid or missing webhook secret.";
-                return false;
-            }
-        }
 
         var allowedIps = _configuration["WebhookSettings:AllowedIps"];
         if (!string.IsNullOrWhiteSpace(allowedIps))
@@ -236,6 +301,81 @@ public class BankReconController(
                 error = $"Webhook IP '{remoteIp}' is not allowlisted.";
                 return false;
             }
+        }
+
+        var expectedSecret = _configuration["WebhookSettings:SharedSecret"];
+        if (string.IsNullOrWhiteSpace(expectedSecret))
+        {
+            bool allowDevUnsigned = _environment?.IsDevelopment() == true &&
+                bool.TryParse(_configuration["WebhookSettings:AllowUnsignedInDevelopment"], out bool flag) && flag;
+            if (allowDevUnsigned)
+                return true;
+
+            error = "Webhook shared secret is not configured.";
+            return false;
+        }
+
+        var providedSig = Request?.Headers["X-Webhook-Signature"].FirstOrDefault()
+            ?? Request?.Headers["X-Signature"].FirstOrDefault();
+
+        if (string.IsNullOrWhiteSpace(providedSig))
+        {
+            error = "Missing webhook HMAC signature header.";
+            return false;
+        }
+
+        string signaturePayload = rawPayload ?? string.Empty;
+        var timestampHeader = Request?.Headers["X-Webhook-Timestamp"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(timestampHeader))
+        {
+            if (!long.TryParse(timestampHeader, out long unixSeconds))
+            {
+                error = "Invalid webhook timestamp header.";
+                return false;
+            }
+
+            var drift = Math.Abs((DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(unixSeconds)).TotalSeconds);
+            if (drift > 300)
+            {
+                error = "Webhook timestamp outside allowed skew window.";
+                return false;
+            }
+
+            signaturePayload = $"{timestampHeader}.{signaturePayload}";
+        }
+
+        string cleanSig = providedSig.Trim();
+        if (cleanSig.StartsWith("sha256=", StringComparison.OrdinalIgnoreCase))
+        {
+            cleanSig = cleanSig["sha256=".Length..];
+        }
+
+        byte[] keyBytes = Encoding.UTF8.GetBytes(expectedSecret);
+        byte[] payloadBytes = Encoding.UTF8.GetBytes(signaturePayload);
+        byte[] expectedMac = HMACSHA256.HashData(keyBytes, payloadBytes);
+
+        byte[]? providedMac = null;
+        if (cleanSig.Length == 64 && cleanSig.All(Uri.IsHexDigit))
+        {
+            providedMac = Convert.FromHexString(cleanSig);
+        }
+        else
+        {
+            try
+            {
+                providedMac = Convert.FromBase64String(cleanSig);
+            }
+            catch (FormatException)
+            {
+                providedMac = null;
+            }
+        }
+
+        if (providedMac == null || providedMac.Length != expectedMac.Length ||
+            !CryptographicOperations.FixedTimeEquals(providedMac, expectedMac))
+        {
+            error = "Invalid webhook HMAC-SHA256 signature.";
+            return false;
         }
 
         return true;

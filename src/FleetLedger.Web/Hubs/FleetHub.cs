@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 
 namespace FleetLedger.Web.Hubs;
@@ -21,7 +21,7 @@ public class FleetHub : Hub
     /// <summary>Called by clients to subscribe to a specific data group for targeted push.</summary>
     public async Task Subscribe(string groupName)
     {
-        var allowed = new[] { "Dashboard", "Remittances", "BankRecon", "Notifications" };
+        var allowed = new[] { "Dashboard", "Remittances", "BankRecon", "Maintenance", "Expenses", "Notifications" };
         if (allowed.Contains(groupName))
             await Groups.AddToGroupAsync(Context.ConnectionId, groupName);
     }

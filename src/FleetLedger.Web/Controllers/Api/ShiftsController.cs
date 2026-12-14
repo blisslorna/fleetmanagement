@@ -309,6 +309,8 @@ public class ShiftsController(
     public async Task<IActionResult> CreateShift([FromBody] CreateOrUpdateShiftDto dto)
     {
         var targetDate = dto.OperatingDate.Date;
+        if (await IsDateInClosedPeriodAsync(targetDate))
+            return Conflict(new { message = $"Cannot schedule shift on {targetDate:yyyy-MM-dd} because its accounting period is closed." });
 
         // Validation
         var vehicle = await _dbContext.Vehicles.FindAsync(dto.VehicleId);
@@ -323,6 +325,12 @@ public class ShiftsController(
         if (driver.Status != DriverStatus.Active)
         {
             return BadRequest(new { message = $"Cannot schedule driver with status '{driver.Status}'. Only Active drivers can be scheduled." });
+        }
+
+        var (complianceMode, complianceWarnings) = await EvaluateShiftComplianceGuardrailsAsync(vehicle, driver);
+        if (string.Equals(complianceMode, "Block", StringComparison.OrdinalIgnoreCase) && complianceWarnings.Count > 0)
+        {
+            return BadRequest(new { message = $"Shift blocked by compliance policy: {string.Join(" | ", complianceWarnings)}", warnings = complianceWarnings });
         }
 
         // Check for conflicting active shifts for this driver on the same date (on OTHER vehicles)
@@ -416,7 +424,11 @@ public class ShiftsController(
             if (remittance.Status == DailyRemittanceStatus.Exempted)
                 remittance.Status = DailyRemittanceStatus.Pending;
 
-            remittance.ExpectedAmount = activeWorkingShifts.Sum(s => s.IndicativeTarget > 0m ? s.IndicativeTarget : baseVehicleTarget);
+            decimal anchoredTarget = remittance.ExpectedAmount > 0m && remittance.ExpectedAmount < baseVehicleTarget
+                ? remittance.ExpectedAmount
+                : baseVehicleTarget;
+            remittance.ExpectedAmount = anchoredTarget;
+            DailyRemittanceService.DistributeTargetAcrossWorkingShifts(remittance.DriverShifts, anchoredTarget);
             remittance.RecalculateStatus();
         }
 
@@ -431,7 +443,7 @@ public class ShiftsController(
             description: $"Created shift for {driver.FullName} on {vehicle.RegistrationNumber}. Notes: {dto.Notes ?? "None"}. Reason: {dto.Reason ?? "Initial assignment"}"
         );
 
-        return Ok(new { success = true, shiftId = shift.Id });
+        return Ok(new { success = true, shiftId = shift.Id, warnings = complianceWarnings });
     }
 
     [HttpPut("{id}")]
@@ -445,6 +457,9 @@ public class ShiftsController(
             .FirstOrDefaultAsync(s => s.Id == id);
 
         if (shift == null) return NotFound(new { message = "Shift not found." });
+
+        if (shift.DailyRemittance != null && await IsDateInClosedPeriodAsync(shift.DailyRemittance.RemittanceDate))
+            return Conflict(new { message = $"Cannot update shift on {shift.DailyRemittance.RemittanceDate:yyyy-MM-dd} because its accounting period is closed." });
 
         var oldSummary = $"Driver: {shift.Driver?.FullName}, Shift: {shift.ShiftType}, Times: {shift.StartTime}-{shift.EndTime}, Status: {shift.ScheduleStatus}, DayOff: {shift.IsDayOff}";
 
@@ -485,7 +500,11 @@ public class ShiftsController(
                 {
                     shift.DailyRemittance.Status = DailyRemittanceStatus.Pending;
                 }
-                shift.DailyRemittance.ExpectedAmount = activeWorkingShifts.Sum(s => s.IndicativeTarget > 0m ? s.IndicativeTarget : baseVehicleTarget);
+                decimal anchoredTarget = shift.DailyRemittance.ExpectedAmount > 0m && shift.DailyRemittance.ExpectedAmount < baseVehicleTarget
+                    ? shift.DailyRemittance.ExpectedAmount
+                    : baseVehicleTarget;
+                shift.DailyRemittance.ExpectedAmount = anchoredTarget;
+                DailyRemittanceService.DistributeTargetAcrossWorkingShifts(otherShifts.Append(shift).ToList(), anchoredTarget);
                 shift.DailyRemittance.RecalculateStatus();
             }
         }
@@ -517,6 +536,9 @@ public class ShiftsController(
             .FirstOrDefaultAsync(s => s.Id == id);
 
         if (shift == null) return NotFound(new { message = "Shift not found." });
+
+        if (shift.DailyRemittance != null && await IsDateInClosedPeriodAsync(shift.DailyRemittance.RemittanceDate))
+            return Conflict(new { message = $"Cannot mark day off on {shift.DailyRemittance.RemittanceDate:yyyy-MM-dd} because its accounting period is closed." });
 
         shift.IsDayOff = true;
         shift.ScheduleStatus = ScheduleStatus.DayOff;
@@ -571,6 +593,9 @@ public class ShiftsController(
 
         if (shift == null) return NotFound(new { message = "Shift not found." });
 
+        if (shift.DailyRemittance != null && await IsDateInClosedPeriodAsync(shift.DailyRemittance.RemittanceDate))
+            return Conflict(new { message = $"Cannot cancel shift on {shift.DailyRemittance.RemittanceDate:yyyy-MM-dd} because its accounting period is closed." });
+
         // Non-destructive cancellation: mark as Cancelled
         shift.ScheduleStatus = ScheduleStatus.Cancelled;
         if (!string.IsNullOrWhiteSpace(req?.Reason))
@@ -597,6 +622,8 @@ public class ShiftsController(
     public async Task<IActionResult> ValidateShift([FromBody] CreateOrUpdateShiftDto dto)
     {
         var targetDate = dto.OperatingDate.Date;
+        if (await IsDateInClosedPeriodAsync(targetDate))
+            return Conflict(new { message = $"Cannot schedule shift on {targetDate:yyyy-MM-dd} because its accounting period is closed." });
         var driver = await _dbContext.Drivers.FindAsync(dto.DriverId);
         if (driver == null) return BadRequest(new { message = "Driver not found." });
 
@@ -697,7 +724,7 @@ public class ShiftsController(
 
         // Ensure daily remittances & driver shifts are materialized for any past/current dates in the target month
         // where the driver had an active assignment, so non-rest days never show "No Shift" due to unvisited dates.
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         var backfillEnd = monthEndDate < today ? monthEndDate : today;
         if (monthStartDate <= backfillEnd && driver.Assignments.Count > 0)
         {
@@ -866,6 +893,10 @@ public class ShiftsController(
             .CountAsync(s => s.DriverId == driverId && !string.IsNullOrEmpty(s.OccurrenceReason));
 
         var holidays = await _dbContext.PublicHolidays.AsNoTracking().ToListAsync();
+        var holidayDecisions = await _dbContext.PublicHolidayOccurrenceDecisions
+            .AsNoTracking()
+            .ToDictionaryAsync(d => d.HolidayDate);
+
         var historyItems = rawShifts.Select(s =>
         {
             var r = s.DailyRemittance;
@@ -874,9 +905,29 @@ public class ShiftsController(
             bool isOffRoad = !string.IsNullOrEmpty(s.OccurrenceReason);
             var hMatch = r != null ? MatchHoliday(holidays, r.RemittanceDate) : null;
             bool isHol = hMatch != null;
-            decimal shiftTargetAmount = isHol ? 0m : ((!s.IsDayOff && s.IndicativeTarget > 0m)
-                ? s.IndicativeTarget
-                : (r?.ExpectedAmount ?? 0m));
+            decimal shiftTargetAmount;
+            if (isHol && r != null)
+            {
+                var hDateOnly = DateOnly.FromDateTime(r.RemittanceDate.Date);
+                if (holidayDecisions.TryGetValue(hDateOnly, out var hDec))
+                {
+                    shiftTargetAmount = hDec.DecisionStatus is HolidayDecisionStatus.Exempted or HolidayDecisionStatus.Pending
+                        ? 0m
+                        : ((!s.IsDayOff && s.IndicativeTarget > 0m) ? s.IndicativeTarget : r.ExpectedAmount);
+                }
+                else
+                {
+                    shiftTargetAmount = r.Status is DailyRemittanceStatus.Exempted or DailyRemittanceStatus.PendingHolidayDecision
+                        ? 0m
+                        : ((!s.IsDayOff && s.IndicativeTarget > 0m) ? s.IndicativeTarget : r.ExpectedAmount);
+                }
+            }
+            else
+            {
+                shiftTargetAmount = (!s.IsDayOff && s.IndicativeTarget > 0m)
+                    ? s.IndicativeTarget
+                    : (r?.ExpectedAmount ?? 0m);
+            }
             return new DriverShiftHistoryItemDto(
                 ShiftId: s.Id,
                 Date: r?.RemittanceDate ?? DateTime.MinValue,
@@ -961,7 +1012,18 @@ public class ShiftsController(
             bool isCalHol = hCalMatch != null;
             if (isCalHol)
             {
-                expectedRemittance = 0m;
+                var calDateOnly = DateOnly.FromDateTime(dateVal.Date);
+                if (holidayDecisions.TryGetValue(calDateOnly, out var calDec))
+                {
+                    if (calDec.DecisionStatus is HolidayDecisionStatus.Exempted or HolidayDecisionStatus.Pending)
+                        expectedRemittance = 0m;
+                    else if (calDec.DecisionStatus == HolidayDecisionStatus.Reduced && calDec.TargetPercentage.HasValue)
+                        expectedRemittance = Math.Round(expectedRemittance * (Math.Clamp(calDec.TargetPercentage.Value, 0m, 100m) / 100m), 2, MidpointRounding.AwayFromZero);
+                }
+                else if (shiftForDay?.DailyRemittance?.Status is DailyRemittanceStatus.Exempted or DailyRemittanceStatus.PendingHolidayDecision)
+                {
+                    expectedRemittance = 0m;
+                }
             }
 
             calendarDays.Add(new CalendarDayDto(
@@ -1056,6 +1118,9 @@ public class ShiftsController(
         fromDate = fromDate.Date;
         toDate = toDate.Date;
 
+        if (await IsDateInClosedPeriodAsync(fromDate) || await IsDateInClosedPeriodAsync(toDate))
+            return Conflict(new { message = $"Cannot swap day off between {fromDate:yyyy-MM-dd} and {toDate:yyyy-MM-dd} because one or both dates fall in a closed accounting period." });
+
         await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(fromDate, respectVehicleInceptionDate: true);
         await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(toDate, respectVehicleInceptionDate: true);
 
@@ -1136,6 +1201,8 @@ public class ShiftsController(
             return BadRequest(new { message = "Invalid date format." });
         }
         targetDate = targetDate.Date;
+        if (await IsDateInClosedPeriodAsync(targetDate))
+            return Conflict(new { message = $"Cannot grant ad-hoc day off on {targetDate:yyyy-MM-dd} because its accounting period is closed." });
 
         await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(targetDate, respectVehicleInceptionDate: true);
 
@@ -1216,6 +1283,8 @@ public class ShiftsController(
             return BadRequest(new { message = "Invalid date format." });
         }
         targetDate = targetDate.Date;
+        if (await IsDateInClosedPeriodAsync(targetDate))
+            return Conflict(new { message = $"Cannot cancel day off on {targetDate:yyyy-MM-dd} because its accounting period is closed." });
 
         var shifts = await _dbContext.DailyRemittanceDriverShifts
             .Include(s => s.DailyRemittance)
@@ -1257,7 +1326,7 @@ public class ShiftsController(
     [HttpGet("vehicle-occurrences")]
     public async Task<IActionResult> GetVehicleOccurrences([FromQuery] int? vehicleId = null, [FromQuery] string? occurrenceType = null)
     {
-        var today = DateTime.UtcNow.Date;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
 
         var query = _dbContext.DailyRemittances
             .Include(r => r.Vehicle)
@@ -1412,7 +1481,10 @@ public class ShiftsController(
             return BadRequest(new { message = "End date cannot be earlier than start date." });
         }
 
-        var today = DateTime.UtcNow.Date;
+        if (await HasClosedPeriodInRangeAsync(startDate, endDate))
+            return Conflict(new { message = $"Cannot log vehicle occurrence for {startDate:yyyy-MM-dd} to {endDate:yyyy-MM-dd} because it overlaps a closed accounting period." });
+
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         string occurrenceText = $"{dto.OccurrenceType}: {dto.Reason}";
 
         bool isNonRev = string.Equals(vehicle.VehicleType, "Personal / Non-Revenue", StringComparison.OrdinalIgnoreCase);
@@ -1558,7 +1630,13 @@ public class ShiftsController(
             return NotFound(new { message = "Remittance / downtime record not found." });
         }
 
-        var today = DateTime.UtcNow.Date;
+        foreach (var r in remittances)
+        {
+            if (await IsDateInClosedPeriodAsync(r.RemittanceDate))
+                return Conflict(new { message = $"Cannot restore vehicle occurrence for {r.RemittanceDate:yyyy-MM-dd} because its accounting period is closed." });
+        }
+
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         decimal lastRestoredTarget = 0m;
 
         foreach (var rem in remittances)
@@ -1723,6 +1801,10 @@ public class ShiftsController(
         if (string.IsNullOrWhiteSpace(dto.Name))
             return BadRequest(new { message = "Holiday name is required." });
 
+        var targetHolidayDate = ResolveTargetHolidayDate(new PublicHoliday { Date = dto.Date, IsRecurringAnnual = dto.IsRecurringAnnual }).ToDateTime(TimeOnly.MinValue);
+        if (await IsDateInClosedPeriodAsync(targetHolidayDate))
+            return Conflict(new { message = $"Cannot create public holiday on {targetHolidayDate:yyyy-MM-dd} because its accounting period is closed." });
+
         var existing = await _dbContext.PublicHolidays
             .FirstOrDefaultAsync(h => h.Date == dto.Date && h.IsRecurringAnnual == dto.IsRecurringAnnual);
         if (existing != null)
@@ -1763,6 +1845,11 @@ public class ShiftsController(
 
         if (string.IsNullOrWhiteSpace(dto.Name))
             return BadRequest(new { message = "Holiday name is required." });
+
+        var oldHolidayDate = ResolveTargetHolidayDate(holiday).ToDateTime(TimeOnly.MinValue);
+        var newHolidayDate = ResolveTargetHolidayDate(new PublicHoliday { Date = dto.Date, IsRecurringAnnual = dto.IsRecurringAnnual }).ToDateTime(TimeOnly.MinValue);
+        if (await IsDateInClosedPeriodAsync(oldHolidayDate) || await IsDateInClosedPeriodAsync(newHolidayDate))
+            return Conflict(new { message = "Cannot update a public holiday affecting a closed accounting period." });
 
         var duplicate = await _dbContext.PublicHolidays
             .AnyAsync(h => h.Id != id && h.Date == dto.Date && h.IsRecurringAnnual == dto.IsRecurringAnnual);
@@ -1890,12 +1977,74 @@ public class ShiftsController(
     }
 
     [HttpPost("holidays/voluntary-collection")]
-    [RequirePermission("fleet.shifts", "fleet.manage", "remittances.manage")]
+    [RequirePermission("fleet.shifts", "fleet.manage", "financial.remittance")]
     public async Task<IActionResult> RecordVoluntaryHolidayCollection([FromBody] VoluntaryHolidayCollectionDto dto)
     {
         string userId = User.Identity?.Name ?? "Owner";
         var res = await _remittanceService.RecordVoluntaryHolidayCollectionAsync(dto.RemittanceId, dto.Amount, dto.Notes, userId);
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { message = res.ErrorMessage });
+    }
+
+    private async Task<(string Mode, List<string> Warnings)> EvaluateShiftComplianceGuardrailsAsync(Vehicle vehicle, Driver driver)
+    {
+        var modeSetting = await _dbContext.SystemSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.SettingKey == "ComplianceEnforcementMode");
+        string mode = string.IsNullOrWhiteSpace(modeSetting?.SettingValue) ? "WarnOnly" : modeSetting.SettingValue.Trim();
+
+        var warnings = new List<string>();
+        if (string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase))
+            return (mode, warnings);
+
+        var todayEat = BusinessTime.GetCurrentBusinessDateEat();
+
+        var expiredVehDocs = await _dbContext.VehicleDocuments
+            .AsNoTracking()
+            .Where(d => d.VehicleId == vehicle.Id && d.ExpiryDate.Date < todayEat)
+            .Select(d => new { d.DocumentType, d.ExpiryDate })
+            .ToListAsync();
+        foreach (var doc in expiredVehDocs)
+            warnings.Add($"Vehicle {vehicle.RegistrationNumber} has expired {doc.DocumentType} (expired {doc.ExpiryDate:yyyy-MM-dd}).");
+
+        var expiredDriverDocs = await _dbContext.DriverComplianceRecords
+            .AsNoTracking()
+            .Where(c => c.DriverId == driver.Id && c.ExpiryDate.HasValue && c.ExpiryDate.Value.Date < todayEat)
+            .Select(c => new { c.DocumentType, c.ExpiryDate })
+            .ToListAsync();
+        foreach (var doc in expiredDriverDocs)
+            warnings.Add($"Driver {driver.FullName} has expired {doc.DocumentType} (expired {doc.ExpiryDate:yyyy-MM-dd}).");
+
+        var latestService = await _dbContext.MaintenanceRecords
+            .AsNoTracking()
+            .Where(m => m.VehicleId == vehicle.Id && m.NextServiceMileage.HasValue && m.Status != MaintenanceStatus.Cancelled)
+            .OrderByDescending(m => m.ServiceDate)
+            .FirstOrDefaultAsync();
+        decimal currentKm = Math.Max(vehicle.CurrentMileage, vehicle.CurrentOdometerKm);
+        if (latestService?.NextServiceMileage.HasValue == true && currentKm >= latestService.NextServiceMileage.Value)
+            warnings.Add($"Vehicle {vehicle.RegistrationNumber} is overdue for service ({currentKm:N0} km >= {latestService.NextServiceMileage.Value:N0} km).");
+
+        return (mode, warnings);
+    }
+
+    private async Task<bool> IsDateInClosedPeriodAsync(DateTime date)
+    {
+        var day = date.Date;
+        return await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed
+                        && day >= p.StartDate.Date
+                        && day <= p.EndDate.Date);
+    }
+
+    private async Task<bool> HasClosedPeriodInRangeAsync(DateTime startDate, DateTime endDate)
+    {
+        var start = startDate.Date;
+        var end = endDate.Date;
+        return await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed
+                        && p.StartDate.Date <= end
+                        && p.EndDate.Date >= start);
     }
 
     private static DateOnly ResolveTargetHolidayDate(PublicHoliday holiday)
@@ -1949,6 +2098,9 @@ public class ShiftsController(
         int syncedCount = 0;
         foreach (var rem in matchingRemittances)
         {
+            if (await IsDateInClosedPeriodAsync(rem.RemittanceDate))
+                continue;
+
             bool offRoad = rem.Vehicle != null && rem.Vehicle.Status != VehicleStatus.Active;
             if (offRoad) continue;
 
@@ -1981,6 +2133,37 @@ public class ShiftsController(
     {
         var holiday = await _dbContext.PublicHolidays.FindAsync(id);
         if (holiday == null) return NotFound(new { message = "Public holiday not found." });
+
+        var targetDt = ResolveTargetHolidayDate(holiday).ToDateTime(TimeOnly.MinValue);
+        if (await IsDateInClosedPeriodAsync(targetDt))
+            return Conflict(new { message = $"Cannot delete public holiday on {targetDt:yyyy-MM-dd} because its accounting period is closed." });
+
+        var affectedRemittances = await _dbContext.DailyRemittances
+            .Include(r => r.Vehicle)
+            .Include(r => r.DriverShifts)
+            .Where(r => r.RemittanceDate == targetDt
+                     && (r.IsHolidayDecisionPending || r.Status == DailyRemittanceStatus.PendingHolidayDecision ||
+                         (r.Status == DailyRemittanceStatus.Exempted && r.Notes != null && r.Notes.Contains(holiday.Name))))
+            .ToListAsync();
+
+        foreach (var rem in affectedRemittances)
+        {
+            decimal restoredTarget = rem.OriginalTarget > 0m
+                ? rem.OriginalTarget
+                : Math.Max(0m, rem.Vehicle?.ExpectedDailyRemittance ?? 0m);
+            rem.IsHolidayDecisionPending = false;
+            rem.ExpectedAmount = restoredTarget;
+            rem.Status = restoredTarget > 0m ? DailyRemittanceStatus.Pending : DailyRemittanceStatus.FullyPaid;
+            rem.Notes = $"Restored after public holiday '{holiday.Name}' was removed.";
+            DailyRemittanceService.DistributeTargetAcrossWorkingShifts(rem.DriverShifts, restoredTarget);
+            rem.RecalculateStatus();
+        }
+
+        var decisionsToRemove = await _dbContext.PublicHolidayOccurrenceDecisions
+            .Where(d => d.PublicHolidayId == id && d.HolidayDate == DateOnly.FromDateTime(targetDt))
+            .ToListAsync();
+        if (decisionsToRemove.Count > 0)
+            _dbContext.PublicHolidayOccurrenceDecisions.RemoveRange(decisionsToRemove);
 
         _dbContext.PublicHolidays.Remove(holiday);
         await _dbContext.SaveChangesAsync();

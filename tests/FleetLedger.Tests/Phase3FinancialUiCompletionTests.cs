@@ -273,6 +273,7 @@ public class Phase3FinancialUiCompletionTests
             Mileage: 10500,
             Cost: 8000m,
             Garage: "AutoCare",
+            InitialStatus: MaintenanceStatus.InProgress,
             AlsoRecordExpense: true));
 
         Assert.NotNull(created.ExpenseId);
@@ -288,7 +289,7 @@ public class Phase3FinancialUiCompletionTests
             Garage: "AutoCare",
             NextServiceDate: null,
             NextServiceMileage: null,
-            Status: MaintenanceStatus.Scheduled,
+            Status: MaintenanceStatus.InProgress,
             InvoiceNumber: null,
             TechnicianNotes: null,
             Notes: null,

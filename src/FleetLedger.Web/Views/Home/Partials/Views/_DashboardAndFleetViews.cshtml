@@ -1,0 +1,1112 @@
+        <!-- System Users View -->
+        <section id="view-users" class="view-panel" style="display: none;">
+          <div class="view-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
+            <div>
+              <h2 style="margin:0;">System Users</h2>
+              <div style="font-size:0.84rem; color:var(--text-muted); margin-top:3px;">
+                Administration &bull; Provision staff accounts, assign role templates, and enforce credential security
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" onclick="FleetLedger.navigateTo('roles')" data-perm-any="admin.roles_view,admin.roles">🛡️ Role Permissions</button>
+              <button id="btn-add-user" class="btn btn-primary" data-perm-any="admin.users" onclick="showAddUserModal()">+ Add System User</button>
+            </div>
+          </div>
+
+          <!-- Users Summary & Filter Bar -->
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:16px;">
+            <div class="card-section" style="padding:12px 16px; margin:0; border-left:3px solid #3B82F6;">
+              <div style="font-size:0.75rem; color:var(--text-muted);">Total Accounts</div>
+              <div id="users-stat-total" style="font-size:1.35rem; font-weight:700; color:var(--text-primary);">0</div>
+            </div>
+            <div class="card-section" style="padding:12px 16px; margin:0; border-left:3px solid #10B981;">
+              <div style="font-size:0.75rem; color:var(--text-muted);">Owner &amp; Finance</div>
+              <div id="users-stat-privileged" style="font-size:1.35rem; font-weight:700; color:var(--text-primary);">0</div>
+            </div>
+            <div class="card-section" style="padding:12px 16px; margin:0; border-left:3px solid #8B5CF6;">
+              <div style="font-size:0.75rem; color:var(--text-muted);">Operations, Fleet &amp; Audit</div>
+              <div id="users-stat-ops" style="font-size:1.35rem; font-weight:700; color:var(--text-primary);">0</div>
+            </div>
+          </div>
+
+          <div class="card-section" style="padding:12px 16px; margin-bottom:14px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1;">
+              <input type="text" id="users-search-input" class="form-control" placeholder="Search by username, name, email or phone..." oninput="renderUsersTable()" style="max-width:300px; padding:6px 10px; font-size:0.84rem;" />
+              <select id="users-role-filter" class="form-control" onchange="renderUsersTable()" style="max-width:200px; padding:6px 10px; font-size:0.84rem;">
+                <option value="">All Roles</option>
+                <option value="Owner">👑 Owner</option>
+                <option value="FinanceOfficer">💼 Finance Officer</option>
+                <option value="FleetManager">🚗 Fleet Manager</option>
+                <option value="OperationsOfficer">📋 Operations Officer</option>
+                <option value="Auditor">🔍 Auditor</option>
+                <option value="Admin">Admin (Legacy)</option>
+                <option value="Viewer">Viewer (Legacy)</option>
+              </select>
+              <button type="button" class="btn btn-secondary" onclick="document.getElementById('users-search-input').value=''; document.getElementById('users-role-filter').value=''; renderUsersTable();" style="font-size:0.8rem; padding:6px 10px;">Clear</button>
+            </div>
+            <span id="users-showing-count" style="font-size:0.8rem; color:var(--text-muted);">Loading...</span>
+          </div>
+
+          <div class="table-responsive table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Contact</th>
+                  <th>Role &amp; Access</th>
+                  <th>Last Login</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody">
+                <tr><td colspan="5" style="text-align:center; padding:18px; color:var(--text-muted);">Loading system users...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 1. Dashboard View — Unified Single-Table Owner Overview (EAT / UTC+3) -->
+        <section id="view-dashboard" class="view-panel">
+          <!-- Header Bar -->
+          <div class="fl-page-header">
+            <div class="fl-page-header-left">
+              <div class="fl-page-title-row">
+                <h2 class="fl-page-title">Owner Overview</h2>
+                <span id="dash-eat-date" class="fl-date-pill">EAT Today</span>
+              </div>
+              <p class="fl-page-subtitle">Live fleet collections, active readiness, open arrears, and month-to-date net profit.</p>
+            </div>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-perm-any="financial.remittance,financial.reconcile" onclick="FleetLedger.openManualReceiptModal()">+ Record Remittance</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.maintenance,fleet.manage,fleet.shifts" onclick="FleetLedger.openServiceDowntimeModal()">+ Log Service / Downtime</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal()">+ Record Expense</button>
+            </div>
+          </div>
+
+          <!-- 4-Slot Unified Metric Strip -->
+          <div id="dash-summary-strip" class="fl-metric-strip">
+            <div class="fl-metric-cell is-clickable" onclick="FleetLedger.navigateTo('remittances')" title="Open Daily Remittances">
+              <div class="fl-metric-top">
+                <span class="fl-metric-label">Today's Collections</span>
+                <span class="fl-metric-icon fl-icon-emerald">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                </span>
+              </div>
+              <div id="dash-strip-today" class="fl-metric-value">-</div>
+              <div id="dash-strip-today-sub" class="fl-metric-sub">-</div>
+            </div>
+
+            <div id="dash-strip-readiness-col" class="fl-metric-cell">
+              <div class="fl-metric-top">
+                <span class="fl-metric-label">Active Fleet &amp; Drivers</span>
+                <span class="fl-metric-icon fl-icon-sky">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+                </span>
+              </div>
+              <div class="fl-metric-value fl-metric-links">
+                <a href="javascript:void(0)" id="dash-strip-vehicles-link" onclick="FleetLedger.navigateTo('vehicles')" title="Open Fleet → Vehicles">- / - Vehicles</a>
+                <span class="fl-metric-dot">&middot;</span>
+                <a href="javascript:void(0)" id="dash-strip-drivers-link" onclick="FleetLedger.navigateTo('drivers')" title="Open Drivers">- / - Drivers</a>
+              </div>
+              <div id="dash-strip-readiness-sub" class="fl-metric-sub">-</div>
+            </div>
+
+            <div id="dash-strip-arrears-col" class="fl-metric-cell is-clickable" onclick="FleetLedger.filterDashboardArrearsClick()" title="Filter Fleet Table to Shortfall / Pending">
+              <div class="fl-metric-top">
+                <span class="fl-metric-label">Open Remittance Arrears</span>
+                <span class="fl-metric-icon fl-icon-rose">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                </span>
+              </div>
+              <div id="dash-strip-arrears" class="fl-metric-value is-danger">-</div>
+              <div id="dash-strip-arrears-sub" class="fl-metric-sub">Shortfalls only (excludes 1130 loans)</div>
+            </div>
+
+            <div id="dash-strip-profit-col" class="fl-metric-cell is-clickable" onclick="FleetLedger.navigateTo('reports')" title="Open Vehicle Scorecard &amp; P&amp;L">
+              <div class="fl-metric-top">
+                <span class="fl-metric-label">This Month Net Profit</span>
+                <span class="fl-metric-icon fl-icon-violet">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>
+                </span>
+              </div>
+              <div id="dash-strip-profit" class="fl-metric-value">-</div>
+              <div id="dash-strip-profit-sub" class="fl-metric-sub">-</div>
+            </div>
+          </div>
+
+          <!-- Single Unified Fleet Table -->
+          <div id="dash-fleet-board-block" class="card-section fl-board-card">
+            <div class="fl-board-toolbar">
+              <div class="fl-board-toolbar-left">
+                <span class="fl-board-heading">Today's Fleet &amp; Remittance Board</span>
+                <input type="search" id="dash-board-search" class="form-control fl-toolbar-search" placeholder="Filter by vehicle or driver…" oninput="FleetLedger._renderDashboardShiftBoard()">
+              </div>
+              <div id="dash-shift-filter-pills" class="fl-segmented-group">
+                <button type="button" class="btn btn-sm btn-primary" data-shift-filter="all" onclick="FleetLedger.setDashboardShiftFilter('all')">All</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-shift-filter="attention" onclick="FleetLedger.setDashboardShiftFilter('attention')">Shortfall / Pending</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-shift-filter="settled" onclick="FleetLedger.setDashboardShiftFilter('settled')">Settled</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-shift-filter="exempted" onclick="FleetLedger.setDashboardShiftFilter('exempted')">Off-Road / Exempted</button>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards" style="font-variant-numeric:tabular-nums;">
+                <thead>
+                  <tr>
+                    <th>Vehicle &amp; Driver</th>
+                    <th>Today Status</th>
+                    <th class="num" style="text-align:right;">Today (Collected / Target)</th>
+                    <th class="num" id="dash-col-mtd-net" style="text-align:right;">This Month Net</th>
+                    <th class="num" style="text-align:right;">Open Arrears &amp; Loan</th>
+                    <th style="text-align:right; white-space:nowrap;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="dash-shift-board-body">
+                  <tr><td colspan="6" style="text-align:center; padding:28px; color:var(--text-muted);">Loading fleet overview...</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <!-- Single Clean Bottom Summary Strip -->
+            <div id="dash-unified-footer" class="fl-summary-footer">
+              <div id="dash-footer-overhead" class="fl-summary-chip">-</div>
+              <div id="dash-footer-channels" class="fl-summary-chip">-</div>
+              <div id="dash-footer-net-profit" class="fl-summary-total">-</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Vehicles View -->
+        <section id="view-vehicles" class="view-panel" style="display:none;">
+          <div id="vehicles-compliance-alerts-banner" style="display:none; margin-bottom:14px;"></div>
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Fleet Vehicles</h2>
+              <div class="card-actions">
+                <input type="search" id="vehicle-search-filter" name="vehicle_search_term_filter" class="form-control" style="width:210px;" placeholder="Search reg / driver / sacco..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="FleetLedger.filterVehicles()">
+                <select id="vehicle-status-filter" class="form-control" style="width:170px;" onchange="FleetLedger.filterVehicles()">
+                  <option value="">All Statuses</option>
+                  <option value="Active">Active</option>
+                  <option value="UnderMaintenance">Under Maintenance</option>
+                  <option value="Decommissioned">Decommissioned</option>
+                  <option value="Impounded">Impounded</option>
+                  <option value="Sold">Sold</option>
+                </select>
+                <button class="btn btn-primary" data-perm-any="fleet.manage" onclick="FleetLedger.openNewVehicleModal()">+ Add Vehicle</button>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead>
+                  <tr>
+                    <th>Registration</th>
+                    <th>Model / Make</th>
+                    <th>Assigned Driver</th>
+                    <th>Route</th>
+                    <th>SACCO</th>
+                    <th class="num">Daily Target</th>
+                    <th class="num">Today Paid</th>
+                    <th>Status</th>
+                    <th>Compliance</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="vehicles-table-body">
+                  <tr><td colspan="10" style="text-align:center;">Loading fleet vehicles...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Vehicle Details Full Page View -->
+        <section id="view-vehicle-details" class="view-panel" style="display:none;">
+          <div class="card-section" style="padding: 24px;">
+            <!-- Top Navigation & Vehicle Header Bar -->
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 22px; padding-bottom: 18px; border-bottom: 1px solid var(--border-color);">
+              <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-secondary" onclick="FleetLedger.navigateTo('vehicles')" style="display: inline-flex; align-items: center; gap: 8px; font-weight: 600; padding: 8px 16px;">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                  Back to Vehicles
+                </button>
+                <div style="display: flex; align-items: center; gap: 14px;">
+                  <div style="width: 44px; height: 44px; border-radius: 10px; background: rgba(16, 185, 129, 0.12); color: var(--color-primary, #10B981); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+                  </div>
+                  <div>
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                      <h2 id="vd-title-reg" class="card-title" style="font-size: 1.45rem; margin: 0; font-weight: 700; letter-spacing: -0.01em;">Vehicle Details</h2>
+                      <span id="vd-status-badge" class="badge"></span>
+                    </div>
+                    <p id="vd-subtitle" style="font-size: 0.85rem; color: var(--text-muted); margin: 3px 0 0 0;"></p>
+                  </div>
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <button type="button" id="btn-vd-360" class="btn btn-secondary btn-sm" onclick="FleetLedger.openCurrentVehicle360()" title="Vehicle 360° Overview">360° Overview</button>
+                <button type="button" id="btn-vd-mileage" class="btn btn-secondary btn-sm" onclick="FleetLedger.openCurrentVehicleMileage()" title="Log Weekly Mileage">🛣️ Log Mileage (km)</button>
+              </div>
+            </div>
+
+            <!-- Tab Bar (7 Tabs) -->
+            <div class="tab-bar" style="margin-bottom: 20px;">
+              <button class="tab-btn active" onclick="FleetLedger.switchVehicleTab('overview', this)">Overview</button>
+              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('drivers', this)">Drivers &amp; Shifts</button>
+              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('remittances', this)">Daily Remittances</button>
+              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('expenses', this)">Financials / Expenses</button>
+              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('maintenance', this)">Maintenance &amp; Downtime</button>
+              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('documents', this)">Statutory Documents</button>
+              <button class="tab-btn" onclick="FleetLedger.switchVehicleTab('activity', this)">Audit Trail</button>
+            </div>
+
+            <div>
+              <!-- Tab 1: Overview -->
+              <div id="vd-tab-overview" class="tab-content active">
+                <div class="stat-grid-modal" id="vd-overview-stats"></div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;" id="vd-overview-grid"></div>
+              </div>
+
+              <!-- Tab 2: Drivers (Current & Historical) -->
+              <div id="vd-tab-drivers" class="tab-content">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                  <h4 id="vd-current-driver-heading" style="margin:0; font-size:0.95rem; color:var(--text-primary);">Current Active Driver</h4>
+                  <button type="button" id="btn-toggle-inline-assign" class="btn btn-primary" data-perm-any="fleet.shifts" style="padding:6px 14px; font-size:0.85rem;" onclick="FleetLedger.toggleInlineAssignmentForm()">
+                    + Assign Driver
+                  </button>
+                </div>
+                <div id="vd-current-driver" style="margin-bottom:20px;"></div>
+
+                <!-- Collapsible Assign Driver Form -->
+                <div id="vd-inline-assign-container" style="display:none; background:var(--bg-card); border:1px solid var(--border-color); padding:16px; border-radius:8px; margin-bottom:24px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                    <h4 style="margin:0; font-size:0.95rem; color:var(--text-primary);">Assign Driver to Vehicle</h4>
+                    <button type="button" class="btn-icon-subtle" onclick="FleetLedger.toggleInlineAssignmentForm(false)" title="Close" aria-label="Close" style="padding:4px;">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    </button>
+                  </div>
+                  <form id="form-inline-assignment" onsubmit="FleetLedger.saveInlineAssignment(event)">
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
+                      <div class="form-group" style="margin:0;">
+                        <label class="form-label">Select Driver</label>
+                        <select id="inline-assign-drv" class="form-control" required></select>
+                        <div id="inline-assign-drv-help" style="margin-top:6px; font-size:0.8rem;"></div>
+                      </div>
+                      <div class="form-group" style="margin:0;">
+                        <label class="form-label">Start Date</label>
+                        <input type="date" id="inline-assign-start" class="form-control" required>
+                      </div>
+                    </div>
+                    <div class="form-group" style="margin-bottom:12px;">
+                      <label class="form-label">Notes (Optional)</label>
+                      <input type="text" id="inline-assign-notes" class="form-control" placeholder="Assignment notes or handover details...">
+                    </div>
+                    <div id="inline-assign-codriver-group" style="margin-bottom:12px; padding:10px 14px; background:rgba(59, 130, 246, 0.08); border-left:3px solid #3B82F6; border-radius:4px;">
+                      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.88rem; margin:0;">
+                        <input type="checkbox" id="inline-assign-codriver" checked style="width:16px; height:16px;">
+                        <span>Assign as <strong>Co-Driver</strong> (Keep existing assigned driver active on this vehicle)</span>
+                      </label>
+                    </div>
+                    <div style="display:flex; justify-content:flex-end; gap:8px;">
+                      <button type="button" class="btn btn-secondary" onclick="FleetLedger.toggleInlineAssignmentForm(false)">Cancel</button>
+                      <button type="submit" class="btn btn-primary">Assign Driver</button>
+                    </div>
+                  </form>
+                </div>
+
+                <h4 style="margin-bottom:12px; font-size:0.95rem; color:var(--text-primary);">Assignment History</h4>
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Driver Name</th>
+                        <th>Start Date</th>
+                        <th>End Date</th>
+                        <th class="num">Vehicle Target</th>
+                        <th>Status</th>
+                        <th>Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody id="vd-historical-drivers"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 3: Remittances -->
+              <div id="vd-tab-remittances" class="tab-content">
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Driver</th>
+                        <th class="num">Daily Target</th>
+                        <th class="num">Paid / Credited</th>
+                        <th class="num">Shortfall</th>
+                        <th>Status</th>
+                        <th>Payment Source / Ref</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="vd-remittances-table"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 4: Expenses -->
+              <div id="vd-tab-expenses" class="tab-content">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px; padding-bottom:12px; border-bottom:1px solid var(--border-color);">
+                  <div>
+                    <h4 style="margin:0; font-size:0.95rem; color:var(--text-primary);">Vehicle Financials &amp; Operating Expenses</h4>
+                    <p style="margin:2px 0 0 0; font-size:0.8rem; color:var(--text-muted);">Direct vehicle expenses and linked GL 5020 maintenance costs synced with Financial Management &rarr; Expenses.</p>
+                  </div>
+                  <button type="button" class="btn btn-primary" data-perm-any="financial.expense" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openExpenseModal({ vehicleId: FleetLedger.currentVehicleDetailId, scope: 'Vehicle', lockVehicle: true })">
+                    + Log Expense
+                  </button>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px; padding:9px 12px; border-radius:var(--radius-sm); background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.25); font-size:0.8rem; color:var(--text-muted);">
+                  <span>Logging a repair with parts/odometer/shift impact? Use <strong>+ Log Maintenance / Downtime</strong> to update service intervals and shift exemptions automatically.</span>
+                  <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" style="padding:3px 10px; font-size:0.76rem; white-space:nowrap;" onclick="FleetLedger.openServiceDowntimeModal({ vehicleId: FleetLedger.currentVehicleDetailId, mode: 'Maintenance', lockVehicle: true })">
+                    + Log Maintenance / Downtime
+                  </button>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Category / GL</th>
+                        <th class="num">Amount</th>
+                        <th>Fuel</th>
+                        <th>Description</th>
+                        <th>Vendor</th>
+                      </tr>
+                    </thead>
+                    <tbody id="vd-expenses-table"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 5: Maintenance & Downtime -->
+              <div id="vd-tab-maintenance" class="tab-content">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px; padding-bottom:12px; border-bottom:1px solid var(--border-color);">
+                  <div>
+                    <h4 style="margin:0; font-size:0.95rem; color:var(--text-primary);">Vehicle Maintenance &amp; Downtime History</h4>
+                    <p style="margin:2px 0 0 0; font-size:0.8rem; color:var(--text-muted);">Combined workshop service logs (GL 5020), off-road groundings, and driver shift target adjustments.</p>
+                  </div>
+                  <button type="button" class="btn btn-primary" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openServiceDowntimeModal({ vehicleId: FleetLedger.currentVehicleDetailId, mode: 'Maintenance', lockVehicle: true })">
+                    + Log Maintenance / Downtime
+                  </button>
+                </div>
+                <div id="vd-maint-due-status" style="margin-bottom:14px;"></div>
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Type / Reason</th>
+                        <th class="num">Mileage</th>
+                        <th class="num">Cost</th>
+                        <th>Garage / Details</th>
+                        <th>Next Service</th>
+                        <th>Shift Impact</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="vd-maintenance-table"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 6: Documents -->
+              <div id="vd-tab-documents" class="tab-content">
+                <!-- Slim Top Control & Summary Bar -->
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid var(--border-color);">
+                  <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <span id="vd-doc-status-pill" class="badge" style="font-size:0.8rem; padding:4px 10px;"></span>
+                    <div class="doc-filter-chips" style="display:inline-flex; gap:6px;">
+                      <button type="button" class="btn-filter-chip active" data-doc-filter="all" onclick="FleetLedger.filterVehicleDocuments('all', this)">All (<span id="vd-chip-all-count">0</span>)</button>
+                      <button type="button" class="btn-filter-chip" data-doc-filter="expired" onclick="FleetLedger.filterVehicleDocuments('expired', this)">Expired (<span id="vd-chip-expired-count">0</span>)</button>
+                      <button type="button" class="btn-filter-chip" data-doc-filter="critical" onclick="FleetLedger.filterVehicleDocuments('critical', this)">Due Soon (<span id="vd-chip-critical-count">0</span>)</button>
+                      <button type="button" class="btn-filter-chip" data-doc-filter="valid" onclick="FleetLedger.filterVehicleDocuments('valid', this)">Valid (<span id="vd-chip-valid-count">0</span>)</button>
+                    </div>
+                  </div>
+                  <div style="display:flex; gap:8px; align-items:center;">
+                    <input type="text" id="vd-doc-search-input" class="form-control" style="width:160px; padding:5px 10px; font-size:0.82rem;" placeholder="Search cert / name..." oninput="FleetLedger.searchVehicleDocuments(this.value)">
+                    <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,drivers.manage" style="padding:6px 14px; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;" onclick="FleetLedger.openAddDocumentForCurrentVehicle()">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                      + Add Document
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Clean 4-Column Documents Table -->
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Document</th>
+                        <th>Certificate #</th>
+                        <th>Expiry & Status</th>
+                        <th style="text-align:right;">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="vd-documents-table"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 7: Activity / Audit Trail -->
+              <div id="vd-tab-activity" class="tab-content">
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Timestamp</th>
+                        <th>Action</th>
+                        <th>Performed By</th>
+                        <th>Description</th>
+                      </tr>
+                    </thead>
+                    <tbody id="vd-activity-table"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Driver Registry View -->
+        <section id="view-drivers" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Driver Registry</h2>
+              <div class="card-actions">
+                <div style="position:relative; display:inline-flex; align-items:center;">
+                  <input type="search" id="driver-search-filter" name="fleet_driver_search_query" class="form-control" style="width:210px; padding-right:26px;" placeholder="Search name / phone / ID..." autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" oninput="FleetLedger.filterDrivers()">
+                  <button type="button" id="driver-search-clear-btn" onclick="FleetLedger.clearDriverSearch()" title="Clear search" aria-label="Clear search" style="position:absolute; right:8px; background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:13px; line-height:1; display:none; padding:2px;">✕</button>
+                </div>
+                <select id="driver-status-filter" class="form-control" style="width:150px;" onchange="FleetLedger.filterDrivers()">
+                  <option value="">All Statuses</option>
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                  <option value="Suspended">Suspended</option>
+                  <option value="Terminated">Terminated</option>
+                </select>
+                <button class="btn btn-primary" data-perm-any="drivers.manage" onclick="FleetLedger.openNewDriverModal()">+ Add Driver</button>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead>
+                  <tr>
+                    <th>Driver</th>
+                    <th>Type / Exp</th>
+                    <th>Route</th>
+                    <th>Assigned Vehicle</th>
+                    <th>Assigned Since</th>
+                    <th>Score</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="drivers-table-body">
+                  <tr><td colspan="8" style="text-align:center;">Loading driver records...</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+          </div>
+        </section>
+
+        <!-- Driver Details Full Page View -->
+        <section id="view-driver-details" class="view-panel" style="display:none;">
+          <div class="card-section" style="padding: 24px;">
+            <!-- Top Navigation & Driver Header Bar -->
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 22px; padding-bottom: 18px; border-bottom: 1px solid var(--border-color);">
+              <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-secondary" onclick="FleetLedger.navigateTo('drivers')" style="display: inline-flex; align-items: center; gap: 8px; font-weight: 600; padding: 8px 16px;">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                  Back to Drivers
+                </button>
+                <div style="display: flex; align-items: center; gap: 14px;">
+                  <div id="dd-header-avatar-wrap" style="width: 48px; height: 48px; border-radius: 50%; background: rgba(16, 185, 129, 0.12); color: var(--color-primary, #10B981); display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; border: 2px solid var(--color-primary); box-shadow: 0 2px 8px rgba(0,176,116,0.25);">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                  </div>
+                  <div>
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                      <h2 id="dd-title-name" class="card-title" style="font-size: 1.45rem; margin: 0; font-weight: 700; letter-spacing: -0.01em;">Driver Details</h2>
+                      <span id="dd-status-badge" class="badge"></span>
+                    </div>
+                    <p id="dd-subtitle" style="font-size: 0.85rem; color: var(--text-muted); margin: 3px 0 0 0;"></p>
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center;">
+              </div>
+            </div>
+
+            <!-- Tab Bar (8 Tabs) -->
+            <div class="tab-bar" style="margin-bottom: 20px;">
+              <button class="tab-btn active" onclick="FleetLedger.switchDriverTab('overview', this)">Overview</button>
+              <button class="tab-btn" onclick="FleetLedger.switchDriverTab('vehicles', this)">Vehicle &amp; Route History</button>
+              <button class="tab-btn" onclick="FleetLedger.switchDriverTab('remittances', this)">Payment History</button>
+              <button class="tab-btn" onclick="FleetLedger.switchDriverTab('aliases', this)">Depositor Aliases</button>
+              <button class="tab-btn" onclick="FleetLedger.switchDriverTab('compliance', this)">Documents</button>
+              <button class="tab-btn" onclick="FleetLedger.switchDriverTab('activity', this)">Audit Trail</button>
+              <button class="tab-btn" onclick="FleetLedger.switchDriverTab('statement', this)">Statement</button>
+              <button class="tab-btn" onclick="FleetLedger.switchDriverTab('incidents', this)">Incidents &amp; Conduct</button>
+            </div>
+
+            <div>
+              <!-- Tab 1: Overview -->
+              <div id="dd-tab-overview" class="tab-content active">
+                <div class="stat-grid-modal" id="dd-overview-stats"></div>
+                <div id="dd-performance-scorecard" style="margin-bottom:16px;"></div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;" id="dd-overview-grid"></div>
+              </div>
+
+              <!-- Tab 2: Vehicle & Route History -->
+              <div id="dd-tab-vehicles" class="tab-content">
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Vehicle Reg</th>
+                        <th>Start Date</th>
+                        <th>End Date</th>
+                        <th class="num">Vehicle Target</th>
+                        <th>Status</th>
+                        <th>Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dd-vehicle-history-table"></tbody>
+                  </table>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin:18px 0 8px;">
+                  <h3 style="margin:0; font-size:1rem;">Route Assignment History</h3>
+                  <button type="button" class="btn btn-primary btn-sm" data-perm-any="drivers.manage" onclick="FleetLedger.openAssignDriverRouteModal()">+ Assign Route</button>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Route</th>
+                        <th>Vehicle</th>
+                        <th>Start Date</th>
+                        <th>End Date</th>
+                        <th>Status</th>
+                        <th>Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dd-route-history-table"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 3: Remittances with Payment Attribution -->
+              <div id="dd-tab-remittances" class="tab-content">
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Depositor / Statement Name</th>
+                        <th class="num">Amount</th>
+                        <th>Reference</th>
+                        <th>Vehicle</th>
+                        <th>Match Method</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dd-remittances-table"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 4: Recognized Depositor Aliases -->
+              <div id="dd-tab-aliases" class="tab-content">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; padding: 12px 16px; background: rgba(var(--primary-rgb), 0.05); border-radius: 8px; border: 1px solid rgba(var(--primary-rgb), 0.1);">
+                  <div>
+                    <h4 style="margin: 0 0 4px 0; font-size: 1.1rem; color: var(--text-main);">Recognized Depositor Aliases</h4>
+                    <p style="margin: 0; font-size: 0.9rem; color: var(--text-muted);">Bank and M-Pesa statement depositor variations registered exclusively to this driver for automatic reconciliation.</p>
+                  </div>
+                  <button type="button" class="btn btn-primary" data-perm-any="drivers.manage" onclick="FleetLedger.openNewAliasModal()" style="display:inline-flex; align-items:center; gap:6px;">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                    Add Alias
+                  </button>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Recognized Name / Alias</th>
+                        <th>Normalized Match Key</th>
+                        <th>Type</th>
+                        <th style="text-align:right;">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dd-aliases-table"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 5: Documents -->
+              <div id="dd-tab-compliance" class="tab-content">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; padding: 12px 16px; background: rgba(var(--primary-rgb), 0.05); border-radius: 8px; border: 1px solid rgba(var(--primary-rgb), 0.1);">
+                  <div>
+                    <h4 style="margin: 0 0 4px 0; font-size: 1.1rem; color: var(--text-main);">Driver Documents</h4>
+                    <p style="margin: 0; font-size: 0.9rem; color: var(--text-muted);">Manage driver licenses, badges, and clearance certificates.</p>
+                  </div>
+                  <button class="btn btn-primary" data-perm-any="drivers.manage" onclick="FleetLedger.openComplianceModal()">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                    Add Document
+                  </button>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Document Type</th>
+                        <th>Reference / Badge No</th>
+                        <th>Expiry Date</th>
+                        <th>Status</th>
+                        <th>Verification Notes</th>
+                        <th>Document</th>
+                        <th style="text-align:right;">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dd-compliance-table"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 6: Activity / Audit Trail -->
+              <div id="dd-tab-activity" class="tab-content">
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Timestamp</th>
+                        <th>Action</th>
+                        <th>Performed By</th>
+                        <th>Details</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dd-activity-table"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Tab 7: Statement -->
+              <div id="dd-tab-statement" class="tab-content">
+                <div style="display:flex; flex-direction:column; gap:16px;">
+                  <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <input type="date" id="ds-from-date" class="form-control" style="width:155px;">
+                    <input type="date" id="ds-to-date" class="form-control" style="width:155px;">
+                    <button type="button" class="btn btn-primary" onclick="FleetLedger.loadDriverStatement()">Load Statement</button>
+                    <button type="button" class="btn btn-secondary" onclick="FleetLedger.exportDriverStatementCsv()">Export CSV</button>
+                    <button type="button" class="btn btn-secondary" onclick="window.print()">Print</button>
+                  </div>
+                  <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin:0;">
+                    <div class="kpi-card" style="padding:12px 16px;"><span class="kpi-title">Shifts / Hol / Off</span><div id="ds-kpi-shifts" class="kpi-value" style="font-size:1.15rem;">-</div></div>
+                    <div class="kpi-card" style="padding:12px 16px;"><span class="kpi-title">Indicative Target</span><div id="ds-kpi-target" class="kpi-value" style="font-size:1.15rem;">KES 0</div></div>
+                    <div class="kpi-card" style="padding:12px 16px;"><span class="kpi-title">Remittances Paid</span><div id="ds-kpi-paid" class="kpi-value" style="font-size:1.15rem; color:#10B981;">KES 0</div></div>
+                    <div class="kpi-card" style="padding:12px 16px;"><span class="kpi-title">Loan (1130) / Sav (2130)</span><div id="ds-kpi-balances" class="kpi-value" style="font-size:1rem;">-</div></div>
+                  </div>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap; border-bottom:1px solid var(--border-color); padding-bottom:10px;">
+                    <button type="button" class="btn btn-primary" id="ds-tab-btn-shifts" onclick="FleetLedger.switchDriverStatementTab('shifts')">Shifts &amp; Remittances</button>
+                    <button type="button" class="btn btn-secondary" id="ds-tab-btn-loans" onclick="FleetLedger.switchDriverStatementTab('loans')">Loan Movements (1130)</button>
+                    <button type="button" class="btn btn-secondary" id="ds-tab-btn-savings" onclick="FleetLedger.switchDriverStatementTab('savings')">Savings Movements (2130)</button>
+                  </div>
+                  <div id="ds-tab-shifts" class="table-responsive" style="border:1px solid var(--border-color); border-radius:8px;">
+                    <table class="data-table">
+                      <thead><tr><th>Date</th><th>Vehicle</th><th>Shift</th><th>Status</th><th class="num">Target</th><th class="num">Remitted</th></tr></thead>
+                      <tbody id="ds-shifts-body"></tbody>
+                    </table>
+                  </div>
+                  <div id="ds-tab-loans" class="table-responsive" style="display:none; border:1px solid var(--border-color); border-radius:8px;">
+                    <table class="data-table">
+                      <thead><tr><th>Loan Date</th><th>Ref</th><th>Type</th><th class="num">Amount</th></tr></thead>
+                      <tbody id="ds-loans-body"></tbody>
+                    </table>
+                  </div>
+                  <div id="ds-tab-savings" class="table-responsive" style="display:none; border:1px solid var(--border-color); border-radius:8px;">
+                    <table class="data-table">
+                      <thead><tr><th>Savings Date</th><th>Ref</th><th>Type</th><th class="num">Amount</th></tr></thead>
+                      <tbody id="ds-savings-body"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab 8: Incidents & Conduct -->
+              <div id="dd-tab-incidents" class="tab-content">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <span class="badge badge-secondary" id="dd-inc-total">Total: 0</span>
+                    <span class="badge badge-danger" id="dd-inc-unresolved">Unresolved: 0</span>
+                    <span class="badge badge-warning" id="dd-inc-points">Points Deducted: 0</span>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" data-perm-any="drivers.manage" onclick="FleetLedger.openLogDriverIncidentModal()">+ Log Incident</button>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table mobile-cards">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Category</th>
+                        <th>Severity</th>
+                        <th>Description</th>
+                        <th>Action</th>
+                        <th class="num">Points</th>
+                        <th class="num">Fine (KES)</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dd-incidents-table"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Dedicated Shifts & Schedule View -->
+        <section id="view-shifts" class="view-panel" style="display:none;">
+          <!-- Top Control Header -->
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+            <div>
+              <h2 class="card-title" id="shifts-page-main-heading" style="margin: 0; font-size:1.4rem;">Driver Assignments &amp; Shift History</h2>
+              <div id="shifts-page-main-subheading" style="font-size: 0.85rem; color: var(--text-muted); margin-top: 3px;">
+                Fleet Operations &bull; Driver working shifts, rest day routines &amp; vehicle downtime
+              </div>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <!-- Hidden Date Filter -->
+              <input type="hidden" id="shifts-date-filter" value="">
+
+              <!-- Vehicle Filter (Daily View) -->
+              <select id="shifts-vehicle-filter" class="form-control" style="width:140px; font-size:0.84rem;" onchange="FleetLedger.loadShifts()">
+                <option value="">All Vehicles</option>
+              </select>
+
+              <!-- Driver Search (Daily View) -->
+              <input type="search" id="shifts-driver-search" class="form-control" style="width:150px; font-size:0.84rem;" placeholder="Search driver..." oninput="FleetLedger.debounceShiftSearch()">
+
+              <!-- Driver Selector & Controls (History View) -->
+              <div id="shifts-history-controls-wrap" style="display:none; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div style="display:inline-flex; align-items:center; gap:4px;">
+                  <button type="button" class="btn btn-secondary" onclick="FleetLedger.navDriverSelection(-1)" title="Previous Driver" style="font-size:0.8rem; padding:5px 9px;">◀ Prev Driver</button>
+                  <select id="shifts-history-driver-select" class="form-control" style="width:190px; font-size:0.84rem; font-weight:600;" onchange="FleetLedger.loadSelectedDriverHistory()">
+                    <option value="">Select Driver...</option>
+                  </select>
+                  <button type="button" class="btn btn-secondary" onclick="FleetLedger.navDriverSelection(1)" title="Next Driver" style="font-size:0.8rem; padding:5px 9px;">Next Driver ▶</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- KPI Container for Daily / Weekly Schedule -->
+          <div id="shifts-holiday-decision-banner" style="display:none; margin-bottom:16px;"></div>
+          <div id="shifts-schedule-kpi-grid" class="kpi-grid" style="margin: 0 0 18px 0; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px;">
+            <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid #10B981;">
+              <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; color:#10B981; font-weight:700;">Vehicles Scheduled</span></div>
+              <div id="shifts-kpi-vehicles" class="kpi-value" style="font-size: 1.4rem; color: #10B981; font-weight:700;">0</div>
+              <div class="kpi-subtext">Active fleet vehicles with assigned shifts</div>
+            </div>
+            <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid var(--color-primary);">
+              <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; color:var(--color-primary); font-weight:700;">Drivers Scheduled to Work</span></div>
+              <div id="shifts-kpi-drivers" class="kpi-value" style="font-size: 1.4rem; color: var(--color-primary); font-weight:700;">0</div>
+              <div class="kpi-subtext">On-duty drivers assigned for selected period</div>
+            </div>
+            <div class="kpi-card" id="shifts-kpi-attention-card" style="padding: 14px 18px; border-left: 3px solid #F59E0B;">
+              <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; color:#F59E0B; font-weight:700;">Shifts Requiring Attention</span></div>
+              <div id="shifts-kpi-attention" class="kpi-value" style="font-size: 1.4rem; color: #F59E0B; font-weight:700;">0</div>
+              <div class="kpi-subtext">Unassigned vehicles or potential schedule conflicts</div>
+            </div>
+          </div>
+
+          <!-- 1. Daily Shifts & Driver Schedule Table View -->
+          <div id="shifts-daily-view-container">
+            <div class="card-section" style="padding: 0; overflow: hidden; border: 1px solid var(--border-color); border-radius: var(--radius-md); box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05); margin-bottom: 20px;">
+              <!-- Table Sub-Header & Controls -->
+              <div style="padding: 16px 22px; border-bottom: 1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:var(--bg-card);">
+                <div>
+                  <h3 class="card-title" style="margin:0; font-size:1.05rem; display:flex; align-items:center; gap:8px;">
+                    <span>Daily Driver Shift Roster</span>
+                    <span id="shifts-roster-count-badge" class="badge badge-info" style="font-size:0.74rem; font-weight:650; padding:2px 9px;">0 drivers</span>
+                  </h3>
+                  <p id="shifts-roster-date-subtitle" style="margin:3px 0 0; font-size:0.82rem; color:var(--text-muted);">
+                    Roster of fleet drivers, assigned vehicles, on-duty working shifts, and rest days
+                  </p>
+                </div>
+
+                <!-- Filter Pills & Quick Actions -->
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <div class="fl-segmented-group">
+                    <button type="button" class="btn btn-primary btn-sm" id="shifts-filter-all-btn" onclick="FleetLedger.setRosterFilter('all')">All</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-working-btn" onclick="FleetLedger.setRosterFilter('working')"><span class="fl-dot fl-dot-green"></span>Working</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-daysoff-btn" onclick="FleetLedger.setRosterFilter('daysoff')"><span class="fl-dot fl-dot-purple"></span>Day Off</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-holiday-btn" onclick="FleetLedger.setRosterFilter('holiday')"><span class="fl-dot fl-dot-amber"></span>Holiday</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-unscheduled-btn" onclick="FleetLedger.setRosterFilter('unscheduled')"><span class="fl-dot fl-dot-slate"></span>Unscheduled</button>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm" data-perm-any="fleet.shifts,fleet.manage" onclick="FleetLedger.openPublicHolidaysModal()">
+                    Public Holidays
+                  </button>
+                  <button type="button" id="shifts-add-btn" class="btn btn-primary btn-sm" data-perm-any="fleet.shifts" onclick="FleetLedger.openAddShiftModal()">
+                    + Schedule Shift
+                  </button>
+                </div>
+              </div>
+
+              <!-- Data Table -->
+              <div class="table-responsive" style="margin: 0;">
+                <table class="data-table mobile-cards" id="shifts-daily-table" style="width: 100%; border: none;">
+                  <thead>
+                    <tr>
+                      <th style="min-width: 220px;">Driver</th>
+                      <th style="min-width: 170px;">Allocated Vehicle</th>
+                      <th style="min-width: 180px;">Shift Type &amp; Hours</th>
+                      <th style="min-width: 150px;">Status / Activity</th>
+                      <th style="min-width: 190px; text-align: right;">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="shifts-daily-table-tbody">
+                    <tr>
+                      <td colspan="5" style="text-align:center; padding:35px; color:var(--text-muted);">
+                        <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Loading shifts and driver roster...
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Weekly Schedule Grid View -->
+          <div id="shifts-weekly-view-container" style="display:none;">
+            <div class="card-section">
+              <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.navWeeklySchedule(-1)">◀ Previous Week</button>
+                  <strong id="shifts-weekly-range-label" style="font-size:0.95rem; color:var(--text-primary);">-</strong>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.navWeeklySchedule(1)">Next Week ▶</button>
+                </div>
+                <div style="font-size:0.8rem; color:var(--text-muted);">
+                  Click any shift cell to inspect or edit details
+                </div>
+              </div>
+              <div class="table-responsive" style="max-height:650px; overflow-x:auto;">
+                <table class="data-table" style="min-width:850px; font-size:0.82rem;">
+                  <thead>
+                    <tr id="shifts-weekly-thead-tr">
+                      <th style="width:160px;">Driver</th>
+                      <th>Mon</th>
+                      <th>Tue</th>
+                      <th>Wed</th>
+                      <th>Thu</th>
+                      <th>Fri</th>
+                      <th>Sat</th>
+                      <th>Sun</th>
+                    </tr>
+                  </thead>
+                  <tbody id="shifts-weekly-tbody">
+                    <tr><td colspan="8" style="text-align:center; padding:20px;">Loading weekly schedule...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Driver Shift History & Days Off View (Full Page View) -->
+          <div id="shifts-history-view-container" style="display:none;">
+            <!-- Top Navigation & Quick Actions Bar -->
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+              <button type="button" class="btn btn-secondary" onclick="FleetLedger.backToShiftsSchedule()" style="display:inline-flex; align-items:center; gap:8px; font-weight:600; padding:8px 16px; font-size:0.88rem; border-radius:var(--radius-sm); box-shadow:0 1px 3px rgba(0,0,0,0.1);">
+                <span style="font-size:1rem;">◀</span>
+                <span>Back to Shifts &amp; Schedule</span>
+              </button>
+            </div>
+
+            <!-- Driver Profile & Rest Day Setting Card -->
+            <div id="driver-history-profile-card" class="card-section" style="margin-bottom:18px; padding:18px 22px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
+                <div style="display:flex; align-items:center; gap:16px;">
+                  <div id="dh-avatar-wrap" style="width:52px; height:52px; border-radius:50%; background:rgba(var(--primary-rgb), 0.12); color:var(--color-primary); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:1.3rem; overflow:hidden; border:2px solid var(--border-color); flex-shrink:0;">
+                    --
+                  </div>
+                  <div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                      <h3 id="dh-driver-name" style="margin:0; font-size:1.35rem; font-weight:700;">Select a driver</h3>
+                      <span id="dh-driver-status-badge" class="badge"></span>
+                    </div>
+                    <p id="dh-driver-meta" style="margin:4px 0 0; font-size:0.85rem; color:var(--text-muted);"></p>
+                  </div>
+                </div>
+
+                <!-- Routine Rest Day Badge & Quick Action -->
+                <div style="display:flex; align-items:center; gap:12px; background:var(--bg-input); padding:10px 16px; border-radius:8px; border:1px solid var(--border-color);">
+                  <div>
+                    <div style="font-size:0.75rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted); font-weight:600;">Routine Rest Day</div>
+                    <div id="dh-routine-day-label" style="font-size:1.05rem; font-weight:700; color:#8B5CF6;">None (Not Set)</div>
+                  </div>
+                  <button type="button" id="btn-edit-routine-day" class="btn btn-secondary" data-perm-any="fleet.shifts" onclick="FleetLedger.openSetRoutineDayOffModal()" style="font-size:0.82rem; padding:6px 12px; display:inline-flex; align-items:center; gap:6px;">
+                    ⚙️ Set / Change
+                  </button>
+                </div>
+              </div>
+
+              <!-- Quick Driver Stats -->
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-top:16px; padding-top:16px; border-top:1px solid var(--border-color);">
+                <div style="background:var(--bg-card); padding:10px 14px; border-radius:6px; border:1px solid var(--border-color);">
+                  <div style="font-size:0.75rem; color:var(--text-muted);">Active Matatu</div>
+                  <div id="dh-stat-matatu" style="font-size:1.15rem; font-weight:700; color:var(--text-primary); margin-top:2px;">-</div>
+                </div>
+                <div style="background:var(--bg-card); padding:10px 14px; border-radius:6px; border:1px solid var(--border-color);">
+                  <div style="font-size:0.75rem; color:var(--text-muted);">Total Shifts Worked</div>
+                  <div id="dh-stat-shifts" style="font-size:1.15rem; font-weight:700; color:#10B981; margin-top:2px;">0</div>
+                </div>
+                <div style="background:var(--bg-card); padding:10px 14px; border-radius:6px; border:1px solid var(--border-color);">
+                  <div style="font-size:0.75rem; color:var(--text-muted);">Rest Days Taken</div>
+                  <div id="dh-stat-days-off" style="font-size:1.15rem; font-weight:700; color:#8B5CF6; margin-top:2px;">0</div>
+                </div>
+                <div style="background:var(--bg-card); padding:10px 14px; border-radius:6px; border:1px solid var(--border-color);">
+                  <div style="font-size:0.75rem; color:var(--text-muted);">Vehicle Downtime Days</div>
+                  <div id="dh-stat-offroad" style="font-size:1.15rem; font-weight:700; color:#F59E0B; margin-top:2px;">0</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Historical Timeline, Month/Year Navigator & Quick Jump Bar -->
+            <div class="card-section" style="margin-bottom:18px; padding:16px 20px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+                <!-- Month & Year Selector -->
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.navHistoryMonth(-1)" title="Previous Month">◀ Prev Month</button>
+                  <select id="dh-filter-month" class="form-control" style="width:130px; font-weight:600; font-size:0.84rem;" onchange="FleetLedger.onHistoryFilterChange()">
+                    <option value="1">January</option>
+                    <option value="2">February</option>
+                    <option value="3">March</option>
+                    <option value="4">April</option>
+                    <option value="5">May</option>
+                    <option value="6">June</option>
+                    <option value="7">July</option>
+                    <option value="8">August</option>
+                    <option value="9">September</option>
+                    <option value="10">October</option>
+                    <option value="11">November</option>
+                    <option value="12">December</option>
+                  </select>
+                  <select id="dh-filter-year" class="form-control" style="width:95px; font-weight:600; font-size:0.84rem;" onchange="FleetLedger.onHistoryFilterChange()">
+                    <option value="2026">2026</option>
+                    <option value="2025">2025</option>
+                    <option value="2024">2024</option>
+                  </select>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.navHistoryMonth(1)" title="Next Month">Next Month ▶</button>
+                </div>
+
+                <!-- Instant Jump to Specific Date -->
+                <div style="display:flex; align-items:center; gap:6px; background:var(--bg-input); padding:4px 10px; border-radius:6px; border:1px solid var(--border-color);">
+                  <span style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">📅 Jump to Date:</span>
+                  <input type="date" id="dh-jump-date" class="form-control" style="width:135px; padding:4px 8px; font-size:0.82rem;">
+                  <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.jumpToHistoryDate()" style="padding:4px 10px; font-size:0.78rem;">Go</button>
+                </div>
+              </div>
+
+              <!-- Presets & Type Filters Row -->
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding-top:10px; border-top:1px solid var(--border-color);">
+                <!-- Quick Preset Pills -->
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                  <span style="font-size:0.75rem; color:var(--text-muted); font-weight:600;">Presets:</span>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.setHistoryPreset('this_month')" style="padding:3px 8px; font-size:0.75rem;">This Month</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.setHistoryPreset('last_month')" style="padding:3px 8px; font-size:0.75rem;">Last Month</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.setHistoryPreset('last_90_days')" style="padding:3px 8px; font-size:0.75rem;">Last 90 Days</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.setHistoryPreset('this_year')" style="padding:3px 8px; font-size:0.75rem;">This Year</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.setHistoryPreset('all_time')" style="padding:3px 8px; font-size:0.75rem;">All History</button>
+                </div>
+
+                <!-- Filters & Search -->
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                  <select id="dh-filter-type" class="form-control" style="width:160px; font-size:0.8rem;" onchange="FleetLedger.onHistoryFilterChange()">
+                    <option value="all">All Shifts &amp; Statuses</option>
+                    <option value="working">🟢 Working Shifts Only</option>
+                    <option value="daysoff">🟣 Days Off Only</option>
+                    <option value="downtime">🔴 Vehicle Downtime Only</option>
+                  </select>
+                  <input type="search" id="dh-filter-search" class="form-control" style="width:170px; font-size:0.8rem;" placeholder="Search vehicle or notes..." oninput="FleetLedger.debounceHistorySearch()">
+                </div>
+              </div>
+            </div>
+
+            <!-- 3A. Interactive Monthly Calendar Grid (No endless scrolling for historical days) -->
+            <div id="dh-monthly-calendar-container" class="card-section" style="margin-bottom:18px;">
+              <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                  <h3 id="dh-calendar-header-title" class="card-title" style="margin:0; font-size:1.1rem;">October 2026 Shift &amp; Rest Schedule</h3>
+                  <span style="font-size:0.8rem; color:var(--text-muted);">(Click any date to inspect details or manage rest days)</span>
+                </div>
+                <!-- Legend -->
+                <div style="display:flex; align-items:center; gap:10px; font-size:0.75rem; flex-wrap:wrap;">
+                  <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:10px; height:10px; border-radius:50%; background:#10B981; display:inline-block;"></span> Worked</span>
+                  <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:10px; height:10px; border-radius:50%; background:#8B5CF6; display:inline-block;"></span> Routine Off</span>
+                  <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:10px; height:10px; border-radius:50%; background:#3B82F6; display:inline-block;"></span> Swapped Off</span>
+                  <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:10px; height:10px; border-radius:50%; background:#EC4899; display:inline-block;"></span> Ad-Hoc Off</span>
+                  <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:10px; height:10px; border-radius:50%; background:#EF4444; display:inline-block;"></span> Grounded / Downtime</span>
+                </div>
+              </div>
+              <div style="padding:16px;">
+                <!-- 7 Column Grid -->
+                <div style="display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:8px; text-align:center; font-weight:700; font-size:0.8rem; color:var(--text-muted); margin-bottom:8px;">
+                  <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
+                </div>
+                <div id="dh-calendar-grid" style="display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:8px;">
+                  <!-- Dynamically rendered day tiles -->
+                </div>
+              </div>
+            </div>
+
+            <!-- Day Inspector Dock (Appears when clicking a calendar day or row) -->
+            <div id="dh-day-inspector-card" class="card-section" style="display:none; margin-bottom:18px; border:2px solid var(--color-primary); background:rgba(var(--primary-rgb), 0.04); padding:16px 20px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div style="display:flex; align-items:center; gap:12px;">
+                  <div id="dh-inspector-icon" style="font-size:1.8rem;">📅</div>
+                  <div>
+                    <h4 id="dh-inspector-title" style="margin:0; font-size:1.15rem; font-weight:700;">Operating Day</h4>
+                    <p id="dh-inspector-sub" style="margin:2px 0 0; font-size:0.85rem; color:var(--text-muted);"></p>
+                  </div>
+                </div>
+                <div id="dh-inspector-actions" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                  <!-- Dynamic Actions: Swap, Grant Day Off, Log Downtime, Restore to Duty -->
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-routes" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Fleet Operating Routes</h2>
+              <div class="card-actions">
+                <button class="btn btn-primary" data-perm-any="fleet.manage" onclick="FleetLedger.openNewRouteModal()">+ Add Route</button>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead>
+                  <tr>
+                    <th>Route Name</th>
+                    <th>Waypoints</th>
+                    <th class="num">Standard Target</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="routes-table-body">
+                  <tr><td colspan="5" style="text-align:center;">Loading routes...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>

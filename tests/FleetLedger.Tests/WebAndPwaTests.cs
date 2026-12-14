@@ -210,4 +210,26 @@ public class WebAndPwaTests
         Assert.Contains(auditLogs, a => a.Action == "OwnerInitialized");
         Assert.Contains(auditLogs, a => a.Action == "PaymentAllocated");
     }
+
+    [Fact]
+    public void WebShell_ContainsIdleSessionLockMarkupAndScriptHooks()
+    {
+        string webProjectRoot = Path.GetFullPath(Path.Combine(_webRootPath, ".."));
+        string modalsHtml = File.ReadAllText(Path.Combine(webProjectRoot, "Views", "Home", "Partials", "_ModalsPartial.cshtml"));
+        string appJs = File.ReadAllText(Path.Combine(_webRootPath, "js", "app.js"));
+
+        // Lock screen modal & 60s countdown warning banner exist in rendered shell
+        Assert.Contains("id=\"modal-session-lock\"", modalsHtml, StringComparison.Ordinal);
+        Assert.Contains("id=\"session-idle-warning-banner\"", modalsHtml, StringComparison.Ordinal);
+        Assert.Contains("id=\"session-lock-password\"", modalsHtml, StringComparison.Ordinal);
+        Assert.Contains("FleetLedger.submitUnlockSession(event)", modalsHtml, StringComparison.Ordinal);
+        Assert.Contains("FleetLedger.switchUserFromLockScreen()", modalsHtml, StringComparison.Ordinal);
+
+        // Activity tracker & server-enforced lock/unlock hooks exist in app.js
+        Assert.Contains("startIdleSessionTracker:", appJs, StringComparison.Ordinal);
+        Assert.Contains("stopIdleSessionTracker:", appJs, StringComparison.Ordinal);
+        Assert.Contains("lockSessionDueToInactivity:", appJs, StringComparison.Ordinal);
+        Assert.Contains("/api/auth/lock", appJs, StringComparison.Ordinal);
+        Assert.Contains("/api/auth/unlock", appJs, StringComparison.Ordinal);
+    }
 }

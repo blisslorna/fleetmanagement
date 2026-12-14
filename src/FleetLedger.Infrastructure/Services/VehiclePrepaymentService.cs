@@ -560,6 +560,9 @@ public class VehiclePrepaymentService(
                     var prepayment = alloc.VehiclePrepayment;
                     var nowUtc = DateTime.UtcNow;
                     string recogKey = $"RECOG:{alloc.Id}";
+                    if (await IsDateInClosedPeriodAsync(alloc.DailyRemittance.RemittanceDate))
+                        continue;
+
                     bool isOffRoadOrExempt = await GetPrepaymentNonOperatingBlockReasonAsync(alloc.DailyRemittance, asOfDate) != null;
 
                     if (isOffRoadOrExempt)
@@ -718,6 +721,9 @@ public class VehiclePrepaymentService(
 
                 if (remittance == null)
                     return Result.Failure($"Daily remittance ID {dailyRemittanceId} not found.");
+
+                if (await IsDateInClosedPeriodAsync(remittance.RemittanceDate))
+                    return Result.Failure($"Cannot release prepayment allocations for {remittance.RemittanceDate:yyyy-MM-dd} because its accounting period is closed.");
 
                 var activeAllocs = await _dbContext.PaymentAllocations
                     .Include(a => a.VehiclePrepayment)
@@ -1089,6 +1095,9 @@ public class VehiclePrepaymentService(
 
         if (alloc == null || alloc.VehiclePrepayment == null)
             return Result.Success();
+
+        if (alloc.DailyRemittance != null && await IsDateInClosedPeriodAsync(alloc.DailyRemittance.RemittanceDate))
+            return Result.Failure($"Cannot reverse prepayment allocation for {alloc.DailyRemittance.RemittanceDate:yyyy-MM-dd} because its accounting period is closed.");
 
         string idempKey = $"ALLOCREV:{reversalRecordId}:{alloc.Id}";
         if (await _dbContext.PrepaymentMovements.AnyAsync(m => m.IdempotencyKey == idempKey))

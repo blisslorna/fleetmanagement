@@ -15,6 +15,7 @@ using FleetLedger.Application.Common;
 using FleetLedger.Domain.Entities;
 using FleetLedger.Infrastructure.Data;
 using FleetLedger.Infrastructure.Security;
+using FleetLedger.Web.Security;
 
 namespace FleetLedger.Web.Controllers.Api;
 
@@ -57,11 +58,12 @@ public class UsersController(
     }
 
     [HttpGet("permissions-matrix")]
+    [RequirePermission("admin.roles_view", "admin.roles")]
     public async Task<IActionResult> GetPermissionsMatrix()
     {
         await EnsureMatrixHydratedAsync();
-        string? callerRole = User.FindFirstValue(ClaimTypes.Role) ?? RolePermissions.Owner;
-        if (!RolePermissions.CanViewRoles(callerRole))
+        string? callerRole = User.FindFirstValue(ClaimTypes.Role);
+        if (string.IsNullOrWhiteSpace(callerRole) || !RolePermissions.CanViewRoles(callerRole))
             return StatusCode(403, new { success = false, message = "You do not have permission to view the roles & permissions matrix." });
 
         var hasCustom = await _dbContext.SystemSettings
@@ -79,6 +81,7 @@ public class UsersController(
     }
 
     [HttpPut("permissions-matrix")]
+    [RequirePermission("admin.roles")]
     public async Task<IActionResult> SavePermissionsMatrix([FromBody] Dictionary<string, Dictionary<string, bool>>? grants)
     {
         await EnsureMatrixHydratedAsync();
@@ -136,6 +139,7 @@ public class UsersController(
     }
 
     [HttpPost("permissions-matrix/reset")]
+    [RequirePermission("admin.roles")]
     public async Task<IActionResult> ResetPermissionsMatrix()
     {
         await EnsureMatrixHydratedAsync();
@@ -187,7 +191,7 @@ public class UsersController(
             .OrderBy(u => u.FullName)
             .Select(u => new OwnerDto(u.Id, u.Username, u.FullName, u.Email, u.PhoneNumber, u.Role, u.LastLoginAt))
             .ToListAsync();
-        
+
         return Ok(users);
     }
 
@@ -224,11 +228,12 @@ public class UsersController(
     }
 
     [HttpPut("{id:int}")]
+    [RequirePermission("admin.users")]
     public async Task<IActionResult> UpdateUser(int id, [FromBody] UpdateUserDto dto)
     {
         await EnsureMatrixHydratedAsync();
         string? callerRole = User.FindFirstValue(ClaimTypes.Role);
-        if (!RolePermissions.CanManageUsers(callerRole))
+        if (string.IsNullOrWhiteSpace(callerRole) || !RolePermissions.CanManageUsers(callerRole))
             return StatusCode(403, new { success = false, message = "You do not have permission to edit system users." });
 
         if (dto == null || string.IsNullOrWhiteSpace(dto.Username) || string.IsNullOrWhiteSpace(dto.FullName))
@@ -237,6 +242,23 @@ public class UsersController(
         var user = await _dbContext.Owners.FindAsync(id);
         if (user == null)
             return NotFound(new { success = false, message = "User not found." });
+
+        bool callerIsOwner = string.Equals(callerRole, RolePermissions.Owner, StringComparison.OrdinalIgnoreCase);
+        bool targetIsOwner = string.Equals(user.Role, RolePermissions.Owner, StringComparison.OrdinalIgnoreCase);
+        bool requestedOwnerRole = !string.IsNullOrWhiteSpace(dto.Role) &&
+                                  string.Equals(dto.Role.Trim(), RolePermissions.Owner, StringComparison.OrdinalIgnoreCase);
+        if (!callerIsOwner && (targetIsOwner || requestedOwnerRole))
+        {
+            await _auditService.LogAsync(
+                "AuthorizationDenied",
+                "Owner",
+                user.Id.ToString(),
+                user.Role,
+                dto.Role ?? user.Role,
+                $"Non-Owner '{User.Identity?.Name ?? "Unknown"}' ({callerRole}) blocked from modifying Owner account '{user.Username}'.",
+                User.Identity?.Name ?? "System");
+            return StatusCode(403, new { success = false, message = "Only an Owner can modify an Owner account or assign the Owner role." });
+        }
 
         string nextUsername = dto.Username.Trim();
         string nextFullName = dto.FullName.Trim();
@@ -296,6 +318,7 @@ public class UsersController(
     }
 
     [HttpPost]
+    [RequirePermission("admin.users")]
     public async Task<IActionResult> CreateUser([FromBody] CreateUserDto dto)
     {
         await EnsureMatrixHydratedAsync();
@@ -360,6 +383,7 @@ public class UsersController(
     }
 
     [HttpPut("{id}/role")]
+    [RequirePermission("admin.roles")]
     public async Task<IActionResult> UpdateRole(int id, [FromBody] UpdateUserRoleDto dto)
     {
         string? callerRole = User.FindFirstValue(ClaimTypes.Role);
@@ -393,11 +417,12 @@ public class UsersController(
     }
 
     [HttpDelete("{id}")]
+    [RequirePermission("admin.users")]
     public async Task<IActionResult> DeleteUser(int id)
     {
         await EnsureMatrixHydratedAsync();
         string? callerRole = User.FindFirstValue(ClaimTypes.Role);
-        if (!RolePermissions.CanManageUsers(callerRole))
+        if (string.IsNullOrWhiteSpace(callerRole) || !RolePermissions.CanManageUsers(callerRole))
             return StatusCode(403, new { success = false, message = "You do not have permission to delete users." });
 
         var user = await _dbContext.Owners.FindAsync(id);
@@ -406,9 +431,22 @@ public class UsersController(
         if (string.Equals(user.Username, User.Identity?.Name, StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { success = false, message = "You cannot delete your own active signed-in account." });
 
-        if (user.Role == "Owner")
+        if (string.Equals(user.Role, RolePermissions.Owner, StringComparison.OrdinalIgnoreCase))
         {
-            if (await _dbContext.Owners.CountAsync(o => o.Role == "Owner") <= 1)
+            if (!string.Equals(callerRole, RolePermissions.Owner, StringComparison.OrdinalIgnoreCase))
+            {
+                await _auditService.LogAsync(
+                    "AuthorizationDenied",
+                    "Owner",
+                    user.Id.ToString(),
+                    user.Role,
+                    null,
+                    $"Non-Owner '{User.Identity?.Name ?? "Unknown"}' ({callerRole}) blocked from deleting Owner account '{user.Username}'.",
+                    User.Identity?.Name ?? "System");
+                return StatusCode(403, new { success = false, message = "Only an Owner can delete an Owner account." });
+            }
+
+            if (await _dbContext.Owners.CountAsync(o => o.Role == RolePermissions.Owner) <= 1)
                 return BadRequest(new { success = false, message = "Cannot delete the only Owner." });
         }
 
@@ -421,11 +459,12 @@ public class UsersController(
     }
 
     [HttpPost("{id}/reset-password")]
+    [RequirePermission("admin.users")]
     public async Task<IActionResult> ResetUserPassword(int id, [FromBody] ResetUserPasswordDto dto)
     {
         await EnsureMatrixHydratedAsync();
         string? callerRole = User.FindFirstValue(ClaimTypes.Role);
-        if (!RolePermissions.CanManageUsers(callerRole))
+        if (string.IsNullOrWhiteSpace(callerRole) || !RolePermissions.CanManageUsers(callerRole))
             return StatusCode(403, new { success = false, message = "You do not have permission to reset user passwords." });
 
         if (dto == null || string.IsNullOrWhiteSpace(dto.NewPassword))
@@ -439,6 +478,20 @@ public class UsersController(
 
         var user = await _dbContext.Owners.FindAsync(id);
         if (user == null) return NotFound(new { success = false, message = "User not found." });
+
+        if (string.Equals(user.Role, RolePermissions.Owner, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(callerRole, RolePermissions.Owner, StringComparison.OrdinalIgnoreCase))
+        {
+            await _auditService.LogAsync(
+                "AuthorizationDenied",
+                "Owner",
+                user.Id.ToString(),
+                user.Role,
+                null,
+                $"Non-Owner '{User.Identity?.Name ?? "Unknown"}' ({callerRole}) blocked from resetting password for Owner account '{user.Username}'.",
+                User.Identity?.Name ?? "System");
+            return StatusCode(403, new { success = false, message = "Only an Owner can reset an Owner account's password." });
+        }
 
         string passwordHash = _passwordHasher.HashPassword(dto.NewPassword, out string salt);
 

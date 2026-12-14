@@ -88,6 +88,15 @@ public class SettingsController(ISettingsService settingsService) : ControllerBa
             dto.HolidayFallbackCutoffHour = current.HolidayFallbackCutoffHour;
         }
 
+        if (canEditGeneralSettings && (dto.SessionAutoLockMinutes < 0 || dto.SessionAutoLockMinutes > 240))
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "Session idle timeout must be between 0 (disabled) and 240 minutes."
+            });
+        }
+
         string? clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString();
         await _settingsService.SaveSettingsAsync(dto, user, clientIp);
         return Ok(new { success = true });

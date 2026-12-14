@@ -129,47 +129,102 @@ public class AuthService(
         return Result.Success();
     }
 
+    private const int MaxResetAttempts = 5;
+
+    private static string NormalizeResetKey(string email) =>
+        (email ?? string.Empty).Trim().ToLowerInvariant();
+
     public async Task<Result> ForgotPasswordAsync(string email)
     {
-        var owner = await _dbContext.Owners.FirstOrDefaultAsync(o => o.Email == email.Trim());
-        if (owner == null)
-            return Result.Failure("Email not found in the system.");
+        string normalized = NormalizeResetKey(email);
+        if (string.IsNullOrWhiteSpace(normalized))
+            return Result.Success();
 
-        var code = new Random().Next(100000, 999999).ToString();
-        _memoryCache.Set($"pwd_reset_{email}", code, TimeSpan.FromMinutes(15));
+        var owner = await _dbContext.Owners
+            .FirstOrDefaultAsync(o => o.Email != null && o.Email.ToLower() == normalized);
 
-        // Simulate sending email (in a real app, send via SMTP/SendGrid)
-        Console.WriteLine($"[SIMULATED EMAIL] Password reset code for {email}: {code}");
+        if (owner != null)
+        {
+            var code = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            _memoryCache.Set($"pwd_reset_{normalized}", code, TimeSpan.FromMinutes(15));
+            _memoryCache.Set($"pwd_reset_attempts_{normalized}", 0, TimeSpan.FromMinutes(15));
 
+            await _auditService.LogAsync(
+                "PasswordResetRequested",
+                "Owner",
+                owner.Id.ToString(),
+                null,
+                "CodeIssued",
+                $"Password reset code issued for account '{owner.Username}'.",
+                "System");
+        }
+
+        // Uniform generic response regardless of whether email exists (prevents email enumeration)
         return Result.Success();
     }
 
     public Task<Result> VerifyResetCodeAsync(string email, string code)
     {
-        if (_memoryCache.TryGetValue($"pwd_reset_{email}", out string? savedCode) && savedCode == code)
+        string normalized = NormalizeResetKey(email);
+        string codeKey = $"pwd_reset_{normalized}";
+        string attemptsKey = $"pwd_reset_attempts_{normalized}";
+
+        if (!_memoryCache.TryGetValue(codeKey, out string? savedCode) || string.IsNullOrEmpty(savedCode))
+            return Task.FromResult(Result.Failure("Invalid or expired code."));
+
+        if (string.Equals(savedCode, code?.Trim(), StringComparison.Ordinal))
             return Task.FromResult(Result.Success());
-        
+
+        int attempts = (_memoryCache.TryGetValue(attemptsKey, out int current) ? current : 0) + 1;
+        if (attempts >= MaxResetAttempts)
+        {
+            _memoryCache.Remove(codeKey);
+            _memoryCache.Remove(attemptsKey);
+            return Task.FromResult(Result.Failure("Too many invalid attempts. Please request a new reset code."));
+        }
+
+        _memoryCache.Set(attemptsKey, attempts, TimeSpan.FromMinutes(15));
         return Task.FromResult(Result.Failure("Invalid or expired code."));
     }
 
     public async Task<Result> ResetPasswordAsync(string email, string code, string newPassword)
     {
-        if (!_memoryCache.TryGetValue($"pwd_reset_{email}", out string? savedCode) || savedCode != code)
+        string normalized = NormalizeResetKey(email);
+        string codeKey = $"pwd_reset_{normalized}";
+        string attemptsKey = $"pwd_reset_attempts_{normalized}";
+
+        if (!_memoryCache.TryGetValue(codeKey, out string? savedCode) || string.IsNullOrEmpty(savedCode))
             return Result.Failure("Invalid or expired code.");
 
-        if (newPassword.Length < 6)
+        if (!string.Equals(savedCode, code?.Trim(), StringComparison.Ordinal))
+        {
+            int attempts = (_memoryCache.TryGetValue(attemptsKey, out int current) ? current : 0) + 1;
+            if (attempts >= MaxResetAttempts)
+            {
+                _memoryCache.Remove(codeKey);
+                _memoryCache.Remove(attemptsKey);
+                return Result.Failure("Too many invalid attempts. Please request a new reset code.");
+            }
+            _memoryCache.Set(attemptsKey, attempts, TimeSpan.FromMinutes(15));
+            return Result.Failure("Invalid or expired code.");
+        }
+
+        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
             return Result.Failure("Password must be at least 6 characters.");
 
-        var owner = await _dbContext.Owners.FirstOrDefaultAsync(o => o.Email == email.Trim());
+        var owner = await _dbContext.Owners
+            .FirstOrDefaultAsync(o => o.Email != null && o.Email.ToLower() == normalized);
         if (owner == null)
-            return Result.Failure("Email not found.");
+            return Result.Failure("Invalid or expired code.");
 
         string passwordHash = _passwordHasher.HashPassword(newPassword, out string salt);
         owner.PasswordHash = passwordHash;
         owner.PasswordSalt = salt;
+        owner.UpdatedAt = DateTime.UtcNow;
 
         await _dbContext.SaveChangesAsync();
-        _memoryCache.Remove($"pwd_reset_{email}");
+        _memoryCache.Remove(codeKey);
+        _memoryCache.Remove(attemptsKey);
 
         await _auditService.LogAsync("PasswordReset", "Owner", owner.Id.ToString(), null, null, $"Password reset for '{owner.Username}'.", "System");
 

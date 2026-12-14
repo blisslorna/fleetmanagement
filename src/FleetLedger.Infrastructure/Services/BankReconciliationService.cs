@@ -86,9 +86,12 @@ public partial class BankReconciliationService(
             throw new ArgumentException("Payment amount must be greater than zero.", nameof(request));
         }
 
-        var refCode = string.IsNullOrWhiteSpace(request.Reference)
-            ? $"BNK-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid().ToString()[..6].ToUpperInvariant()}"
-            : request.Reference.Trim();
+        if (string.IsNullOrWhiteSpace(request.Reference))
+        {
+            throw new ArgumentException("External transaction reference is required for idempotent bank payment processing.", nameof(request));
+        }
+
+        var refCode = request.Reference.Trim();
         var bankName = !string.IsNullOrWhiteSpace(request.BankName) ? request.BankName.Trim() : "Equity Bank";
         var sourceChannel = !string.IsNullOrWhiteSpace(request.SourceChannel)
             ? request.SourceChannel.Trim()
@@ -247,9 +250,45 @@ public partial class BankReconciliationService(
             string tail = digits.Length >= 9 ? digits[^9..] : digits;
             if (tail.Length >= 9)
             {
-                var drvByPhone = await _dbContext.Drivers
+                var phoneMatches = await _dbContext.Drivers
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(d => d.PhoneNumber != null && d.PhoneNumber.EndsWith(tail), cancellationToken);
+                    .Where(d => d.Status == DriverStatus.Active && d.PhoneNumber != null && d.PhoneNumber.EndsWith(tail))
+                    .Take(2)
+                    .ToListAsync(cancellationToken);
+
+                if (phoneMatches.Count > 1)
+                {
+                    bankTx.Status = BankTransactionStatus.NeedsReview;
+                    bankTx.AutomatedResolutionStatus = PaymentResolutionStatus.Ambiguous;
+                    bankTx.ReviewReason = ReconciliationReviewReason.MultipleDriverCandidates;
+                    bankTx.ReviewReasonExplanation = $"Phone suffix '{tail}' matches multiple active drivers ({string.Join(", ", phoneMatches.Select(d => d.FullName))}). Manual review required.";
+                    try
+                    {
+                        _dbContext.BankTransactions.Add(bankTx);
+                        await _dbContext.SaveChangesAsync(cancellationToken);
+                    }
+                    catch (DbUpdateException)
+                    {
+                        _dbContext.Entry(bankTx).State = EntityState.Detached;
+                        var dup = await TryBuildDuplicateResultAsync(sourceChannel, refCode, cancellationToken);
+                        if (dup != null) return dup;
+                        throw;
+                    }
+
+                    await _notificationService.CreateReviewNotificationAsync(bankTx, bankTx.ReviewReasonExplanation);
+                    return new IncomingPaymentResultDto(
+                        AutoMatched: false,
+                        BankTransactionId: bankTx.Id,
+                        PaymentId: null,
+                        DepositorName: request.DepositorName,
+                        Amount: request.Amount,
+                        DriverName: null,
+                        VehicleRegistration: null,
+                        Status: "NeedsAttention",
+                        Message: bankTx.ReviewReasonExplanation);
+                }
+
+                var drvByPhone = phoneMatches.FirstOrDefault();
                 if (drvByPhone != null)
                 {
                     phoneMatchedDriverId = drvByPhone.Id;
@@ -320,32 +359,53 @@ public partial class BankReconciliationService(
 
             if (canAutoRoute)
             {
-                bankTx.Status = BankTransactionStatus.MatchedPendingConfirmation;
-                _dbContext.BankTransactions.Add(bankTx);
-                await _dbContext.SaveChangesAsync(cancellationToken);
+                await using var tx = _dbContext.Database.IsRelational() && _dbContext.Database.CurrentTransaction == null
+                    ? await _dbContext.Database.BeginTransactionAsync(cancellationToken)
+                    : null;
+                try
+                {
+                    bankTx.Status = BankTransactionStatus.MatchedPendingConfirmation;
+                    _dbContext.BankTransactions.Add(bankTx);
+                    await _dbContext.SaveChangesAsync(cancellationToken);
 
-                var routeRes = await RouteDepositAsync(new RouteBankDepositDto(
-                    BankTransactionId: bankTx.Id,
-                    Purpose: explicitPurpose.Value,
-                    DriverId: targetDrvId,
-                    VehicleId: targetVehId,
-                    DriverLoanId: autoLoanId,
-                    Reason: exactTargetZeroLoanAutoRoute
-                        ? "Tier-1 Auto-Route: Phone + exact target match (0 active driver loan)"
-                        : $"Tier-1 Auto-Route: Explicit tag ({explicitPurpose.Value})",
-                    OverriddenBy: "AutoRouter"), cancellationToken);
+                    var routeRes = await RouteDepositAsync(new RouteBankDepositDto(
+                        BankTransactionId: bankTx.Id,
+                        Purpose: explicitPurpose.Value,
+                        DriverId: targetDrvId,
+                        VehicleId: targetVehId,
+                        DriverLoanId: autoLoanId,
+                        Reason: exactTargetZeroLoanAutoRoute
+                            ? "Tier-1 Auto-Route: Phone + exact target match (0 active driver loan)"
+                            : $"Tier-1 Auto-Route: Explicit tag ({explicitPurpose.Value})",
+                        OverriddenBy: "AutoRouter"), cancellationToken);
 
-                return new IncomingPaymentResultDto(
-                    AutoMatched: true,
-                    BankTransactionId: bankTx.Id,
-                    PaymentId: routeRes.PaymentId,
-                    DepositorName: request.DepositorName,
-                    Amount: request.Amount,
-                    DriverName: phoneMatchedDriverName ?? resolution.DriverName,
-                    VehicleRegistration: taggedVehicle?.RegistrationNumber ?? phoneMatchedVehReg ?? resolution.VehicleRegistrationNumber,
-                    Status: "AutoReconciled",
-                    Message: routeRes.Summary
-                );
+                    if (tx != null) await tx.CommitAsync(cancellationToken);
+
+                    return new IncomingPaymentResultDto(
+                        AutoMatched: true,
+                        BankTransactionId: bankTx.Id,
+                        PaymentId: routeRes.PaymentId,
+                        DepositorName: request.DepositorName,
+                        Amount: request.Amount,
+                        DriverName: phoneMatchedDriverName ?? resolution.DriverName,
+                        VehicleRegistration: taggedVehicle?.RegistrationNumber ?? phoneMatchedVehReg ?? resolution.VehicleRegistrationNumber,
+                        Status: "AutoReconciled",
+                        Message: routeRes.Summary
+                    );
+                }
+                catch (DbUpdateException)
+                {
+                    if (tx != null) await tx.RollbackAsync(cancellationToken);
+                    _dbContext.Entry(bankTx).State = EntityState.Detached;
+                    var dup = await TryBuildDuplicateResultAsync(sourceChannel, refCode, cancellationToken);
+                    if (dup != null) return dup;
+                    throw;
+                }
+                catch
+                {
+                    if (tx != null) await tx.RollbackAsync(cancellationToken);
+                    throw;
+                }
             }
         }
 
@@ -358,38 +418,71 @@ public partial class BankReconciliationService(
                 !bool.TryParse(requireManualSetting.SettingValue, out bool parsedManual) ||
                 parsedManual;
 
+            var autoConfirmSetting = await _dbContext.SystemSettings
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.SettingKey == "AutoConfirmConfidenceThreshold", cancellationToken);
+            int effectiveAutoConfirmThreshold = autoConfirmSetting != null && int.TryParse(autoConfirmSetting.SettingValue, out int act)
+                ? act
+                : 95;
+            bool isExactAliasMatch = resolution.DriverAliasId.HasValue;
+            int computedConfidence = isExactAliasMatch
+                ? 100
+                : ComputeMatchConfidencePercent(request.DepositorName, resolution.MatchedAlias ?? resolution.DriverName);
+            bool meetsConfidenceThreshold = computedConfidence >= effectiveAutoConfirmThreshold;
+
             decimal activeLoanBal = await _dbContext.DriverLoans
                 .Where(l => l.DriverId == resolution.DriverId.Value && l.Status == LoanStatus.Active)
                 .SumAsync(l => l.OutstandingPrincipal, cancellationToken);
 
-            // Auto-reconcile immediately when manual routing is disabled and no active driver loan requires split review
-            if (!requireManualRouting && activeLoanBal == 0m)
+            // Auto-reconcile immediately only when manual routing is disabled, confidence meets threshold, and no active driver loan requires split review
+            if (!requireManualRouting && meetsConfidenceThreshold && activeLoanBal == 0m)
             {
-                bankTx.Status = BankTransactionStatus.MatchedPendingConfirmation;
-                bankTx.FinalResolutionStatus = PaymentResolutionStatus.Matched;
-                _dbContext.BankTransactions.Add(bankTx);
-                await _dbContext.SaveChangesAsync(cancellationToken);
+                await using var tx = _dbContext.Database.IsRelational() && _dbContext.Database.CurrentTransaction == null
+                    ? await _dbContext.Database.BeginTransactionAsync(cancellationToken)
+                    : null;
+                try
+                {
+                    bankTx.Status = BankTransactionStatus.MatchedPendingConfirmation;
+                    bankTx.FinalResolutionStatus = PaymentResolutionStatus.Matched;
+                    _dbContext.BankTransactions.Add(bankTx);
+                    await _dbContext.SaveChangesAsync(cancellationToken);
 
-                var routeRes = await RouteDepositAsync(new RouteBankDepositDto(
-                    BankTransactionId: bankTx.Id,
-                    Purpose: BankDepositPurpose.VehicleRemittance,
-                    DriverId: resolution.DriverId.Value,
-                    VehicleId: resolution.VehicleId.Value,
-                    DriverLoanId: null,
-                    Reason: $"Auto-Matched via depositor alias '{resolution.MatchedAlias ?? request.DepositorName}'",
-                    OverriddenBy: "AutoRouter"), cancellationToken);
+                    var routeRes = await RouteDepositAsync(new RouteBankDepositDto(
+                        BankTransactionId: bankTx.Id,
+                        Purpose: BankDepositPurpose.VehicleRemittance,
+                        DriverId: resolution.DriverId.Value,
+                        VehicleId: resolution.VehicleId.Value,
+                        DriverLoanId: null,
+                        Reason: $"Auto-Matched via depositor alias '{resolution.MatchedAlias ?? request.DepositorName}'",
+                        OverriddenBy: "AutoRouter"), cancellationToken);
 
-                return new IncomingPaymentResultDto(
-                    AutoMatched: true,
-                    BankTransactionId: bankTx.Id,
-                    PaymentId: routeRes.PaymentId,
-                    DepositorName: request.DepositorName,
-                    Amount: request.Amount,
-                    DriverName: resolution.DriverName,
-                    VehicleRegistration: resolution.VehicleRegistrationNumber,
-                    Status: "AutoReconciled",
-                    Message: routeRes.Summary
-                );
+                    if (tx != null) await tx.CommitAsync(cancellationToken);
+
+                    return new IncomingPaymentResultDto(
+                        AutoMatched: true,
+                        BankTransactionId: bankTx.Id,
+                        PaymentId: routeRes.PaymentId,
+                        DepositorName: request.DepositorName,
+                        Amount: request.Amount,
+                        DriverName: resolution.DriverName,
+                        VehicleRegistration: resolution.VehicleRegistrationNumber,
+                        Status: "AutoReconciled",
+                        Message: routeRes.Summary
+                    );
+                }
+                catch (DbUpdateException)
+                {
+                    if (tx != null) await tx.RollbackAsync(cancellationToken);
+                    _dbContext.Entry(bankTx).State = EntityState.Detached;
+                    var dup = await TryBuildDuplicateResultAsync(sourceChannel, refCode, cancellationToken);
+                    if (dup != null) return dup;
+                    throw;
+                }
+                catch
+                {
+                    if (tx != null) await tx.RollbackAsync(cancellationToken);
+                    throw;
+                }
             }
 
             string loanGuardMsg = activeLoanBal > 0m
@@ -400,8 +493,18 @@ public partial class BankReconciliationService(
             bankTx.FinalResolutionStatus = PaymentResolutionStatus.Matched;
             bankTx.ReviewReason = ReconciliationReviewReason.None;
             bankTx.ReviewReasonExplanation = loanGuardMsg;
-            _dbContext.BankTransactions.Add(bankTx);
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            try
+            {
+                _dbContext.BankTransactions.Add(bankTx);
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                _dbContext.Entry(bankTx).State = EntityState.Detached;
+                var dup = await TryBuildDuplicateResultAsync(sourceChannel, refCode, cancellationToken);
+                if (dup != null) return dup;
+                throw;
+            }
 
             _dbContext.PaymentMatchReviews.Add(new PaymentMatchReview
             {
@@ -436,8 +539,18 @@ public partial class BankReconciliationService(
                 ? ReconciliationReviewReason.MultipleDriverCandidates
                 : ReconciliationReviewReason.DriverFoundVehicleUnresolved;
             bankTx.ReviewReasonExplanation = resolution.ResolutionExplanation;
-            _dbContext.BankTransactions.Add(bankTx);
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            try
+            {
+                _dbContext.BankTransactions.Add(bankTx);
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                _dbContext.Entry(bankTx).State = EntityState.Detached;
+                var dup = await TryBuildDuplicateResultAsync(sourceChannel, refCode, cancellationToken);
+                if (dup != null) return dup;
+                throw;
+            }
 
             await _notificationService.CreateReviewNotificationAsync(bankTx, bankTx.ReviewReasonExplanation);
 
@@ -459,8 +572,18 @@ public partial class BankReconciliationService(
             bankTx.Status = BankTransactionStatus.NeedsReview;
             bankTx.ReviewReason = ReconciliationReviewReason.UnknownDriver;
             bankTx.ReviewReasonExplanation = $"Depositor '{request.DepositorName}' does not match any registered driver. Action required by owner.";
-            _dbContext.BankTransactions.Add(bankTx);
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            try
+            {
+                _dbContext.BankTransactions.Add(bankTx);
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                _dbContext.Entry(bankTx).State = EntityState.Detached;
+                var dup = await TryBuildDuplicateResultAsync(sourceChannel, refCode, cancellationToken);
+                if (dup != null) return dup;
+                throw;
+            }
 
             await _notificationService.CreateReviewNotificationAsync(bankTx, bankTx.ReviewReasonExplanation);
 
@@ -476,6 +599,35 @@ public partial class BankReconciliationService(
                 Message: $"Payment of KES {request.Amount:N2} received from '{request.DepositorName}', but depositor does not match any known driver. Placed in 'Needs Attention' for owner assignment."
             );
         }
+    }
+
+    private async Task<IncomingPaymentResultDto?> TryBuildDuplicateResultAsync(
+        string sourceChannel,
+        string refCode,
+        CancellationToken cancellationToken)
+    {
+        var existingTx = await _dbContext.BankTransactions
+            .AsNoTracking()
+            .Include(t => t.Payment)
+                .ThenInclude(p => p!.Driver)
+            .Include(t => t.Payment)
+                .ThenInclude(p => p!.Vehicle)
+            .FirstOrDefaultAsync(t =>
+                (t.SourceChannel == sourceChannel && t.ExternalTransactionReference == refCode) ||
+                t.ExternalTransactionReference == refCode, cancellationToken);
+
+        if (existingTx == null) return null;
+
+        return new IncomingPaymentResultDto(
+            AutoMatched: existingTx.Status == BankTransactionStatus.AutoReconciled || existingTx.Status == BankTransactionStatus.Confirmed,
+            BankTransactionId: existingTx.Id,
+            PaymentId: existingTx.PaymentId,
+            DepositorName: existingTx.DepositorName,
+            Amount: existingTx.Amount,
+            DriverName: existingTx.Payment?.Driver?.FullName ?? existingTx.DepositorName,
+            VehicleRegistration: existingTx.Payment?.Vehicle?.RegistrationNumber,
+            Status: existingTx.Status.ToString(),
+            Message: "Transaction reference already processed.");
     }
 
 
@@ -694,8 +846,12 @@ public partial class BankReconciliationService(
                 case PaymentResolutionStatus.Matched:
                     // Determine matching method & check RequireManualDepositRouting / AutoConfirmConfidenceThreshold settings
                     bool isExactAlias = resolution.DriverAliasId.HasValue;
+                    int effectiveThreshold = autoConfirmThreshold ?? 95;
+                    int computedConfidence = isExactAlias
+                        ? 100
+                        : ComputeMatchConfidencePercent(row.DepositorName, resolution.MatchedAlias ?? resolution.DriverName);
                     bool blockedByManualSetting = requireManualRouting;
-                    bool blockedByFuzzyThreshold = !isExactAlias && autoConfirmThreshold.HasValue && autoConfirmThreshold.Value > 85;
+                    bool blockedByFuzzyThreshold = computedConfidence < effectiveThreshold;
 
                     if (blockedByManualSetting || blockedByFuzzyThreshold)
                     {
@@ -704,7 +860,7 @@ public partial class BankReconciliationService(
                         bankTx.ReviewReason = ReconciliationReviewReason.None;
                         bankTx.ReviewReasonExplanation = blockedByManualSetting
                             ? $"Matched {resolution.DriverName} ({resolution.VehicleRegistrationNumber}). Manual purpose routing is enabled — confirm before applying."
-                            : $"Fuzzy match for {resolution.DriverName} ({resolution.VehicleRegistrationNumber}) is below auto-confirm confidence threshold ({autoConfirmThreshold}%). Confirm before applying.";
+                            : $"Fuzzy match ({computedConfidence}%) for {resolution.DriverName} ({resolution.VehicleRegistrationNumber}) is below auto-confirm confidence threshold ({effectiveThreshold}%). Confirm before applying.";
                         matchedPendingCount++;
                         newImported++;
                         newTransactions.Add(bankTx);
@@ -1292,6 +1448,12 @@ public partial class BankReconciliationService(
             .FirstOrDefaultAsync(t => t.Id == dto.BankTransactionId, cancellationToken)
             ?? throw new KeyNotFoundException($"Bank transaction #{dto.BankTransactionId} not found.");
 
+        await EnsureNotInClosedPeriodAsync(bankTx.TransactionDate, "apply manual correction to bank transaction", cancellationToken);
+        if (dto.CorrectedDate.HasValue)
+        {
+            await EnsureNotInClosedPeriodAsync(dto.CorrectedDate.Value, "move bank transaction date", cancellationToken);
+        }
+
         var driver = await _dbContext.Drivers.FindAsync([dto.DriverId], cancellationToken)
             ?? throw new InvalidOperationException($"Driver #{dto.DriverId} does not exist.");
 
@@ -1359,6 +1521,8 @@ public partial class BankReconciliationService(
             .FirstOrDefaultAsync(t => t.Id == bankTransactionId, cancellationToken)
             ?? throw new KeyNotFoundException($"Bank transaction #{bankTransactionId} not found.");
 
+        await EnsureNotInClosedPeriodAsync(bankTx.TransactionDate, "ignore bank transaction", cancellationToken);
+
         bankTx.Status = BankTransactionStatus.Ignored;
         bankTx.ManualCorrectionReason = reason;
 
@@ -1379,6 +1543,8 @@ public partial class BankReconciliationService(
         var bankTx = await _dbContext.BankTransactions
             .FirstOrDefaultAsync(t => t.Id == bankTransactionId, cancellationToken)
             ?? throw new KeyNotFoundException($"Bank transaction #{bankTransactionId} not found.");
+
+        await EnsureNotInClosedPeriodAsync(bankTx.TransactionDate, "restore ignored bank transaction", cancellationToken);
 
         // Re-evaluate resolution
         var resolution = await _paymentResolutionService.ResolvePaymentAsync(new PaymentResolutionRequestDto(
@@ -1482,6 +1648,8 @@ public partial class BankReconciliationService(
         var originalTx = await _dbContext.BankTransactions
             .FirstOrDefaultAsync(t => t.Id == originalTxId, cancellationToken)
             ?? throw new KeyNotFoundException($"Original transaction #{originalTxId} not found.");
+
+        await EnsureNotInClosedPeriodAsync(originalTx.TransactionDate, "reverse bank transaction", cancellationToken);
 
         var reversalRef = $"REV-{originalTx.ExternalTransactionReference}";
         var fingerprint = ComputeFingerprint(
@@ -2327,5 +2495,40 @@ public partial class BankReconciliationService(
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         return new WebhookReversalResultDto(true, "Reversed", bankTx.Id, reversalJournalId, $"Transaction {bankTx.ExternalTransactionReference} reversed.");
+    }
+
+    private async Task EnsureNotInClosedPeriodAsync(DateTime date, string operation, CancellationToken cancellationToken = default)
+    {
+        var day = date.Date;
+        bool inClosed = await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed
+                        && day >= p.StartDate.Date
+                        && day <= p.EndDate.Date, cancellationToken);
+        if (inClosed)
+        {
+            throw new InvalidOperationException($"Cannot {operation} dated {day:yyyy-MM-dd} because its accounting period is closed.");
+        }
+    }
+
+    internal static int ComputeMatchConfidencePercent(string? depositorName, string? matchedName)
+    {
+        var a = DriverService.NormalizeAlias(depositorName ?? string.Empty);
+        var b = DriverService.NormalizeAlias(matchedName ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return 0;
+        if (string.Equals(a, b, StringComparison.Ordinal)) return 100;
+
+        var tokensA = a.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var tokensB = b.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        int overlap = tokensA.Intersect(tokensB, StringComparer.Ordinal).Count();
+        int union = tokensA.Union(tokensB, StringComparer.Ordinal).Count();
+        double jaccard = union > 0 ? (double)overlap / union : 0.0;
+
+        // Penalize single-token partial matches heavily so they never auto-confirm
+        if (overlap < 2 && (tokensA.Length > 1 || tokensB.Length > 1))
+            return (int)Math.Round(jaccard * 60.0);
+
+        // Non-exact / reordered fuzzy matches cap at 90% so AutoConfirmConfidenceThreshold >= 95 routes to manual review
+        return Math.Min(90, (int)Math.Round(jaccard * 100.0));
     }
 }

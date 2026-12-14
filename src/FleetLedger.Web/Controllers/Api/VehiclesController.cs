@@ -205,6 +205,29 @@ public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbCon
         decimal nextServiceKm = lastService?.NextServiceMileage ?? ((Math.Floor(vehicle.CurrentOdometerKm / 5000m) + 1m) * 5000m);
         decimal kmRemaining = nextServiceKm - vehicle.CurrentOdometerKm;
 
+        if (kmRemaining <= 500m)
+        {
+            string title = kmRemaining <= 0m
+                ? $"Service Overdue: {vehicle.RegistrationNumber}"
+                : $"Service Due Soon: {vehicle.RegistrationNumber}";
+            string msg = kmRemaining <= 0m
+                ? $"Vehicle {vehicle.RegistrationNumber} has reached {vehicle.CurrentOdometerKm:N0} km (overdue by {Math.Abs(kmRemaining):N0} km past {nextServiceKm:N0} km target)."
+                : $"Vehicle {vehicle.RegistrationNumber} is at {vehicle.CurrentOdometerKm:N0} km ({kmRemaining:N0} km remaining until {nextServiceKm:N0} km service).";
+
+            _dbContext.Notifications.Add(new FleetLedger.Domain.Entities.Notification
+            {
+                NotificationType = NotificationType.MaintenanceDue,
+                Severity = kmRemaining <= 0m ? NotificationSeverity.Danger : NotificationSeverity.Warning,
+                Title = title,
+                Message = msg,
+                RelatedEntity = "Vehicle",
+                RelatedEntityId = vehicle.Id,
+                IsRead = false,
+                CreatedAt = DateTime.UtcNow
+            });
+            await _dbContext.SaveChangesAsync();
+        }
+
         return Ok(new
         {
             log.Id,

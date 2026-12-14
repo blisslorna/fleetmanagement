@@ -81,7 +81,8 @@ public class DailyRemittanceService(
                          && a.StartDate < nextDay
                          && (a.EndDate == null || a.EndDate >= targetDate)
                          && a.Status == AssignmentStatus.Active)
-                .OrderBy(a => a.StartDate)
+                .OrderBy(a => a.IsCoDriver)
+                .ThenBy(a => a.StartDate)
                 .ToListAsync();
 
             bool isNonRevenue = string.Equals(vehicle.VehicleType, "Personal / Non-Revenue", StringComparison.OrdinalIgnoreCase);
@@ -111,7 +112,7 @@ public class DailyRemittanceService(
                 ? 0m
                 : Math.Round(baseTarget * (holidayPct / 100m), 2, MidpointRounding.AwayFromZero);
 
-            var dayStatus = targetDate >= DateTime.UtcNow.Date ? DailyRemittanceDayStatus.Open : DailyRemittanceDayStatus.Closed;
+            var dayStatus = targetDate >= BusinessTime.GetCurrentBusinessDateEat() ? DailyRemittanceDayStatus.Open : DailyRemittanceDayStatus.Closed;
             var initialStatus = isHolidayPending
                 ? DailyRemittanceStatus.PendingHolidayDecision
                 : ((isExempt || isNonRevenue || (isPublicHoliday && effectiveInitialTarget == 0m))
@@ -189,7 +190,7 @@ public class DailyRemittanceService(
                         Driver = a.Driver!,
                         ShiftType = shiftType,
                         ScheduleStatus = shiftStatus,
-                        IndicativeTarget = (isRoutineDayOff || isExempt || isHolidayPending) ? 0m : effectiveInitialTarget,
+                        IndicativeTarget = 0m,
                         IsDayOff = isRoutineDayOff,
                         DayOffType = isRoutineDayOff ? "Routine" : null,
                         OccurrenceReason = vehicleOffRoadReason,
@@ -198,6 +199,10 @@ public class DailyRemittanceService(
                         HolidayWorkOutcome = workOutcome
                     });
                 }
+
+                DistributeTargetAcrossWorkingShifts(
+                    newRemittance.DriverShifts,
+                    (isExempt || isHolidayPending) ? 0m : effectiveInitialTarget);
 
                 _dbContext.DailyRemittances.Add(newRemittance);
                 existingRemittances.Add(newRemittance);
@@ -232,7 +237,7 @@ public class DailyRemittanceService(
                             Driver = a.Driver!,
                             ShiftType = shiftType,
                             ScheduleStatus = shiftStatus,
-                            IndicativeTarget = (isRoutineDayOff || isExempt || isHolidayPending) ? 0m : effectiveInitialTarget,
+                            IndicativeTarget = 0m,
                             IsDayOff = isRoutineDayOff,
                             DayOffType = isRoutineDayOff ? "Routine" : null,
                             OccurrenceReason = vehicleOffRoadReason,
@@ -243,6 +248,9 @@ public class DailyRemittanceService(
                         remittance.DriverShifts.Add(shift);
                         _dbContext.DailyRemittanceDriverShifts.Add(shift);
                     }
+                    DistributeTargetAcrossWorkingShifts(
+                        remittance.DriverShifts,
+                        (isExempt || isHolidayPending) ? 0m : effectiveInitialTarget);
                     hasNew = true;
                 }
 
@@ -315,7 +323,7 @@ public class DailyRemittanceService(
 
         bool hasStatusChange = false;
         bool isDateHolidayExempt = isPublicHoliday && holidayDecision?.DecisionStatus == HolidayDecisionStatus.Exempted;
-        var todayDate = DateTime.UtcNow.Date;
+        var todayDate = BusinessTime.GetCurrentBusinessDateEat();
         foreach (var r in existingRemittances)
         {
             bool allShiftsDayOff = r.DriverShifts.Count > 0 && r.DriverShifts.All(s => s.IsDayOff);
@@ -443,7 +451,7 @@ public class DailyRemittanceService(
 
         var dayStatus = items.Count > 0
             ? items[0].DayStatus
-            : (date.Date >= DateTime.UtcNow.Date ? DailyRemittanceDayStatus.Open : DailyRemittanceDayStatus.Closed);
+            : (date.Date >= BusinessTime.GetCurrentBusinessDateEat() ? DailyRemittanceDayStatus.Open : DailyRemittanceDayStatus.Closed);
 
         return new FleetDailySummaryDto(
             Date: date.Date,
@@ -477,6 +485,9 @@ public class DailyRemittanceService(
 
         if (remittance == null)
             return Result<RemittanceDetailDto>.Failure("Remittance record not found.");
+
+        if (await IsDateInClosedPeriodAsync(remittance.RemittanceDate))
+            return Result<RemittanceDetailDto>.Failure($"Cannot configure daily shifts for {remittance.RemittanceDate:yyyy-MM-dd} because its accounting period is closed.");
 
         var totalAdjustments = remittance.Adjustments.Sum(a => a.AmountAdjustment);
         var effectiveTarget = remittance.GetEffectiveTarget();
@@ -654,6 +665,9 @@ public class DailyRemittanceService(
         if (remittance == null)
             return Result<RemittanceDetailDto>.Failure("Remittance record not found.");
 
+        if (await IsDateInClosedPeriodAsync(remittance.RemittanceDate))
+            return Result<RemittanceDetailDto>.Failure($"Cannot configure daily shifts for {remittance.RemittanceDate:yyyy-MM-dd} because its accounting period is closed.");
+
         // Shifts are preserved for operational scheduling, shift times, and payment identification.
         // Invariant: Do not divide the vehicle target among drivers or create individual financial obligations.
 
@@ -787,6 +801,9 @@ public class DailyRemittanceService(
         if (remittance == null)
             return Result<RemittanceItemDto>.Failure("Remittance record not found.");
 
+        if (await IsDateInClosedPeriodAsync(remittance.RemittanceDate))
+            return Result<RemittanceItemDto>.Failure($"Cannot adjust target for {remittance.RemittanceDate:yyyy-MM-dd} because its accounting period is closed.");
+
         if (remittance.Status == DailyRemittanceStatus.Exempted)
             return Result<RemittanceItemDto>.Failure("Cannot adjust target of an exempted remittance.");
 
@@ -855,6 +872,9 @@ public class DailyRemittanceService(
             if (remittance == null)
                 return Result.Failure("Remittance record not found.");
 
+            if (await IsDateInClosedPeriodAsync(remittance.RemittanceDate))
+                return Result.Failure($"Cannot exempt remittance for {remittance.RemittanceDate:yyyy-MM-dd} because its accounting period is closed.");
+
             remittance.Status = DailyRemittanceStatus.Exempted;
             remittance.Notes = $"Exempted: {dto.Reason}";
             await _dbContext.SaveChangesAsync();
@@ -890,6 +910,9 @@ public class DailyRemittanceService(
     public async Task<Result> CloseOperatingDayAsync(DateTime date)
     {
         var targetDate = date.Date;
+        if (await IsDateInClosedPeriodAsync(targetDate))
+            return Result.Failure($"Cannot close operating day {targetDate:yyyy-MM-dd} because its accounting period is already closed.");
+
         var remittances = await _dbContext.DailyRemittances
             .Include(dr => dr.Allocations)
             .Include(dr => dr.Adjustments)
@@ -921,6 +944,9 @@ public class DailyRemittanceService(
     public async Task<Result> ReopenOperatingDayAsync(DateTime date)
     {
         var targetDate = date.Date;
+        if (await IsDateInClosedPeriodAsync(targetDate))
+            return Result.Failure($"Cannot reopen operating day {targetDate:yyyy-MM-dd} because its accounting period is closed.");
+
         var remittances = await _dbContext.DailyRemittances
             .Include(dr => dr.Allocations)
             .Include(dr => dr.Adjustments)
@@ -938,6 +964,43 @@ public class DailyRemittanceService(
 
         await _dbContext.SaveChangesAsync();
         return Result.Success();
+    }
+
+    private async Task<bool> IsDateInClosedPeriodAsync(DateTime date)
+    {
+        var targetDt = date.Date;
+        return await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed
+                        && targetDt >= p.StartDate.Date
+                        && targetDt <= p.EndDate.Date);
+    }
+
+    public static void DistributeTargetAcrossWorkingShifts(
+        ICollection<DailyRemittanceDriverShift> shifts,
+        decimal authoritativeTarget)
+    {
+        var working = shifts
+            .Where(s => !s.IsDayOff && s.ScheduleStatus != ScheduleStatus.Cancelled)
+            .OrderBy(s => s.IsReplacementDriver)
+            .ThenBy(s => s.Id)
+            .ToList();
+
+        foreach (var s in shifts)
+        {
+            s.IndicativeTarget = 0m;
+        }
+
+        if (working.Count == 0 || authoritativeTarget <= 0m)
+            return;
+
+        decimal baseShare = Math.Floor((authoritativeTarget / working.Count) * 100m) / 100m;
+        decimal remainder = Math.Round(authoritativeTarget - (baseShare * working.Count), 2, MidpointRounding.AwayFromZero);
+
+        for (int i = 0; i < working.Count; i++)
+        {
+            working[i].IndicativeTarget = i == 0 ? baseShare + remainder : baseShare;
+        }
     }
 
     /// <summary>

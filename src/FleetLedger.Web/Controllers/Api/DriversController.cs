@@ -237,26 +237,21 @@ public class DriversController(
         if (photo == null || photo.Length == 0)
             return BadRequest(new { message = "No image file provided." });
 
-        if (photo.Length > 5 * 1024 * 1024)
-            return BadRequest(new { message = "Image size cannot exceed 5MB." });
-
-        var ext = Path.GetExtension(photo.FileName).ToLowerInvariant();
-        var allowedExtensions = new[] { ".jpg", ".jpeg", ".png", ".webp" };
-        if (!allowedExtensions.Contains(ext))
-            return BadRequest(new { message = "Only JPG, PNG, and WebP images are allowed." });
+        if (!ValidateUploadedFile(photo, AllowedPhotoExtensions, MaxPhotoBytes, out string validatedExt, out string? uploadError))
+            return BadRequest(new { message = uploadError });
 
         var driver = await _dbContext.Drivers.FindAsync(id);
         if (driver == null)
             return NotFound(new { message = "Driver not found." });
 
-        var webRoot = _webHostEnvironment.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+        var webRoot = _webHostEnvironment?.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
         var uploadsFolder = Path.Combine(webRoot, "uploads", "drivers");
         if (!Directory.Exists(uploadsFolder))
         {
             Directory.CreateDirectory(uploadsFolder);
         }
 
-        var fileName = $"driver_{id}_{DateTime.UtcNow.Ticks}{ext}";
+        var fileName = $"{Guid.NewGuid():N}{validatedExt}";
         var filePath = Path.Combine(uploadsFolder, fileName);
 
         using (var stream = new FileStream(filePath, FileMode.Create))
@@ -303,10 +298,14 @@ public class DriversController(
         string? documentUrl = null;
         if (request.DocumentFile != null && request.DocumentFile.Length > 0)
         {
-            var uploadsFolder = Path.Combine(_webHostEnvironment.WebRootPath, "uploads", "compliance");
+            if (!ValidateUploadedFile(request.DocumentFile, AllowedComplianceExtensions, MaxComplianceBytes, out string validatedExt, out string? uploadError))
+                return BadRequest(new { message = uploadError });
+
+            var webRoot = _webHostEnvironment?.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+            var uploadsFolder = Path.Combine(webRoot, "uploads", "compliance");
             Directory.CreateDirectory(uploadsFolder);
-            
-            var fileName = $"{id}_{Guid.NewGuid()}{Path.GetExtension(request.DocumentFile.FileName)}";
+
+            var fileName = $"{Guid.NewGuid():N}{validatedExt}";
             var filePath = Path.Combine(uploadsFolder, fileName);
 
             using (var stream = new FileStream(filePath, FileMode.Create))
@@ -356,10 +355,14 @@ public class DriversController(
 
         if (request.DocumentFile != null && request.DocumentFile.Length > 0)
         {
-            var uploadsFolder = Path.Combine(_webHostEnvironment.WebRootPath, "uploads", "compliance");
+            if (!ValidateUploadedFile(request.DocumentFile, AllowedComplianceExtensions, MaxComplianceBytes, out string validatedExt, out string? uploadError))
+                return BadRequest(new { message = uploadError });
+
+            var webRoot = _webHostEnvironment?.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+            var uploadsFolder = Path.Combine(webRoot, "uploads", "compliance");
             Directory.CreateDirectory(uploadsFolder);
-            
-            var fileName = $"{id}_{Guid.NewGuid()}{Path.GetExtension(request.DocumentFile.FileName)}";
+
+            var fileName = $"{Guid.NewGuid():N}{validatedExt}";
             var filePath = Path.Combine(uploadsFolder, fileName);
 
             using (var stream = new FileStream(filePath, FileMode.Create))
@@ -372,7 +375,7 @@ public class DriversController(
             {
                 try
                 {
-                    var oldFilePath = Path.Combine(_webHostEnvironment.WebRootPath, record.DocumentUrl.TrimStart('/'));
+                    var oldFilePath = Path.Combine(webRoot, record.DocumentUrl.TrimStart('/'));
                     if (System.IO.File.Exists(oldFilePath))
                     {
                         System.IO.File.Delete(oldFilePath);
@@ -421,6 +424,68 @@ public class DriversController(
         await _dbContext.SaveChangesAsync();
 
         return Ok(new { success = true });
+    }
+
+    private const long MaxPhotoBytes = 5 * 1024 * 1024;
+    private const long MaxComplianceBytes = 10 * 1024 * 1024;
+    private static readonly string[] AllowedPhotoExtensions = [".jpg", ".jpeg", ".png", ".webp"];
+    private static readonly string[] AllowedComplianceExtensions = [".pdf", ".jpg", ".jpeg", ".png"];
+
+    private static bool ValidateUploadedFile(
+        IFormFile file,
+        string[] allowedExtensions,
+        long maxBytes,
+        out string validatedExtension,
+        out string? error)
+    {
+        validatedExtension = string.Empty;
+        error = null;
+
+        if (file.Length <= 0 || file.Length > maxBytes)
+        {
+            error = $"File size must be between 1 byte and {maxBytes / (1024 * 1024)} MB.";
+            return false;
+        }
+
+        string ext = Path.GetExtension(file.FileName ?? string.Empty).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(ext) || !allowedExtensions.Contains(ext))
+        {
+            error = $"Unsupported file type '{ext}'. Allowed types: {string.Join(", ", allowedExtensions)}.";
+            return false;
+        }
+
+        string contentType = (file.ContentType ?? string.Empty).ToLowerInvariant();
+        if (contentType.Contains("html") || contentType.Contains("svg") || contentType.Contains("javascript") || contentType.Contains("executable"))
+        {
+            error = "Disallowed file content type.";
+            return false;
+        }
+
+        byte[] header = new byte[12];
+        int bytesRead;
+        using (var stream = file.OpenReadStream())
+        {
+            bytesRead = stream.Read(header, 0, header.Length);
+        }
+
+        bool validMagic = ext switch
+        {
+            ".pdf" => bytesRead >= 4 && header[0] == 0x25 && header[1] == 0x50 && header[2] == 0x44 && header[3] == 0x46,
+            ".png" => bytesRead >= 8 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47,
+            ".jpg" or ".jpeg" => bytesRead >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+            ".webp" => bytesRead >= 12 && header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46 &&
+                       header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50,
+            _ => false
+        };
+
+        if (!validMagic)
+        {
+            error = $"File content does not match the '{ext}' file format.";
+            return false;
+        }
+
+        validatedExtension = ext;
+        return true;
     }
 }
 

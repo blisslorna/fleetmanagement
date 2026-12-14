@@ -15,9 +15,17 @@ namespace FleetLedger.Web.Controllers.Api;
 [Authorize]
 [RequirePermission("financial.maintenance_view", "financial.maintenance", "fleet.view", "fleet.manage", "fleet.shifts")]
 [Route("api/[controller]")]
-public class MaintenanceController(IMaintenanceService maintenanceService) : ControllerBase
+public class MaintenanceController(IMaintenanceService maintenanceService, IFleetPushService? pushService = null) : ControllerBase
 {
     private readonly IMaintenanceService _maintenanceService = maintenanceService;
+    private readonly IFleetPushService? _pushService = pushService;
+
+    private async Task NotifyMaintenanceChangedAsync()
+    {
+        if (_pushService == null) return;
+        await _pushService.PushMaintenanceUpdateAsync();
+        await _pushService.PushDashboardUpdateAsync();
+    }
 
     [HttpGet]
     public async Task<IActionResult> GetRecords([FromQuery] int? vehicleId = null)
@@ -71,6 +79,7 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
         try
         {
             var created = await _maintenanceService.CreateDowntimeAsync(dto);
+            await NotifyMaintenanceChangedAsync();
             return Ok(created);
         }
         catch (InvalidOperationException ex)
@@ -92,6 +101,7 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
         {
             var effectiveDto = dto.Id == id ? dto : dto with { Id = id };
             var updated = await _maintenanceService.UpdateDowntimeAsync(effectiveDto);
+            await NotifyMaintenanceChangedAsync();
             return Ok(updated);
         }
         catch (InvalidOperationException ex)
@@ -111,6 +121,7 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
                 return NotFound(new { message = "Vehicle downtime record not found." });
 
             var updated = await _maintenanceService.GetUnifiedDowntimeByIdAsync(id);
+            await NotifyMaintenanceChangedAsync();
             return Ok(updated);
         }
         catch (InvalidOperationException ex)
@@ -126,6 +137,7 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
         try
         {
             var record = await _maintenanceService.CreateMaintenanceAsync(dto);
+            await NotifyMaintenanceChangedAsync();
             return Ok(record);
         }
         catch (InvalidOperationException ex)
@@ -142,6 +154,7 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
         {
             var effectiveDto = dto.Id == id ? dto : dto with { Id = id };
             var updated = await _maintenanceService.UpdateMaintenanceAsync(effectiveDto);
+            await NotifyMaintenanceChangedAsync();
             return Ok(updated);
         }
         catch (InvalidOperationException ex)
@@ -161,6 +174,7 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
                 return NotFound(new { message = "Maintenance record not found." });
 
             var updated = await _maintenanceService.GetMaintenanceByIdAsync(id);
+            await NotifyMaintenanceChangedAsync();
             return Ok(updated);
         }
         catch (InvalidOperationException ex)
@@ -182,6 +196,7 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
             if (!ok)
                 return NotFound(new { message = "Maintenance record not found." });
 
+            await NotifyMaintenanceChangedAsync();
             return Ok(new { success = true, id, status = "Cancelled" });
         }
         catch (InvalidOperationException ex)
@@ -203,6 +218,7 @@ public class MaintenanceController(IMaintenanceService maintenanceService) : Con
             if (!ok)
                 return NotFound(new { message = "Vehicle downtime record not found." });
 
+            await NotifyMaintenanceChangedAsync();
             return Ok(new { success = true, id, status = "Cancelled" });
         }
         catch (InvalidOperationException ex)

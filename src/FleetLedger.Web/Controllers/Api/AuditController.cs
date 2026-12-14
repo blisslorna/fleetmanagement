@@ -326,16 +326,34 @@ public class AuditController(
     }
 
     [HttpPost("webhooks/{id}/replay")]
-    [RequirePermission("admin.audit_export")]
+    [RequirePermission("financial.reconcile")]
     public async Task<IActionResult> ReplayWebhook(int id)
     {
         if (_dbContext == null || _reconService == null)
             return BadRequest(new { success = false, message = "Webhook replay service unavailable." });
 
-        var log = await _dbContext.WebhookAuditLogs.FirstOrDefaultAsync(w => w.Id == id);
+        var log = await _dbContext.WebhookAuditLogs.AsNoTracking().FirstOrDefaultAsync(w => w.Id == id);
         if (log == null)
             return NotFound(new { success = false, message = "Webhook log entry not found." });
 
+        if (log.HttpStatusCode == 401 ||
+            (!string.IsNullOrWhiteSpace(log.ErrorMessage) &&
+             (log.ErrorMessage.Contains("signature", StringComparison.OrdinalIgnoreCase) ||
+              log.ErrorMessage.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
+              log.ErrorMessage.Contains("allowlisted", StringComparison.OrdinalIgnoreCase))))
+        {
+            await _auditService.LogAsync(
+                "WebhookReplayBlocked",
+                "WebhookAuditLog",
+                log.Id.ToString(),
+                $"HTTP {log.HttpStatusCode} ({log.Outcome})",
+                "Blocked",
+                $"Blocked replay of unauthenticated/rejected webhook #{log.Id}.",
+                User.Identity?.Name ?? "System");
+            return BadRequest(new { success = false, message = "Cannot replay a webhook that failed authentication (401)." });
+        }
+
+        string actor = User.Identity?.Name ?? "System";
         var sw = Stopwatch.StartNew();
         try
         {
@@ -345,11 +363,33 @@ public class AuditController(
                 if (req == null) return BadRequest(new { success = false, message = "Invalid reversal payload." });
                 var res = await _reconService.ProcessWebhookReversalAsync(req);
                 sw.Stop();
-                log.Outcome = res.Outcome;
-                log.HttpStatusCode = res.Success ? 200 : 404;
-                log.ErrorMessage = res.Success ? null : res.Message;
-                log.ElapsedMs = sw.ElapsedMilliseconds;
+                int statusCode = res.Success ? 200 : 404;
+
+                _dbContext.WebhookAuditLogs.Add(new Domain.Entities.WebhookAuditLog
+                {
+                    CreatedAt = DateTime.UtcNow,
+                    SourceChannel = log.SourceChannel,
+                    Endpoint = $"{log.Endpoint} [REPLAY:{log.Id}]",
+                    EventType = log.EventType,
+                    ExternalTransactionId = log.ExternalTransactionId,
+                    HttpStatusCode = statusCode,
+                    Outcome = res.Outcome,
+                    ErrorMessage = res.Success ? null : res.Message,
+                    RawPayload = log.RawPayload,
+                    ElapsedMs = sw.ElapsedMilliseconds,
+                    RemoteIp = HttpContext?.Connection?.RemoteIpAddress?.ToString()
+                });
                 await _dbContext.SaveChangesAsync();
+
+                await _auditService.LogAsync(
+                    "WebhookReplayed",
+                    "WebhookAuditLog",
+                    log.Id.ToString(),
+                    $"{log.Outcome} (HTTP {log.HttpStatusCode})",
+                    $"{res.Outcome} (HTTP {statusCode})",
+                    $"Replayed reversal webhook #{log.Id} ({log.ExternalTransactionId}).",
+                    actor);
+
                 return Ok(new { success = res.Success, outcome = res.Outcome, message = res.Message });
             }
             else
@@ -358,24 +398,66 @@ public class AuditController(
                 if (req == null) return BadRequest(new { success = false, message = "Invalid payment payload." });
                 var res = await _reconService.ProcessIncomingBankPaymentAsync(req);
                 sw.Stop();
-                log.Outcome = string.Equals(res.Message, "Transaction reference already processed.", StringComparison.OrdinalIgnoreCase)
+                string replayOutcome = string.Equals(res.Message, "Transaction reference already processed.", StringComparison.OrdinalIgnoreCase)
                     ? "DuplicateIgnored"
                     : "Created";
-                log.HttpStatusCode = 200;
-                log.ErrorMessage = null;
-                log.ElapsedMs = sw.ElapsedMilliseconds;
+
+                _dbContext.WebhookAuditLogs.Add(new Domain.Entities.WebhookAuditLog
+                {
+                    CreatedAt = DateTime.UtcNow,
+                    SourceChannel = log.SourceChannel,
+                    Endpoint = $"{log.Endpoint} [REPLAY:{log.Id}]",
+                    EventType = log.EventType,
+                    ExternalTransactionId = log.ExternalTransactionId,
+                    HttpStatusCode = 200,
+                    Outcome = replayOutcome,
+                    ErrorMessage = null,
+                    RawPayload = log.RawPayload,
+                    ElapsedMs = sw.ElapsedMilliseconds,
+                    RemoteIp = HttpContext?.Connection?.RemoteIpAddress?.ToString()
+                });
                 await _dbContext.SaveChangesAsync();
-                return Ok(new { success = true, outcome = log.Outcome, result = res });
+
+                await _auditService.LogAsync(
+                    "WebhookReplayed",
+                    "WebhookAuditLog",
+                    log.Id.ToString(),
+                    $"{log.Outcome} (HTTP {log.HttpStatusCode})",
+                    $"{replayOutcome} (HTTP 200)",
+                    $"Replayed payment webhook #{log.Id} ({log.ExternalTransactionId}).",
+                    actor);
+
+                return Ok(new { success = true, outcome = replayOutcome, result = res });
             }
         }
         catch (Exception ex)
         {
             sw.Stop();
-            log.Outcome = "Failed";
-            log.HttpStatusCode = 400;
-            log.ErrorMessage = ex.Message;
-            log.ElapsedMs = sw.ElapsedMilliseconds;
+            _dbContext.WebhookAuditLogs.Add(new Domain.Entities.WebhookAuditLog
+            {
+                CreatedAt = DateTime.UtcNow,
+                SourceChannel = log.SourceChannel,
+                Endpoint = $"{log.Endpoint} [REPLAY:{log.Id}]",
+                EventType = log.EventType,
+                ExternalTransactionId = log.ExternalTransactionId,
+                HttpStatusCode = 400,
+                Outcome = "Failed",
+                ErrorMessage = ex.Message,
+                RawPayload = log.RawPayload,
+                ElapsedMs = sw.ElapsedMilliseconds,
+                RemoteIp = HttpContext?.Connection?.RemoteIpAddress?.ToString()
+            });
             await _dbContext.SaveChangesAsync();
+
+            await _auditService.LogAsync(
+                "WebhookReplayed",
+                "WebhookAuditLog",
+                log.Id.ToString(),
+                $"{log.Outcome} (HTTP {log.HttpStatusCode})",
+                "Failed (HTTP 400)",
+                $"Replay of webhook #{log.Id} failed: {ex.Message}",
+                actor);
+
             return BadRequest(new { success = false, message = ex.Message });
         }
     }

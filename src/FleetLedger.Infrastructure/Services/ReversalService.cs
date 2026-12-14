@@ -408,6 +408,10 @@ public class ReversalService(
             if (allocation.Status == PaymentAllocationStatus.Reversed)
                 return Result<ReversalResultDto>.Failure($"Payment allocation ID {allocationId} is already reversed.");
 
+            var remDate = allocation.DailyRemittance?.RemittanceDate ?? allocation.Payment?.PaymentDate;
+            if (remDate.HasValue && await IsDateInClosedPeriodAsync(remDate.Value))
+                return Result<ReversalResultDto>.Failure($"Cannot reverse allocation dated {remDate.Value:yyyy-MM-dd} because its accounting period is closed.");
+
             decimal originalAllocated = allocation.AllocatedAmount;
             decimal reversalAmount = amount ?? originalAllocated;
 
@@ -579,6 +583,9 @@ public class ReversalService(
 
             if (payment.Status == PaymentStatus.Reversed)
                 return Result<ReversalResultDto>.Failure($"Payment ID {paymentId} is already fully reversed.");
+
+            if (await IsDateInClosedPeriodAsync(payment.PaymentDate))
+                return Result<ReversalResultDto>.Failure($"Cannot reverse payment dated {payment.PaymentDate:yyyy-MM-dd} because its accounting period is closed.");
 
             decimal originalPaymentAmount = payment.Amount;
             var priorReversalsSum = await _dbContext.FinancialReversalRecords
@@ -850,6 +857,9 @@ public class ReversalService(
         if (bankTx.Status == BankTransactionStatus.Reversed)
             return Result<ReversalResultDto>.Failure($"Bank transaction ID {bankTransactionId} is already reversed.");
 
+        if (await IsDateInClosedPeriodAsync(bankTx.TransactionDate))
+            return Result<ReversalResultDto>.Failure($"Cannot reverse bank transaction dated {bankTx.TransactionDate:yyyy-MM-dd} because its accounting period is closed.");
+
         // If an authoritative Payment was created, reverse via ReversePaymentAsync
         if (bankTx.PaymentId.HasValue)
         {
@@ -951,80 +961,119 @@ public class ReversalService(
         if (expense.Status == ExpenseStatus.Voided)
             return Result<ReversalResultDto>.Failure($"Expense ID {expenseId} is already reversed.");
 
+        if (await IsDateInClosedPeriodAsync(expense.ExpenseDate))
+            return Result<ReversalResultDto>.Failure($"Cannot void expense dated {expense.ExpenseDate:yyyy-MM-dd} because its accounting period is closed.");
+
         var reversalRef = GenerateReversalReference();
 
-        // 1. Mark expense as Reversed (preserving historical record - Rule D)
-        expense.Status = ExpenseStatus.Voided;
-        expense.VoidReason = reason;
-        expense.VoidedBy = initiatedBy;
-        expense.VoidedAt = DateTime.UtcNow;
-
-        // 2. Preserve linked maintenance record without erasing history (Rule F)
-        var maint = await _dbContext.MaintenanceRecords.FirstOrDefaultAsync(m => m.ExpenseId == expenseId);
-        if (maint != null)
+        await using var tx = _dbContext.Database.IsRelational() && _dbContext.Database.CurrentTransaction == null
+            ? await _dbContext.Database.BeginTransactionAsync()
+            : null;
+        try
         {
-            maint.Notes = (maint.Notes ?? "") + $" [Linked expense ID {expenseId} reversed on {DateTime.UtcNow:yyyy-MM-dd}: {reason}]";
+            var prevStatus = expense.Status;
+            var prevVoidReason = expense.VoidReason;
+            var prevVoidedBy = expense.VoidedBy;
+            var prevVoidedAt = expense.VoidedAt;
+
+            // 1. Mark expense as Reversed (preserving historical record - Rule D)
+            expense.Status = ExpenseStatus.Voided;
+            expense.VoidReason = reason;
+            expense.VoidedBy = initiatedBy;
+            expense.VoidedAt = DateTime.UtcNow;
+
+            // 2. Preserve linked maintenance record without erasing history (Rule F)
+            var maint = await _dbContext.MaintenanceRecords.FirstOrDefaultAsync(m => m.ExpenseId == expenseId);
+            string? prevMaintNotes = maint?.Notes;
+            if (maint != null)
+            {
+                maint.Notes = (maint.Notes ?? "") + $" [Linked expense ID {expenseId} reversed on {DateTime.UtcNow:yyyy-MM-dd}: {reason}]";
+            }
+
+            // 3. Create universal reversal record
+            var reversalRecord = new FinancialReversalRecord
+            {
+                ReversalReferenceNumber = reversalRef,
+                EntityType = ReversalEntityType.Expense,
+                EntityId = expense.Id,
+                ActionType = ReversalActionType.Reversal,
+                OriginalAmount = expense.Amount,
+                ReversedAmount = expense.Amount,
+                RemainingEffectiveAmount = 0m,
+                Currency = "KES",
+                ReasonCategory = reasonCategory,
+                ReasonDescription = reason,
+                ReversalDate = DateTime.UtcNow,
+                EffectiveAccountingDate = expense.ExpenseDate,
+                InitiatedBy = initiatedBy,
+                AuthorizedBy = authorizedBy,
+                Status = FinancialReversalStatus.Completed,
+                IdempotencyKey = idempotencyKey.Trim(),
+                FinancialImpactSummary = $"Reversed expense ID {expense.Id} (KES {expense.Amount:N2}). Excluded from operating expenses. Maintenance history preserved."
+            };
+
+            _dbContext.FinancialReversalRecords.Add(reversalRecord);
+            await _dbContext.SaveChangesAsync();
+
+            string expAcct = expense.Category switch
+            {
+                ExpenseCategory.Fuel => AccountingCodes.FuelAndOperatingCosts,
+                ExpenseCategory.Maintenance or ExpenseCategory.Repairs or ExpenseCategory.Tyres or ExpenseCategory.SpareParts => AccountingCodes.RepairsAndMaintenance,
+                ExpenseCategory.Insurance or ExpenseCategory.Licence or ExpenseCategory.Inspection => AccountingCodes.InsuranceAndLicensing,
+                ExpenseCategory.DriverAllowance or ExpenseCategory.CarWash or ExpenseCategory.Cleaning or ExpenseCategory.Parking => AccountingCodes.VehicleOperatingExpenses,
+                ExpenseCategory.BankAndMobileMoneyFees => AccountingCodes.BankAndMpesaCharges,
+                _ => AccountingCodes.AdministrativeExpenses
+            };
+            string debitAcct = AccountingCodes.IsUnpaidOrCreditMethod(expense.PaymentMethod)
+                ? AccountingCodes.AccountsPayable
+                : AccountingCodes.AccountsReceivable;
+            var jrnRes = await _journalService.PostJournalAsync(new PostJournalRequestDto(
+                AccountingDate: BusinessTime.GetCurrentBusinessDateEat(),
+                Description: $"Void expense #{expense.Id}: {reason}",
+                SourceType: AccountingSourceType.ExpenseVoid,
+                SourceRecordId: expense.Id.ToString(),
+                Lines:
+                [
+                    new(debitAcct, expense.Amount, 0m, $"Expense reversal without cash refund ({expense.PaymentMethod})", expense.VehicleId),
+                    new(expAcct, 0m, expense.Amount, $"Voided: {expense.Description}", expense.VehicleId)
+                ],
+                IdempotencyKey: $"EXPENSE_VOID:{expense.Id}"), initiatedBy);
+            if (!jrnRes.IsSuccess)
+            {
+                if (tx != null)
+                {
+                    await tx.RollbackAsync();
+                }
+                else
+                {
+                    expense.Status = prevStatus;
+                    expense.VoidReason = prevVoidReason;
+                    expense.VoidedBy = prevVoidedBy;
+                    expense.VoidedAt = prevVoidedAt;
+                    if (maint != null) maint.Notes = prevMaintNotes;
+                    _dbContext.FinancialReversalRecords.Remove(reversalRecord);
+                    await _dbContext.SaveChangesAsync();
+                }
+                return Result<ReversalResultDto>.Failure($"Expense void journal posting failed: {jrnRes.ErrorMessage}");
+            }
+
+            if (tx != null) await tx.CommitAsync();
+
+            await _auditService.LogAsync(
+                action: "ExpenseReversed",
+                entity: "Expense",
+                entityId: expenseId.ToString(),
+                oldValue: $"Amount: KES {expense.Amount:N2}, Status: Active",
+                newValue: "Status: Reversed",
+                description: $"Reversal {reversalRef}: {reason}");
+
+            return Result<ReversalResultDto>.Success(MapToDto(reversalRecord));
         }
-
-        // 3. Create universal reversal record
-        var reversalRecord = new FinancialReversalRecord
+        catch
         {
-            ReversalReferenceNumber = reversalRef,
-            EntityType = ReversalEntityType.Expense,
-            EntityId = expense.Id,
-            ActionType = ReversalActionType.Reversal,
-            OriginalAmount = expense.Amount,
-            ReversedAmount = expense.Amount,
-            RemainingEffectiveAmount = 0m,
-            Currency = "KES",
-            ReasonCategory = reasonCategory,
-            ReasonDescription = reason,
-            ReversalDate = DateTime.UtcNow,
-            EffectiveAccountingDate = expense.ExpenseDate,
-            InitiatedBy = initiatedBy,
-            AuthorizedBy = authorizedBy,
-            Status = FinancialReversalStatus.Completed,
-            IdempotencyKey = idempotencyKey.Trim(),
-            FinancialImpactSummary = $"Reversed expense ID {expense.Id} (KES {expense.Amount:N2}). Excluded from operating expenses. Maintenance history preserved."
-        };
-
-        _dbContext.FinancialReversalRecords.Add(reversalRecord);
-        await _dbContext.SaveChangesAsync();
-
-        string expAcct = expense.Category switch
-        {
-            ExpenseCategory.Fuel => AccountingCodes.FuelAndOperatingCosts,
-            ExpenseCategory.Maintenance or ExpenseCategory.Repairs or ExpenseCategory.Tyres or ExpenseCategory.SpareParts => AccountingCodes.RepairsAndMaintenance,
-            ExpenseCategory.Insurance or ExpenseCategory.Licence or ExpenseCategory.Inspection => AccountingCodes.InsuranceAndLicensing,
-            ExpenseCategory.DriverAllowance or ExpenseCategory.CarWash or ExpenseCategory.Cleaning or ExpenseCategory.Parking => AccountingCodes.VehicleOperatingExpenses,
-            _ => AccountingCodes.AdministrativeExpenses
-        };
-        string debitAcct = AccountingCodes.IsUnpaidOrCreditMethod(expense.PaymentMethod)
-            ? AccountingCodes.AccountsPayable
-            : AccountingCodes.AccountsReceivable;
-        var jrnRes = await _journalService.PostJournalAsync(new PostJournalRequestDto(
-            AccountingDate: BusinessTime.GetCurrentBusinessDateEat(),
-            Description: $"Void expense #{expense.Id}: {reason}",
-            SourceType: AccountingSourceType.ExpenseVoid,
-            SourceRecordId: expense.Id.ToString(),
-            Lines:
-            [
-                new(debitAcct, expense.Amount, 0m, $"Expense reversal without cash refund ({expense.PaymentMethod})", expense.VehicleId),
-                new(expAcct, 0m, expense.Amount, $"Voided: {expense.Description}", expense.VehicleId)
-            ],
-            IdempotencyKey: $"EXPENSE_VOID:{expense.Id}"), initiatedBy);
-        if (!jrnRes.IsSuccess)
-            return Result<ReversalResultDto>.Failure($"Expense void journal posting failed: {jrnRes.ErrorMessage}");
-
-        await _auditService.LogAsync(
-            action: "ExpenseReversed",
-            entity: "Expense",
-            entityId: expenseId.ToString(),
-            oldValue: $"Amount: KES {expense.Amount:N2}, Status: Active",
-            newValue: "Status: Reversed",
-            description: $"Reversal {reversalRef}: {reason}");
-
-        return Result<ReversalResultDto>.Success(MapToDto(reversalRecord));
+            if (tx != null) await tx.RollbackAsync();
+            throw;
+        }
     }
 
     public async Task<Result<ReversalResultDto>> RecordSupplierRefundAsync(SupplierRefundRequestDto request)
@@ -1068,69 +1117,101 @@ public class ReversalService(
 
         var reversalRef = GenerateReversalReference();
         decimal remainingEffective = eligibleRefund - request.RefundAmount;
+        var effectiveRefundDate = request.RefundDate ?? BusinessTime.GetCurrentBusinessDateEat();
 
-        // Append auditable note to expense (Rule D - preserve original expense amount and history)
-        expense.Notes = (expense.Notes ?? "") +
-            $" [Supplier refund KES {request.RefundAmount:N2} ({reversalRef}): {request.ReasonDescription}]";
+        if (await IsDateInClosedPeriodAsync(effectiveRefundDate))
+            return Result<ReversalResultDto>.Failure($"Cannot record supplier refund on {effectiveRefundDate:yyyy-MM-dd} because that accounting period is closed.");
 
-        var reversalRecord = new FinancialReversalRecord
+        await using var tx = _dbContext.Database.IsRelational() && _dbContext.Database.CurrentTransaction == null
+            ? await _dbContext.Database.BeginTransactionAsync()
+            : null;
+        try
         {
-            ReversalReferenceNumber = reversalRef,
-            EntityType = ReversalEntityType.SupplierRefund,
-            EntityId = expense.Id,
-            ActionType = ReversalActionType.Correction,
-            OriginalAmount = expense.Amount,
-            ReversedAmount = request.RefundAmount,
-            RemainingEffectiveAmount = remainingEffective,
-            Currency = "KES",
-            ReasonCategory = request.ReasonCategory,
-            ReasonDescription = request.ReasonDescription,
-            ReversalDate = DateTime.UtcNow,
-            EffectiveAccountingDate = request.RefundDate ?? DateTime.UtcNow.Date,
-            InitiatedBy = request.InitiatedBy,
-            Status = FinancialReversalStatus.Completed,
-            RelatedReversalReference = request.ReferenceNumber,
-            IdempotencyKey = request.IdempotencyKey.Trim(),
-            FinancialImpactSummary = $"Supplier refund of KES {request.RefundAmount:N2} for Expense ID {expense.Id}. Net expenditure becomes KES {remainingEffective:N2}."
-        };
+            string? prevNotes = expense.Notes;
 
-        _dbContext.FinancialReversalRecords.Add(reversalRecord);
-        await _dbContext.SaveChangesAsync();
+            // Append auditable note to expense (Rule D - preserve original expense amount and history)
+            expense.Notes = (expense.Notes ?? "") +
+                $" [Supplier refund KES {request.RefundAmount:N2} ({reversalRef}): {request.ReasonDescription}]";
 
-        string expAcct = expense.Category switch
+            var reversalRecord = new FinancialReversalRecord
+            {
+                ReversalReferenceNumber = reversalRef,
+                EntityType = ReversalEntityType.SupplierRefund,
+                EntityId = expense.Id,
+                ActionType = ReversalActionType.Correction,
+                OriginalAmount = expense.Amount,
+                ReversedAmount = request.RefundAmount,
+                RemainingEffectiveAmount = remainingEffective,
+                Currency = "KES",
+                ReasonCategory = request.ReasonCategory,
+                ReasonDescription = request.ReasonDescription,
+                ReversalDate = DateTime.UtcNow,
+                EffectiveAccountingDate = effectiveRefundDate,
+                InitiatedBy = request.InitiatedBy,
+                Status = FinancialReversalStatus.Completed,
+                RelatedReversalReference = request.ReferenceNumber,
+                IdempotencyKey = request.IdempotencyKey.Trim(),
+                FinancialImpactSummary = $"Supplier refund of KES {request.RefundAmount:N2} for Expense ID {expense.Id}. Net expenditure becomes KES {remainingEffective:N2}."
+            };
+
+            _dbContext.FinancialReversalRecords.Add(reversalRecord);
+            await _dbContext.SaveChangesAsync();
+
+            string expAcct = expense.Category switch
+            {
+                ExpenseCategory.Fuel => AccountingCodes.FuelAndOperatingCosts,
+                ExpenseCategory.Maintenance or ExpenseCategory.Repairs or ExpenseCategory.Tyres or ExpenseCategory.SpareParts => AccountingCodes.RepairsAndMaintenance,
+                ExpenseCategory.Insurance or ExpenseCategory.Licence or ExpenseCategory.Inspection => AccountingCodes.InsuranceAndLicensing,
+                ExpenseCategory.DriverAllowance or ExpenseCategory.CarWash or ExpenseCategory.Cleaning or ExpenseCategory.Parking => AccountingCodes.VehicleOperatingExpenses,
+                ExpenseCategory.BankAndMobileMoneyFees => AccountingCodes.BankAndMpesaCharges,
+                _ => AccountingCodes.AdministrativeExpenses
+            };
+            string cashAcct = AccountingCodes.ResolveCashOrBankAccount(expense.PaymentMethod);
+            string creditTargetAcct = hasReceivableCredit ? AccountingCodes.AccountsReceivable : expAcct;
+
+            var jrnRes = await _journalService.PostJournalAsync(new PostJournalRequestDto(
+                AccountingDate: BusinessTime.ToBusinessDateEat(reversalRecord.EffectiveAccountingDate),
+                Description: $"Supplier refund for Expense #{expense.Id}: {request.ReasonDescription}",
+                SourceType: AccountingSourceType.SupplierRefund,
+                SourceRecordId: reversalRecord.Id.ToString(),
+                Lines:
+                [
+                    new(cashAcct, request.RefundAmount, 0m, $"Supplier refund receipt ({expense.PaymentMethod})", expense.VehicleId),
+                    new(creditTargetAcct, 0m, request.RefundAmount, hasReceivableCredit ? $"Settle supplier credit #{expense.Id}" : $"Reduce expense #{expense.Id} ({expense.Category})", expense.VehicleId)
+                ],
+                IdempotencyKey: $"SUPP_REFUND:{reversalRecord.Id}"), request.InitiatedBy);
+            if (!jrnRes.IsSuccess)
+            {
+                if (tx != null)
+                {
+                    await tx.RollbackAsync();
+                }
+                else
+                {
+                    expense.Notes = prevNotes;
+                    _dbContext.FinancialReversalRecords.Remove(reversalRecord);
+                    await _dbContext.SaveChangesAsync();
+                }
+                return Result<ReversalResultDto>.Failure($"Supplier refund journal posting failed: {jrnRes.ErrorMessage}");
+            }
+
+            if (tx != null) await tx.CommitAsync();
+
+            await _auditService.LogAsync(
+                action: "SupplierRefundRecorded",
+                entity: "Expense",
+                entityId: expense.Id.ToString(),
+                oldValue: $"Original: KES {expense.Amount:N2}",
+                newValue: $"Refund: KES {request.RefundAmount:N2}, Net: KES {remainingEffective:N2}",
+                description: $"Reversal {reversalRef}: {request.ReasonDescription}");
+
+            return Result<ReversalResultDto>.Success(MapToDto(reversalRecord));
+        }
+        catch
         {
-            ExpenseCategory.Fuel => AccountingCodes.FuelAndOperatingCosts,
-            ExpenseCategory.Maintenance or ExpenseCategory.Repairs or ExpenseCategory.Tyres or ExpenseCategory.SpareParts => AccountingCodes.RepairsAndMaintenance,
-            ExpenseCategory.Insurance or ExpenseCategory.Licence or ExpenseCategory.Inspection => AccountingCodes.InsuranceAndLicensing,
-            ExpenseCategory.DriverAllowance or ExpenseCategory.CarWash or ExpenseCategory.Cleaning or ExpenseCategory.Parking => AccountingCodes.VehicleOperatingExpenses,
-            _ => AccountingCodes.AdministrativeExpenses
-        };
-        string cashAcct = AccountingCodes.ResolveCashOrBankAccount(expense.PaymentMethod);
-        string creditTargetAcct = hasReceivableCredit ? AccountingCodes.AccountsReceivable : expAcct;
-
-        var jrnRes = await _journalService.PostJournalAsync(new PostJournalRequestDto(
-            AccountingDate: BusinessTime.ToBusinessDateEat(reversalRecord.EffectiveAccountingDate),
-            Description: $"Supplier refund for Expense #{expense.Id}: {request.ReasonDescription}",
-            SourceType: AccountingSourceType.SupplierRefund,
-            SourceRecordId: reversalRecord.Id.ToString(),
-            Lines:
-            [
-                new(cashAcct, request.RefundAmount, 0m, $"Supplier refund receipt ({expense.PaymentMethod})", expense.VehicleId),
-                new(creditTargetAcct, 0m, request.RefundAmount, hasReceivableCredit ? $"Settle supplier credit #{expense.Id}" : $"Reduce expense #{expense.Id} ({expense.Category})", expense.VehicleId)
-            ],
-            IdempotencyKey: $"SUPP_REFUND:{reversalRecord.Id}"), request.InitiatedBy);
-        if (!jrnRes.IsSuccess)
-            return Result<ReversalResultDto>.Failure($"Supplier refund journal posting failed: {jrnRes.ErrorMessage}");
-
-        await _auditService.LogAsync(
-            action: "SupplierRefundRecorded",
-            entity: "Expense",
-            entityId: expense.Id.ToString(),
-            oldValue: $"Original: KES {expense.Amount:N2}",
-            newValue: $"Refund: KES {request.RefundAmount:N2}, Net: KES {remainingEffective:N2}",
-            description: $"Reversal {reversalRef}: {request.ReasonDescription}");
-
-        return Result<ReversalResultDto>.Success(MapToDto(reversalRecord));
+            if (tx != null) await tx.RollbackAsync();
+            throw;
+        }
     }
 
     public async Task<Result<OperationalCancellationResultDto>> CancelOperationalRecordAsync(OperationalCancellationRequestDto request)
@@ -1236,6 +1317,16 @@ public class ReversalService(
             query = query.Where(r => r.EntityId == entityId.Value);
 
         return await query.OrderByDescending(r => r.ReversalDate).ToListAsync();
+    }
+
+    private async Task<bool> IsDateInClosedPeriodAsync(DateTime date)
+    {
+        var day = date.Date;
+        return await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed
+                        && p.StartDate <= day
+                        && p.EndDate >= day);
     }
 
     private static string GenerateReversalReference()

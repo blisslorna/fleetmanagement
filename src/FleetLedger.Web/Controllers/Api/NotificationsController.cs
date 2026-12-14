@@ -1,8 +1,10 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Infrastructure.Data;
@@ -17,11 +19,24 @@ namespace FleetLedger.Web.Controllers.Api;
 public class NotificationsController(
     INotificationService notificationService,
     FleetLedgerDbContext dbContext,
-    IActionCenterService? actionCenterService = null) : ControllerBase
+    IActionCenterService? actionCenterService = null,
+    IFleetPushService? pushService = null) : ControllerBase
 {
     private readonly INotificationService _notificationService = notificationService;
     private readonly FleetLedgerDbContext _dbContext = dbContext;
     private readonly IActionCenterService? _actionCenterService = actionCenterService;
+    private readonly IFleetPushService? _pushService = pushService;
+
+    private async Task NotifyBadgeChangedAsync()
+    {
+        if (_pushService == null) return;
+        try
+        {
+            var summary = await _notificationService.GetSummaryAsync();
+            await _pushService.PushNotificationBadgeAsync(summary.TotalUnreadCount);
+        }
+        catch { /* Best-effort realtime push */ }
+    }
 
     [HttpGet("action-center")]
     public async Task<IActionResult> GetActionCenter([FromQuery] bool includeExtendedHorizon = false)
@@ -43,6 +58,7 @@ public class NotificationsController(
         if (!res.IsSuccess)
             return BadRequest(new { success = false, message = res.ErrorMessage });
 
+        await NotifyBadgeChangedAsync();
         return Ok(new { success = true });
     }
 
@@ -53,6 +69,7 @@ public class NotificationsController(
             return Ok(new { dismissed = 0 });
 
         int count = await _actionCenterService.DismissAllInfoNotificationsAsync(User);
+        await NotifyBadgeChangedAsync();
         return Ok(new { success = true, dismissed = count });
     }
 
@@ -98,7 +115,23 @@ public class NotificationsController(
     [HttpPost("mark-all-read")]
     public async Task<IActionResult> MarkAllRead()
     {
-        await _notificationService.MarkAllAsReadAsync();
-        return Ok(new { success = true });
+        string? role = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+        bool canMarkGlobal = string.Equals(role, RolePermissions.Owner, StringComparison.OrdinalIgnoreCase) ||
+                             RolePermissions.HasPermission(role, "admin.settings");
+
+        if (canMarkGlobal)
+        {
+            await _notificationService.MarkAllAsReadAsync();
+            await NotifyBadgeChangedAsync();
+            return Ok(new { success = true, scope = "global" });
+        }
+
+        // Non-privileged roles only dismiss their personal Action Center info notifications without mutating global alerts
+        if (_actionCenterService != null)
+        {
+            await _actionCenterService.DismissAllInfoNotificationsAsync(User);
+            await NotifyBadgeChangedAsync();
+        }
+        return Ok(new { success = true, scope = "personal" });
     }
 }

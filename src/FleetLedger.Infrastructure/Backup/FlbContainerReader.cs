@@ -51,10 +51,11 @@ public class FlbContainerReader
         byte[] salt = reader.ReadBytes(FlbHeader.SaltLength);
 
         // 6. Iteration Count (4 bytes)
+        const uint MaxIterationCount = 2_000_000;
         uint iterations = reader.ReadUInt32();
-        if (algoId != FlbHeader.AlgoNone && iterations < 100000)
+        if (algoId != FlbHeader.AlgoNone && (iterations < 100_000 || iterations > MaxIterationCount))
         {
-            throw new CorruptedBackupException($"Invalid iteration count in header ({iterations}). Minimum required is 100,000.");
+            throw new CorruptedBackupException($"Invalid iteration count in header ({iterations}). Allowed range is 100,000 to {MaxIterationCount:N0}.");
         }
 
         // 7. Nonce (12 bytes)
@@ -82,11 +83,16 @@ public class FlbContainerReader
             Checksum = checksum
         };
 
-        // 11. Read remainder payload
+        // 11. Read remainder payload (bounded against >512 MB / int overflow)
+        const long MaxArchivePayloadBytes = 512L * 1024 * 1024;
         long payloadLength = inputStream.Length - inputStream.Position;
         if (payloadLength <= 0)
         {
             throw new CorruptedBackupException("The backup archive contains an empty payload stream.");
+        }
+        if (payloadLength > MaxArchivePayloadBytes)
+        {
+            throw new CorruptedBackupException($"The backup archive payload ({payloadLength:N0} bytes) exceeds the maximum supported size ({MaxArchivePayloadBytes:N0} bytes).");
         }
 
         byte[] payloadBytes = reader.ReadBytes((int)payloadLength);

@@ -466,12 +466,19 @@ public static class SqlRestoreScriptValidator
                 return (false, $"Unsafe SQL rejected: CREATE {objType.ToUpperInvariant()} is prohibited.");
             }
 
-            if (objType.Equals("TABLE", StringComparison.OrdinalIgnoreCase) ||
-                objType.Equals("VIEW", StringComparison.OrdinalIgnoreCase) ||
-                objType.Equals("TRIGGER", StringComparison.OrdinalIgnoreCase) ||
+            if (objType.Equals("TRIGGER", StringComparison.OrdinalIgnoreCase) ||
                 objType.Equals("PROCEDURE", StringComparison.OrdinalIgnoreCase) ||
                 objType.Equals("FUNCTION", StringComparison.OrdinalIgnoreCase) ||
-                objType.Equals("EVENT", StringComparison.OrdinalIgnoreCase) ||
+                objType.Equals("EVENT", StringComparison.OrdinalIgnoreCase))
+            {
+                var bodyCheck = ValidateCompoundRoutineBody(rawStmt);
+                if (!bodyCheck.IsValid)
+                    return bodyCheck;
+                return (true, null);
+            }
+
+            if (objType.Equals("TABLE", StringComparison.OrdinalIgnoreCase) ||
+                objType.Equals("VIEW", StringComparison.OrdinalIgnoreCase) ||
                 objType.Equals("DEFINER", StringComparison.OrdinalIgnoreCase) ||
                 objType.Equals("OR", StringComparison.OrdinalIgnoreCase) ||
                 objType.Equals("ALGORITHM", StringComparison.OrdinalIgnoreCase))
@@ -533,9 +540,28 @@ public static class SqlRestoreScriptValidator
                  tokens[1].Equals("PERSIST", StringComparison.OrdinalIgnoreCase) ||
                  tokens[1].Equals("PERSIST_ONLY", StringComparison.OrdinalIgnoreCase) ||
                  tokens[1].Equals("PASSWORD", StringComparison.OrdinalIgnoreCase) ||
-                 tokens[1].Equals("ROLE", StringComparison.OrdinalIgnoreCase)))
+                 tokens[1].Equals("ROLE", StringComparison.OrdinalIgnoreCase) ||
+                 tokens[1].StartsWith("@@GLOBAL.", StringComparison.OrdinalIgnoreCase) ||
+                 tokens[1].StartsWith("@@PERSIST.", StringComparison.OrdinalIgnoreCase) ||
+                 tokens[1].StartsWith("@@PERSIST_ONLY.", StringComparison.OrdinalIgnoreCase) ||
+                 rawStmt.Contains("@@GLOBAL.", StringComparison.OrdinalIgnoreCase) ||
+                 rawStmt.Contains("@@PERSIST.", StringComparison.OrdinalIgnoreCase) ||
+                 rawStmt.Contains("@@PERSIST_ONLY.", StringComparison.OrdinalIgnoreCase)))
             {
-                return (false, $"Unsafe SQL rejected: SET {tokens[1].ToUpperInvariant()} is prohibited.");
+                return (false, $"Unsafe SQL rejected: privileged SET '{tokens[1]}' is prohibited.");
+            }
+
+            if (tokens.Count >= 2 &&
+                (tokens[1].StartsWith("@@SESSION.", StringComparison.OrdinalIgnoreCase) ||
+                 rawStmt.Contains("@@SESSION.", StringComparison.OrdinalIgnoreCase)))
+            {
+                string varName = tokens[1].StartsWith("@@SESSION.", StringComparison.OrdinalIgnoreCase)
+                    ? tokens[1]["@@SESSION.".Length..].Split('=')[0].Trim()
+                    : string.Empty;
+                if (string.IsNullOrWhiteSpace(varName) || !AllowedSetVariables.Contains(varName))
+                {
+                    return (false, $"Unsafe SQL rejected: SET @@SESSION.{varName} is not in the restore allowlist.");
+                }
             }
 
             if (rawStmt.Contains("ANSI_QUOTES", StringComparison.OrdinalIgnoreCase))
@@ -1175,5 +1201,66 @@ public static class SqlRestoreScriptValidator
 
         endIdx = pos - 1;
         return true;
+    }
+
+    private static (bool IsValid, string? ErrorMessage) ValidateCompoundRoutineBody(string rawStmt)
+    {
+        if (string.IsNullOrWhiteSpace(rawStmt))
+            return (true, null);
+
+        // Scan the routine body (especially inside BEGIN ... END) for prohibited SQL operations
+        var bodyUpper = rawStmt.ToUpperInvariant();
+        string[] forbiddenPatterns =
+        [
+            "INTO OUTFILE",
+            "INTO DUMPFILE",
+            "LOAD DATA",
+            "LOAD XML",
+            "LOAD_FILE(",
+            "@@GLOBAL.",
+            "@@PERSIST.",
+            "@@PERSIST_ONLY.",
+            "@@SESSION.",
+            "SET GLOBAL",
+            "SET PERSIST",
+            "CREATE USER",
+            "ALTER USER",
+            "DROP USER",
+            "DROP DATABASE",
+            "DROP SCHEMA",
+            "INSTALL PLUGIN",
+            "UNINSTALL PLUGIN"
+        ];
+
+        foreach (var pattern in forbiddenPatterns)
+        {
+            if (bodyUpper.Contains(pattern, StringComparison.Ordinal))
+            {
+                return (false, $"Unsafe SQL rejected inside routine/trigger/event body: '{pattern}' is prohibited.");
+            }
+        }
+
+        // Recursively inspect inner semicolon-delimited statements inside BEGIN ... END
+        int beginIdx = bodyUpper.IndexOf("BEGIN", StringComparison.Ordinal);
+        if (beginIdx >= 0)
+        {
+            string inner = rawStmt[(beginIdx + 5)..];
+            int endIdx = inner.LastIndexOf("END", StringComparison.OrdinalIgnoreCase);
+            if (endIdx > 0) inner = inner[..endIdx];
+
+            string[] forbiddenLeading = ["GRANT", "REVOKE", "PREPARE", "EXECUTE", "DEALLOCATE", "LOAD", "SHUTDOWN", "FLUSH", "RESET", "PURGE", "CHANGE"];
+            var innerParts = inner.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (var part in innerParts)
+            {
+                var firstWord = part.Split([' ', '\t', '\r', '\n', '('], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(firstWord) &&
+                    forbiddenLeading.Contains(firstWord, StringComparer.OrdinalIgnoreCase))
+                {
+                    return (false, $"Unsafe SQL rejected inside BEGIN...END block: '{firstWord.ToUpperInvariant()}' is prohibited.");
+                }
+            }
+        }
+
+        return (true, null);
     }
 }

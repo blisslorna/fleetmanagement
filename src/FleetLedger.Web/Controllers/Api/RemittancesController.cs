@@ -22,12 +22,25 @@ public class RemittancesController(
     IDailyRemittanceService remittanceService,
     IPaymentAllocationService allocationService,
     IVehiclePrepaymentService prepaymentService,
-    FleetLedgerDbContext dbContext) : ControllerBase
+    FleetLedgerDbContext dbContext,
+    IFleetPushService? pushService = null) : ControllerBase
 {
     private readonly IDailyRemittanceService _remittanceService = remittanceService;
     private readonly IPaymentAllocationService _allocationService = allocationService;
     private readonly IVehiclePrepaymentService _prepaymentService = prepaymentService;
     private readonly FleetLedgerDbContext _dbContext = dbContext;
+    private readonly IFleetPushService? _pushService = pushService;
+
+    private async Task NotifyRemittanceChangedAsync()
+    {
+        if (_pushService == null) return;
+        try
+        {
+            await _pushService.PushRemittanceUpdateAsync();
+            await _pushService.PushDashboardUpdateAsync();
+        }
+        catch { /* Best-effort realtime push */ }
+    }
 
     [HttpGet]
     public async Task<IActionResult> GetRemittances(
@@ -76,6 +89,7 @@ public class RemittancesController(
     {
         var result = await _remittanceService.AdjustDailyTargetAsync(dto);
         if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
+        await NotifyRemittanceChangedAsync();
         return Ok(result.Value);
     }
 
@@ -86,6 +100,7 @@ public class RemittancesController(
         var request = dto with { RemittanceId = id };
         var result = await _remittanceService.ConfigureDailyShiftsAsync(request);
         if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
+        await NotifyRemittanceChangedAsync();
         return Ok(result.Value);
     }
 
@@ -95,6 +110,7 @@ public class RemittancesController(
     {
         var result = await _remittanceService.ConfigureDailyShiftsAsync(dto);
         if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
+        await NotifyRemittanceChangedAsync();
         return Ok(result.Value);
     }
 
@@ -103,6 +119,7 @@ public class RemittancesController(
     public async Task<IActionResult> AutoAllocateAll()
     {
         var result = await _allocationService.AutoAllocateAllUnallocatedPaymentsAsync();
+        await NotifyRemittanceChangedAsync();
         return Ok(result);
     }
 

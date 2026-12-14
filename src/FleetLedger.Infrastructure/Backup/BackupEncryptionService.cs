@@ -30,12 +30,25 @@ public class BackupEncryptionService
         return outputStream.ToArray();
     }
 
-    public static byte[] Decompress(byte[] compressedBytes)
+    public const int MaxDecompressedBytes = 512 * 1024 * 1024; // 512 MB decompression bomb guardrail
+
+    public static byte[] Decompress(byte[] compressedBytes, int maxDecompressedBytes = MaxDecompressedBytes)
     {
         using var inputStream = new MemoryStream(compressedBytes);
         using var gzipStream = new GZipStream(inputStream, CompressionMode.Decompress);
         using var outputStream = new MemoryStream();
-        gzipStream.CopyTo(outputStream);
+        byte[] buffer = new byte[81920];
+        long totalRead = 0;
+        int read;
+        while ((read = gzipStream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            totalRead += read;
+            if (totalRead > maxDecompressedBytes)
+            {
+                throw new InvalidDataException($"Decompressed backup payload exceeded the maximum allowed size ({maxDecompressedBytes:N0} bytes).");
+            }
+            outputStream.Write(buffer, 0, read);
+        }
         return outputStream.ToArray();
     }
 

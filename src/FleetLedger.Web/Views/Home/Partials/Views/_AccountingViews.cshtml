@@ -1,0 +1,479 @@
+
+        <!-- Vehicle Prepayment Ledger (Phase 1C) -->
+        <section id="view-prepayments" class="view-panel" style="display:none;">
+          <div class="section-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div>
+              <h2>Vehicle Prepayments (Advance Payments)</h2>
+              <p class="subtitle">Track extra money drivers paid ahead of schedule, see what is still held in reserve, and release matured amounts into revenue.</p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" onclick="FleetLedger.loadPrepaymentsLedger()">Refresh</button>
+              <button type="button" class="btn btn-primary" onclick="FleetLedger.matureEligiblePrepayments()" title="Convert advance payments for dates that have arrived into earned revenue">Release Matured Prepayments</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:14px; margin-bottom:18px;">
+            <div class="kpi-card" style="border-top:3px solid #F59E0B;">
+              <span class="kpi-title">Still Held (2120)</span>
+              <div id="prep-kpi-liability" class="kpi-value" style="color:#F59E0B;">KES 0.00</div>
+              <small style="color:var(--text-muted);">Advance cash held in reserve</small>
+            </div>
+            <div class="kpi-card" style="border-top:3px solid #3B82F6;">
+              <span class="kpi-title">Ready to Use</span>
+              <div id="prep-kpi-available" class="kpi-value" style="color:#3B82F6;">KES 0.00</div>
+              <small style="color:var(--text-muted);">Unassigned advance balance</small>
+            </div>
+            <div class="kpi-card" style="border-top:3px solid #8B5CF6;">
+              <span class="kpi-title">Scheduled for Future</span>
+              <div id="prep-kpi-applied" class="kpi-value" style="color:#8B5CF6;">KES 0.00</div>
+              <small style="color:var(--text-muted);">Reserved for upcoming days</small>
+            </div>
+            <div class="kpi-card" style="border-top:3px solid #10B981;">
+              <span class="kpi-title">Earned Revenue (4010)</span>
+              <div id="prep-kpi-recognized" class="kpi-value" style="color:#10B981;">KES 0.00</div>
+              <small style="color:var(--text-muted);">Matured into income</small>
+            </div>
+            <div class="kpi-card" style="border-top:3px solid #EF4444;">
+              <span class="kpi-title">Refunded / Reversed</span>
+              <div id="prep-kpi-refunded" class="kpi-value" style="color:#EF4444;">KES 0.00</div>
+              <small style="color:var(--text-muted);">Returned or cancelled</small>
+            </div>
+          </div>
+
+          <div class="card-section" style="margin-bottom:18px; padding:14px 18px;">
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; align-items:end;">
+              <div>
+                <label class="form-label" for="prep-filter-vehicle">Vehicle</label>
+                <select id="prep-filter-vehicle" class="form-control" onchange="FleetLedger.loadPrepaymentsLedger()">
+                  <option value="">All Vehicles</option>
+                </select>
+              </div>
+              <div>
+                <label class="form-label" for="prep-filter-from">From Date</label>
+                <input id="prep-filter-from" type="date" class="form-control" onchange="FleetLedger.loadPrepaymentsLedger()" />
+              </div>
+              <div>
+                <label class="form-label" for="prep-filter-to">To Date</label>
+                <input id="prep-filter-to" type="date" class="form-control" onchange="FleetLedger.loadPrepaymentsLedger()" />
+              </div>
+              <div>
+                <label class="form-label" for="prep-filter-status">Status</label>
+                <select id="prep-filter-status" class="form-control" onchange="FleetLedger.loadPrepaymentsLedger()">
+                  <option value="">All Statuses</option>
+                  <option value="Available">Available</option>
+                  <option value="PartiallyApplied">Partially Applied</option>
+                  <option value="FullyApplied">Fully Applied</option>
+                  <option value="PartiallyRecognized">Partially Recognized</option>
+                  <option value="FullyRecognized">Fully Recognized</option>
+                  <option value="PartiallyRefunded">Partially Refunded</option>
+                  <option value="FullyRefunded">Fully Refunded</option>
+                  <option value="Reversed">Reversed</option>
+                </select>
+              </div>
+              <div>
+                <button type="button" class="btn btn-secondary" style="width:100%;" onclick="FleetLedger.resetPrepaymentFilters()">Clear Filters</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-section">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+              <div style="display:flex; gap:8px;">
+                <button type="button" id="prep-tab-btn-balances" class="btn btn-primary" onclick="FleetLedger.switchPrepaymentTab('balances')">Advance Balances</button>
+                <button type="button" id="prep-tab-btn-movements" class="btn btn-secondary" onclick="FleetLedger.switchPrepaymentTab('movements')">Activity History</button>
+              </div>
+              <small style="color:var(--text-muted);">Tip: Extra payments above a vehicle's daily target automatically appear here.</small>
+            </div>
+
+            <div id="prep-tab-balances" class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead>
+                  <tr>
+                    <th>Reference</th>
+                    <th>Vehicle</th>
+                    <th>Payment</th>
+                    <th class="num">Original Paid</th>
+                    <th class="num">Ready to Use</th>
+                    <th class="num">Future Days</th>
+                    <th class="num">Earned</th>
+                    <th class="num">Refunded</th>
+                    <th class="num">Still Held</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="prep-table-body">
+                  <tr><td colspan="10" style="text-align:center; padding:28px; color:var(--text-muted);">Loading prepayments...</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div id="prep-tab-movements" class="table-responsive" style="display:none;">
+              <table class="data-table mobile-cards">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Prepayment</th>
+                    <th>#</th>
+                    <th>Action</th>
+                    <th class="num">Amount</th>
+                    <th>Direction</th>
+                    <th>Target Date</th>
+                    <th>Linked Record</th>
+                    <th>Notes</th>
+                    <th>By</th>
+                  </tr>
+                </thead>
+                <tbody id="prep-movements-body">
+                  <tr><td colspan="10" style="text-align:center; padding:28px; color:var(--text-muted);">Loading activity history...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Phase 3: Subledger Management Pages (Clean Vehicles/Expenses Card Layout + Modals) -->
+        <section id="view-accounting-savings" class="view-panel" style="display:none;">
+          <div id="sav-kpis" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:16px;"></div>
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Driver Savings</h2>
+              <div class="card-actions">
+                <select id="sav-filter-driver" class="form-control" style="width:180px;" onchange="FleetLedger.loadAccountingPage('accounting-savings')"><option value="">All Drivers</option></select>
+                <button type="button" id="sav-tab-btn-balances" class="btn btn-secondary" onclick="FleetLedger.switchSavingsTab('balances')">Balances</button>
+                <button type="button" id="sav-tab-btn-tx" class="btn btn-secondary" onclick="FleetLedger.switchSavingsTab('tx')">History</button>
+                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-savings')">+ Record Savings</button>
+              </div>
+            </div>
+            <div id="sav-tab-balances" class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead><tr><th>Driver</th><th class="num">Total Contributed</th><th class="num">Total Withdrawn</th><th class="num">Current Balance</th></tr></thead>
+                <tbody id="acct-sav-balances-body"><tr><td colspan="4" style="text-align:center;">Loading driver savings...</td></tr></tbody>
+              </table>
+            </div>
+            <div id="sav-tab-tx" class="table-responsive" style="display:none;">
+              <table class="data-table mobile-cards">
+                <thead><tr><th>Date</th><th>Driver</th><th>Type</th><th>Method</th><th class="num">Amount</th><th>Reference</th><th>Journal</th></tr></thead>
+                <tbody id="acct-sav-tx-body"><tr><td colspan="7" style="text-align:center;">Loading history...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-dloans" class="view-panel" style="display:none;">
+          <div id="dloan-kpis" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:16px;"></div>
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Driver Loans</h2>
+              <div class="card-actions">
+                <select id="dloan-filter-driver" class="form-control" style="width:180px;" onchange="FleetLedger.loadAccountingPage('accounting-dloans')"><option value="">All Drivers</option></select>
+                <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-dloan-repay')">+ Record Repayment</button>
+                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-dloan-disburse')">+ Issue Loan</button>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead><tr><th>ID</th><th>Driver</th><th>Date</th><th class="num">Principal</th><th class="num">Repaid</th><th class="num">Outstanding</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody id="acct-dloans-body"><tr><td colspan="8" style="text-align:center;">Loading driver loans...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-bloans" class="view-panel" style="display:none;">
+          <div id="bloan-kpis" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:16px;"></div>
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Business &amp; Vehicle Loans</h2>
+              <div class="card-actions">
+                <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-bloan-repay')">+ Record Repayment</button>
+                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-bloan-create')">+ New Business Loan</button>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead><tr><th>ID</th><th>Lender</th><th>Vehicle</th><th>Start Date</th><th class="num">Principal</th><th class="num">Repaid</th><th class="num">Outstanding</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody id="acct-bloans-body"><tr><td colspan="9" style="text-align:center;">Loading business loans...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-assets" class="view-panel" style="display:none;">
+          <div id="asset-kpis" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:16px;"></div>
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Fixed Assets</h2>
+              <div class="card-actions" style="flex-wrap:wrap;">
+                <input type="month" id="acct-depr-period" class="form-control" style="width:150px;">
+                <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.runMonthlyDepreciation()">Run Monthly Depreciation</button>
+                <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-asset-depr')">+ Record Depreciation</button>
+                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-asset-acquire')">+ Add Asset</button>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead><tr><th>Asset</th><th>Code</th><th>Vehicle</th><th>Acquired</th><th class="num">Cost</th><th class="num">Accum Depr</th><th class="num">Book Value</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody id="acct-assets-body"><tr><td colspan="9" style="text-align:center;">Loading fixed assets...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card-section" style="margin-top:18px;">
+            <div class="card-header">
+              <h2 class="card-title">Vehicle ROI &amp; Payback Scorecard</h2>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.loadVehicleRoiScorecard()">Refresh Scorecard</button>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead><tr><th>Vehicle</th><th class="num">Purchase Cost</th><th class="num">Accum Depr</th><th class="num">Net Book Value</th><th class="num">Vehicle Loan (2210)</th><th class="num">Revenue (4010)</th><th class="num">Direct OpEx</th><th class="num">Interest (5310)</th><th class="num">Net Cash</th><th class="num">Payback %</th><th class="num">Est. Months</th></tr></thead>
+                <tbody id="acct-roi-body"><tr><td colspan="11" style="text-align:center;">Loading Vehicle ROI scorecard...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Phase 2 & 3: General Ledger & Official Financial Statement Templates -->
+        <section id="view-accounting-coa" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Chart of Accounts</h2>
+              <div class="card-actions">
+                <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-coa')">Refresh</button>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards stmt-table">
+                <thead><tr><th>Account Code</th><th>Account Name</th><th>Category</th><th>Normal Balance</th><th class="num">Current Balance (KES)</th></tr></thead>
+                <tbody id="acct-coa-body"><tr><td colspan="5" style="text-align:center;">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-journals" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Journal Entries</h2>
+              <div class="card-actions" style="flex-wrap:wrap;">
+                <input type="date" id="acct-jrn-from" class="form-control" style="width:140px;" title="From Date">
+                <input type="date" id="acct-jrn-to" class="form-control" style="width:140px;" title="To Date">
+                <input type="text" id="acct-jrn-source" class="form-control" style="width:120px;" placeholder="Source type">
+                <select id="acct-jrn-status" class="form-control" style="width:120px;"><option value="">All Status</option><option value="Posted">Posted</option><option value="Reversed">Reversed</option></select>
+                <select id="acct-jrn-account" class="form-control" style="width:160px;"><option value="">All Accounts</option></select>
+                <input type="text" id="acct-jrn-ref" class="form-control" style="width:130px;" placeholder="Ref / Desc">
+                <button class="btn btn-secondary" onclick="FleetLedger.loadAccountingPage('accounting-journals', 1)">Filter</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.resetJournalFilters()">Reset</button>
+                <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-owner-equity')">+ Owner Equity</button>
+                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-manual-journal')">+ New Journal</button>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards stmt-table">
+                <thead><tr><th>Reference</th><th>Date</th><th>Source</th><th>Description</th><th class="num">Debits (KES)</th><th class="num">Credits (KES)</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody id="acct-journals-body"><tr><td colspan="8" style="text-align:center;">Loading...</td></tr></tbody>
+              </table>
+            </div>
+            <div id="acct-jrn-pagination" style="display:flex; justify-content:space-between; align-items:center; margin-top:12px;"></div>
+          </div>
+        </section>
+
+        <section id="view-accounting-gl" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">General Ledger Account</h2>
+              <div class="card-actions" style="flex-wrap:wrap;">
+                <select id="acct-gl-select" class="form-control" style="width:220px;"></select>
+                <input type="date" id="acct-gl-from" class="form-control" style="width:140px;">
+                <input type="date" id="acct-gl-to" class="form-control" style="width:140px;">
+                <button class="btn btn-primary" onclick="FleetLedger.loadGeneralLedgerDrilldown()">View Ledger</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('general-ledger', 'xlsx')">Excel</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('general-ledger', 'csv')">CSV</button>
+                <button class="btn btn-secondary" onclick="window.print()">Print</button>
+              </div>
+            </div>
+            <div class="stmt-letterhead">
+              <div class="stmt-org">FleetLedger Transport Operations</div>
+              <div class="stmt-name">General Ledger Account Statement</div>
+              <div id="acct-gl-summary" class="stmt-meta">Select an account to view movements | Currency: KES</div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards stmt-table">
+                <thead><tr><th>Date</th><th>Journal Ref</th><th>Source</th><th>Description</th><th class="num">Debit (KES)</th><th class="num">Credit (KES)</th><th class="num">Running Balance (KES)</th></tr></thead>
+                <tbody id="acct-gl-body"><tr><td colspan="7" style="text-align:center;">Select an account to view movements.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-tb" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Trial Balance <span id="acct-tb-badge" style="font-size:0.85rem; margin-left:6px;"></span></h2>
+              <div class="card-actions" style="flex-wrap:wrap;">
+                <input type="date" id="acct-tb-date" class="form-control" style="width:150px;">
+                <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-tb')">Refresh</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('trial-balance', 'xlsx')">Excel</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('trial-balance', 'csv')">CSV</button>
+                <button class="btn btn-secondary" onclick="window.print()">Print</button>
+              </div>
+            </div>
+            <div class="stmt-letterhead">
+              <div class="stmt-org">FleetLedger Transport Operations</div>
+              <div class="stmt-name">Trial Balance</div>
+              <div id="acct-tb-meta" class="stmt-meta">As of Today | Reporting Currency: KES</div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards stmt-table">
+                <thead><tr><th>Code</th><th>Account Name</th><th>Category</th><th class="num">Debit (KES)</th><th class="num">Credit (KES)</th></tr></thead>
+                <tbody id="acct-tb-body"><tr><td colspan="5" style="text-align:center;">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-pl" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Income Statement</h2>
+              <div class="card-actions" style="flex-wrap:wrap;">
+                <input type="date" id="acct-pl-from" class="form-control" style="width:140px;">
+                <input type="date" id="acct-pl-to" class="form-control" style="width:140px;">
+                <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-pl')">Refresh</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('income-statement', 'xlsx')">Excel</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('income-statement', 'csv')">CSV</button>
+                <button class="btn btn-secondary" onclick="window.print()">Print</button>
+              </div>
+            </div>
+            <div class="stmt-letterhead">
+              <div class="stmt-org">FleetLedger Transport Operations</div>
+              <div class="stmt-name">Statement of Profit or Loss (Income Statement)</div>
+              <div id="acct-pl-meta" class="stmt-meta">For the Period | Reporting Currency: KES</div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards stmt-table">
+                <thead><tr><th>Particulars</th><th class="num">Amount (KES)</th></tr></thead>
+                <tbody id="acct-pl-body"><tr><td colspan="2" style="text-align:center;">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-bs" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Balance Sheet <span id="acct-bs-eq-badge" style="font-size:0.85rem; margin-left:6px;"></span></h2>
+              <div class="card-actions" style="flex-wrap:wrap;">
+                <select id="acct-bs-vehicle" class="form-control" style="width:150px;"><option value="">All Vehicles</option></select>
+                <input type="date" id="acct-bs-date" class="form-control" style="width:150px;">
+                <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-bs')">Refresh</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('balance-sheet', 'xlsx')">Excel</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('balance-sheet', 'csv')">CSV</button>
+                <button class="btn btn-secondary" onclick="window.print()">Print</button>
+              </div>
+            </div>
+            <div class="stmt-letterhead">
+              <div class="stmt-org">FleetLedger Transport Operations</div>
+              <div class="stmt-name">Statement of Financial Position (Balance Sheet)</div>
+              <div id="acct-bs-meta" class="stmt-meta">As of Today | Reporting Currency: KES</div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards stmt-table">
+                <thead><tr><th>Assets, Liabilities &amp; Equity</th><th class="num">Balance (KES)</th></tr></thead>
+                <tbody id="acct-bs-body"><tr><td colspan="2" style="text-align:center;">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-cf" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header">
+              <h2 class="card-title">Cash Flow Statement</h2>
+              <div class="card-actions" style="flex-wrap:wrap;">
+                <select id="acct-cf-vehicle" class="form-control" style="width:150px;"><option value="">All Vehicles</option></select>
+                <input type="date" id="acct-cf-from" class="form-control" style="width:140px;">
+                <input type="date" id="acct-cf-to" class="form-control" style="width:140px;">
+                <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-cf')">Refresh</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('cash-flow', 'xlsx')">Excel</button>
+                <button class="btn btn-secondary" onclick="FleetLedger.exportAccountingReport('cash-flow', 'csv')">CSV</button>
+                <button class="btn btn-secondary" onclick="window.print()">Print</button>
+              </div>
+            </div>
+            <div class="stmt-letterhead">
+              <div class="stmt-org">FleetLedger Transport Operations</div>
+              <div class="stmt-name">Statement of Cash Flows</div>
+              <div id="acct-cf-meta" class="stmt-meta">For the Period | Reporting Currency: KES</div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards stmt-table">
+                <thead><tr><th>Cash Flow Activity</th><th class="num">Amount (KES)</th></tr></thead>
+                <tbody id="acct-cf-body"><tr><td colspan="2" style="text-align:center;">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-recon" class="view-panel" style="display:none;">
+          <div class="section-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div><h2>Subledger-to-GL Reconciliation (12 Areas)</h2><p class="subtitle">Read-only comparison of operational subledgers against GL accounts; blocks period close on discrepancies.</p></div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input type="date" id="acct-recon-date" class="form-control" style="width:auto;">
+              <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-recon')">Refresh</button>
+              <button class="btn btn-secondary" onclick="FleetLedger.previewHistoricalInit()">Preview Unposted History</button>
+              <button class="btn btn-secondary acct-editor-only" onclick="FleetLedger.runHistoricalInit()">Initialize Historical GL</button>
+            </div>
+          </div>
+          <div id="acct-hist-preview-panel" class="card-section" style="display:none; margin-bottom:16px;"></div>
+          <div class="card-section">
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead><tr><th>Subledger</th><th>GL Account</th><th class="num">Subledger</th><th class="num">GL Balance</th><th class="num">Difference</th><th>Status</th></tr></thead>
+                <tbody id="acct-recon-body"><tr><td colspan="6" style="text-align:center;">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-accounting-periods" class="view-panel" style="display:none;">
+          <div class="section-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div><h2>Accounting Periods &amp; Month-End Close</h2><p class="subtitle">Open and closed period controls; closing requires balanced Trial Balance and all 12 reconciliations passing.</p></div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <a href="/api/accounting/export-backup" class="btn btn-secondary acct-editor-only" style="text-decoration:none;">📦 Export Full Ledger Backup (.ZIP)</a>
+              <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-periods')">Refresh</button>
+            </div>
+          </div>
+          <div id="acct-monthend-panel" class="card-section acct-editor-only" style="margin-bottom:20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:8px;">
+              <div>
+                <h3 style="margin:0;">Guided Month-End Close Checklist</h3>
+                <div style="font-size:0.82rem; color:var(--text-muted,#64748b); margin-top:2px;">Verify bank deposits, monthly depreciation, and GL/subledger tie-out before locking a period.</div>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <select id="acct-monthend-period-select" class="form-control" style="min-width:210px; width:auto;" onchange="FleetLedger.loadMonthEndWorkflow(this.value)">
+                  <option value="">Auto-select target period...</option>
+                </select>
+                <span id="acct-monthend-readiness" class="badge badge-secondary">Checking...</span>
+              </div>
+            </div>
+            <div id="acct-monthend-steps" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin-top:12px;">
+              <div>Loading month-end checklist...</div>
+            </div>
+          </div>
+          <div class="card-section acct-editor-only" style="margin-bottom:20px;">
+            <h3>Create Accounting Period (Owner/Admin)</h3>
+            <form onsubmit="FleetLedger.createAccountingPeriod(event)" style="display:flex; gap:8px; flex-wrap:wrap; align-items:end;">
+              <div><label style="font-size:0.8rem;">Period Name</label><input type="text" id="acct-per-name" class="form-control" placeholder="e.g. Nov 2026" required></div>
+              <div><label style="font-size:0.8rem;">Start Date</label><input type="date" id="acct-per-start" class="form-control" required></div>
+              <div><label style="font-size:0.8rem;">End Date</label><input type="date" id="acct-per-end" class="form-control" required></div>
+              <button type="submit" class="btn btn-primary">+ New Period</button>
+            </form>
+          </div>
+          <div class="card-section">
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead><tr><th>Period</th><th>Range</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody id="acct-periods-body"><tr><td colspan="4" style="text-align:center;">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>

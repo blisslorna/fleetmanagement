@@ -489,6 +489,7 @@ public class SubledgerAccountingService(
             _dbContext.DriverLoanRepayments.Add(repayment);
 
             decimal outstandingBefore = loan.OutstandingPrincipal;
+            var statusBefore = loan.Status;
             loan.OutstandingPrincipal -= request.PrincipalPaid;
             if (loan.OutstandingPrincipal == 0m)
                 loan.Status = LoanStatus.PaidOff;
@@ -521,7 +522,9 @@ public class SubledgerAccountingService(
                 }
                 else
                 {
-                    _dbContext.DriverLoans.Remove(loan);
+                    _dbContext.DriverLoanRepayments.Remove(repayment);
+                    loan.OutstandingPrincipal = outstandingBefore;
+                    loan.Status = statusBefore;
                     await _dbContext.SaveChangesAsync();
                 }
                 return Result<DriverLoanDto>.Failure(jrnRes.ErrorMessage ?? "Journal posting failed.");
@@ -1185,53 +1188,69 @@ public class SubledgerAccountingService(
         int evaluated = 0, depreciated = 0, skipped = 0;
         decimal totalPosted = 0m;
 
-        foreach (var asset in assets)
+        await using var tx = _dbContext.Database.IsRelational() && _dbContext.Database.CurrentTransaction == null
+            ? await _dbContext.Database.BeginTransactionAsync()
+            : null;
+        try
         {
-            evaluated++;
-            decimal remainingDepreciable = (asset.AcquisitionCost - asset.SalvageValue) - asset.AccumulatedDepreciation;
-            if (remainingDepreciable <= 0m)
+            foreach (var asset in assets)
             {
-                skipped++;
-                continue;
+                evaluated++;
+                decimal remainingDepreciable = (asset.AcquisitionCost - asset.SalvageValue) - asset.AccumulatedDepreciation;
+                if (remainingDepreciable <= 0m)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                string idempKey = $"DEPR:{asset.Id}:{periodMonth}";
+                bool alreadyRun = await _dbContext.JournalEntries
+                    .AsNoTracking()
+                    .AnyAsync(j => j.IdempotencyKey == idempKey && j.Status == JournalEntryStatus.Posted);
+                if (alreadyRun)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                decimal monthlyAmt = Math.Round((asset.AcquisitionCost - asset.SalvageValue) / asset.UsefulLifeMonths, 2);
+                decimal amt = Math.Min(monthlyAmt, remainingDepreciable);
+                if (amt <= 0m)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                var jrnRes = await _journalService.PostJournalAsync(new PostJournalRequestDto(
+                    AccountingDate: periodEnd,
+                    Description: $"Monthly depreciation ({periodMonth}) for {asset.Name} [{asset.AssetCode}]",
+                    SourceType: AccountingSourceType.Depreciation,
+                    SourceRecordId: asset.Id.ToString(),
+                    Lines:
+                    [
+                        new(AccountingCodes.DepreciationExpense, amt, 0m, $"Depreciation ({periodMonth}) - {asset.AssetCode}", asset.VehicleId),
+                        new(AccountingCodes.AccumulatedDepreciation, 0m, amt, $"Accumulated depreciation ({periodMonth}) - {asset.AssetCode}", asset.VehicleId)
+                    ],
+                    IdempotencyKey: idempKey), actor);
+
+                if (!jrnRes.IsSuccess)
+                {
+                    if (tx != null) await tx.RollbackAsync();
+                    return Result<RunDepreciationResultDto>.Failure(jrnRes.ErrorMessage ?? "Depreciation journal failed.");
+                }
+
+                asset.AccumulatedDepreciation += amt;
+                await _dbContext.SaveChangesAsync();
+                depreciated++;
+                totalPosted += amt;
             }
 
-            string idempKey = $"DEPR:{asset.Id}:{periodMonth}";
-            bool alreadyRun = await _dbContext.JournalEntries
-                .AsNoTracking()
-                .AnyAsync(j => j.IdempotencyKey == idempKey && j.Status == JournalEntryStatus.Posted);
-            if (alreadyRun)
-            {
-                skipped++;
-                continue;
-            }
-
-            decimal monthlyAmt = Math.Round((asset.AcquisitionCost - asset.SalvageValue) / asset.UsefulLifeMonths, 2);
-            decimal amt = Math.Min(monthlyAmt, remainingDepreciable);
-            if (amt <= 0m)
-            {
-                skipped++;
-                continue;
-            }
-
-            var jrnRes = await _journalService.PostJournalAsync(new PostJournalRequestDto(
-                AccountingDate: periodEnd,
-                Description: $"Monthly depreciation ({periodMonth}) for {asset.Name} [{asset.AssetCode}]",
-                SourceType: AccountingSourceType.Depreciation,
-                SourceRecordId: asset.Id.ToString(),
-                Lines:
-                [
-                    new(AccountingCodes.DepreciationExpense, amt, 0m, $"Depreciation ({periodMonth}) - {asset.AssetCode}", asset.VehicleId),
-                    new(AccountingCodes.AccumulatedDepreciation, 0m, amt, $"Accumulated depreciation ({periodMonth}) - {asset.AssetCode}", asset.VehicleId)
-                ],
-                IdempotencyKey: idempKey), actor);
-
-            if (!jrnRes.IsSuccess)
-                return Result<RunDepreciationResultDto>.Failure(jrnRes.ErrorMessage ?? "Depreciation journal failed.");
-
-            asset.AccumulatedDepreciation += amt;
-            await _dbContext.SaveChangesAsync();
-            depreciated++;
-            totalPosted += amt;
+            if (tx != null) await tx.CommitAsync();
+        }
+        catch
+        {
+            if (tx != null) await tx.RollbackAsync();
+            throw;
         }
 
         return Result<RunDepreciationResultDto>.Success(new RunDepreciationResultDto(

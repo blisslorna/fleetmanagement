@@ -413,23 +413,49 @@ public partial class BackupService(
             }
 
             // 7. Mandatory Verified Safety Snapshot before live database mutation
+            string? snapshotPassword = null;
             if (request.CreateSafetySnapshot)
             {
                 await AppendRestoreJournalAsync("SafetySnapshotStarted", destinationDb, request.BackupFilePath, null, request.RestoredBy, "Creating pre-restore safety snapshot.");
                 _logger.LogInfo("Generating mandatory pre-restore safety snapshot...", "Backup", "SafetySnapshot", request.RestoredBy);
+
+                var encSetting = await _dbContext.SystemSettings
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.SettingKey == "EnableBackupEncryption");
+                bool encryptionEnabled = encSetting != null &&
+                    bool.TryParse(encSetting.SettingValue, out bool parsedEnc) && parsedEnc;
+                if (encryptionEnabled)
+                {
+                    if (!string.IsNullOrWhiteSpace(request.DecryptionPassword))
+                    {
+                        snapshotPassword = request.DecryptionPassword;
+                    }
+                    else
+                    {
+                        var storedCred = await _dbContext.SystemSettings
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(s => s.SettingKey == "ProtectedBackupPassword");
+                        if (storedCred != null && !string.IsNullOrWhiteSpace(storedCred.SettingValue))
+                        {
+                            try { snapshotPassword = Security.DpapiDataProtector.Unprotect(storedCred.SettingValue); }
+                            catch { snapshotPassword = null; }
+                        }
+                    }
+                }
 
                 var snapshotRequest = new CreateBackupRequestDto
                 {
                     BackupDirectory = Path.GetDirectoryName(request.BackupFilePath),
                     BackupType = BackupType.PreRestoreSnapshot,
                     CreatedBy = request.RestoredBy,
+                    EncryptionPassword = snapshotPassword,
                     CustomFileName = $"pre_restore_safety_snapshot_{DateTime.UtcNow:yyyyMMdd_HHmmss}.flb"
                 };
 
                 var snapshotMeta = await CreateBackupAsync(snapshotRequest);
                 safetySnapshotPath = snapshotMeta.FullPath;
 
-                var snapshotValidation = await VerifyBackupIntegrityAsync(safetySnapshotPath, null);
+                var snapshotValidation = await VerifyBackupIntegrityAsync(safetySnapshotPath, snapshotPassword);
                 if (!snapshotValidation.IsValid)
                 {
                     throw new InvalidOperationException(
@@ -527,10 +553,50 @@ public partial class BackupService(
                     request.RestoredBy,
                     string.Join(" | ", validationResult.ValidationErrors));
 
+                string rollbackNote = string.Empty;
+                if (!isRollback && !string.IsNullOrEmpty(safetySnapshotPath) && File.Exists(safetySnapshotPath))
+                {
+                    try
+                    {
+                        var rollbackRes = await ExecuteRestoreCoreAsync(new RestoreBackupRequestDto
+                        {
+                            BackupFilePath = safetySnapshotPath,
+                            DecryptionPassword = snapshotPassword,
+                            CreateSafetySnapshot = false,
+                            RestoredBy = request.RestoredBy
+                        }, isRollback: true);
+
+                        rollbackNote = rollbackRes.Success
+                            ? " Automatic rollback to pre-restore safety snapshot succeeded."
+                            : $" Automatic rollback attempted but failed: {rollbackRes.Message}";
+
+                        await _auditService.LogAsync(
+                            "BackupAutoRollbackAttempted",
+                            "Backup",
+                            Path.GetFileName(safetySnapshotPath),
+                            "PostRestoreValidationFailed",
+                            rollbackRes.Success ? "RollbackSucceeded" : "RollbackFailed",
+                            $"Auto-rollback after failed validation of '{Path.GetFileName(request.BackupFilePath)}'.{rollbackNote}",
+                            request.RestoredBy);
+                    }
+                    catch (Exception rbEx)
+                    {
+                        rollbackNote = $" Automatic rollback failed with error: {rbEx.Message}";
+                        await _auditService.LogAsync(
+                            "BackupAutoRollbackAttempted",
+                            "Backup",
+                            Path.GetFileName(safetySnapshotPath),
+                            "PostRestoreValidationFailed",
+                            "RollbackException",
+                            $"Auto-rollback threw exception: {rbEx.Message}",
+                            request.RestoredBy);
+                    }
+                }
+
                 return new RestoreResultDto
                 {
                     Success = false,
-                    Message = $"Database {operationName.ToLowerInvariant()} failed post-restore validation: {string.Join("; ", validationResult.ValidationErrors.Take(3))}",
+                    Message = $"Database {operationName.ToLowerInvariant()} failed post-restore validation: {string.Join("; ", validationResult.ValidationErrors.Take(3))}{rollbackNote}",
                     DurationMs = sw.ElapsedMilliseconds,
                     TablesRestored = manifest.TableCount,
                     SafetySnapshotPath = safetySnapshotPath,

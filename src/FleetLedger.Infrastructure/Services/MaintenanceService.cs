@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
 using FleetLedger.Application.Interfaces;
 using FleetLedger.Domain.Entities;
@@ -171,7 +172,9 @@ public class MaintenanceService(
             dto.ImpactEndDate,
             dto.AdjustedExpectedAmount);
 
-        await EnsureDatesNotInClosedPeriodAsync(BuildAffectedDates(dto.ServiceDate, impactStart, impactEnd, record.ImpactStartDate, record.ImpactEndDate));
+        var affectedDates = BuildAffectedDates(dto.ServiceDate, impactStart, impactEnd, record.ImpactStartDate, record.ImpactEndDate);
+        affectedDates.Add(record.ServiceDate.Date);
+        await EnsureDatesNotInClosedPeriodAsync(affectedDates);
 
         bool isRelational = _dbContext.Database.IsRelational();
         bool manageTx = isRelational && _dbContext.Database.CurrentTransaction == null;
@@ -222,9 +225,16 @@ public class MaintenanceService(
             record.AdjustedExpectedAmount = adjustedExpected;
             record.UpdatedAt = DateTime.UtcNow;
 
+            // Enforce valid state machine transitions (protect terminal Completed/Cancelled states)
+            if (dto.Status != prevStatus &&
+                (prevStatus == MaintenanceStatus.Completed || prevStatus == MaintenanceStatus.Cancelled))
+            {
+                throw new InvalidOperationException($"Cannot transition maintenance record #{record.Id} from terminal status '{prevStatus}' to '{dto.Status}'.");
+            }
+
             if (dto.Status == MaintenanceStatus.Completed && record.CompletedDate == null)
             {
-                record.CompletedDate = DateTime.UtcNow.Date;
+                record.CompletedDate = BusinessTime.GetCurrentBusinessDateEat();
             }
             record.Status = dto.Status;
 
@@ -661,11 +671,12 @@ public class MaintenanceService(
                 }
             }
 
+            var todayEat = BusinessTime.GetCurrentBusinessDateEat();
             if (dto.ShiftImpactMode == ShiftImpactMode.FullShiftExempt &&
                 ResolveDowntimeVehicleStatus(downtimeType) == VehicleStatus.Suspended)
             {
                 var trackedVeh = await _dbContext.Vehicles.FindAsync(dto.VehicleId);
-                if (trackedVeh != null && startDt <= DateTime.UtcNow.Date && endDt >= DateTime.UtcNow.Date)
+                if (trackedVeh != null && startDt <= todayEat && endDt >= todayEat)
                 {
                     trackedVeh.Status = VehicleStatus.Suspended;
                     trackedVeh.UpdatedAt = DateTime.UtcNow;
@@ -984,6 +995,13 @@ public class MaintenanceService(
         if (string.Equals(prevStatus, targetStatus, StringComparison.OrdinalIgnoreCase))
             return true;
 
+        if ((string.Equals(prevStatus, "Resolved", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(prevStatus, "Cancelled", StringComparison.OrdinalIgnoreCase)) &&
+            string.Equals(targetStatus, "Active", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Cannot reopen terminal downtime record #{dtEntity.Id} from '{prevStatus}' to '{targetStatus}'.");
+        }
+
         var startDt = dtEntity.StartDate.Date;
         var endDt = (dtEntity.EndDate ?? dtEntity.StartDate).Date;
         await EnsureDatesNotInClosedPeriodAsync(BuildAffectedDates(startDt, startDt, endDt, null, null));
@@ -1095,7 +1113,7 @@ public class MaintenanceService(
 
     public async Task<IReadOnlyList<MaintenanceAlertDto>> GetOverdueMaintenanceAlertsAsync()
     {
-        var today = DateTime.Today;
+        var today = BusinessTime.GetCurrentBusinessDateEat();
 
         var records = await _dbContext.MaintenanceRecords
             .Include(m => m.Vehicle)
@@ -1167,13 +1185,15 @@ public class MaintenanceService(
             }
             record.LinkedDowntimeId = null;
 
+            bool wasImpound = linkedDowntimes.Any(d => d.DowntimeType.Contains("Impound", StringComparison.OrdinalIgnoreCase));
             await RestoreImpactRemittancesAsync($"Maintenance #{record.Id}", vehicle, prevStart ?? record.ImpactStartDate, prevEnd ?? record.ImpactEndDate);
-            await RestoreVehicleStatusIfClearAsync(vehicle, excludeMaintenanceId: record.Id);
+            await RestoreVehicleStatusIfClearAsync(vehicle, excludeMaintenanceId: record.Id, allowSuspendedRestore: wasImpound);
             return;
         }
 
         if (record.Status == MaintenanceStatus.Completed && prevStart.HasValue && record.ImpactStartDate == prevStart && record.ImpactEndDate == prevEnd && linkedDowntimes.Count > 0)
         {
+            bool wasImpound = linkedDowntimes.Any(d => d.DowntimeType.Contains("Impound", StringComparison.OrdinalIgnoreCase));
             // Completion resolves active downtime & restores vehicle to Active if clear, preserving historical shift exemptions/targets
             foreach (var dtRow in linkedDowntimes)
             {
@@ -1186,7 +1206,7 @@ public class MaintenanceService(
                     dtRow.UpdatedAt = DateTime.UtcNow;
                 }
             }
-            await RestoreVehicleStatusIfClearAsync(vehicle, excludeMaintenanceId: record.Id);
+            await RestoreVehicleStatusIfClearAsync(vehicle, excludeMaintenanceId: record.Id, allowSuspendedRestore: wasImpound);
             return;
         }
 
@@ -1255,9 +1275,13 @@ public class MaintenanceService(
         }
         record.LinkedDowntimeId = primaryDowntime.Id;
 
-        // Vehicle Status sync (before GetOrCreateDailyRemittances so newly created remittances respect it cleanly)
-        if (record.ShiftImpactMode == ShiftImpactMode.FullShiftExempt &&
-            (record.Status == MaintenanceStatus.Scheduled || record.Status == MaintenanceStatus.InProgress))
+        // Vehicle Status sync: InProgress grounds immediately; Scheduled grounds only when active TODAY in EAT (never prematurely ground for future dates)
+        var todayEat = BusinessTime.GetCurrentBusinessDateEat();
+        bool isActiveToday = startDt <= todayEat && endDt >= todayEat;
+        bool shouldGround = record.ShiftImpactMode == ShiftImpactMode.FullShiftExempt &&
+            (record.Status == MaintenanceStatus.InProgress ||
+             (record.Status == MaintenanceStatus.Scheduled && isActiveToday));
+        if (shouldGround)
         {
             if (vehicle.Status == VehicleStatus.Active)
             {
@@ -1268,7 +1292,8 @@ public class MaintenanceService(
         }
         else
         {
-            await RestoreVehicleStatusIfClearAsync(vehicle, excludeMaintenanceId: record.Id);
+            bool wasImpound = linkedDowntimes.Any(d => d.DowntimeType.Contains("Impound", StringComparison.OrdinalIgnoreCase));
+            await RestoreVehicleStatusIfClearAsync(vehicle, excludeMaintenanceId: record.Id, allowSuspendedRestore: wasImpound);
         }
 
         // Remittance & Shift updates for each date in [startDt .. endDt]
@@ -1588,14 +1613,17 @@ public class MaintenanceService(
         if (vehicle.Status != VehicleStatus.UnderMaintenance && !(allowSuspendedRestore && vehicle.Status == VehicleStatus.Suspended))
             return;
 
+        var today = BusinessTime.GetCurrentBusinessDateEat();
         bool otherActiveMaint = await _dbContext.MaintenanceRecords
             .AsNoTracking()
             .AnyAsync(m => (!excludeMaintenanceId.HasValue || m.Id != excludeMaintenanceId.Value)
                         && m.VehicleId == vehicle.Id
                         && m.ShiftImpactMode == ShiftImpactMode.FullShiftExempt
-                        && (m.Status == MaintenanceStatus.Scheduled || m.Status == MaintenanceStatus.InProgress));
+                        && (m.Status == MaintenanceStatus.InProgress
+                            || (m.Status == MaintenanceStatus.Scheduled
+                                && (m.ImpactStartDate ?? m.ServiceDate).Date <= today
+                                && (m.ImpactEndDate ?? m.ImpactStartDate ?? m.ServiceDate).Date >= today)));
 
-        var today = DateTime.UtcNow.Date;
         bool otherActiveDowntime = await _dbContext.VehicleDowntimes
             .AsNoTracking()
             .AnyAsync(d => d.VehicleId == vehicle.Id

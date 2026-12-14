@@ -15,10 +15,23 @@ namespace FleetLedger.Web.Controllers.Api;
 [Route("api/[controller]")]
 public class ExpensesController(
     IExpenseService expenseService,
-    IReversalService reversalService) : ControllerBase
+    IReversalService reversalService,
+    IFleetPushService? pushService = null) : ControllerBase
 {
     private readonly IExpenseService _expenseService = expenseService;
     private readonly IReversalService _reversalService = reversalService;
+    private readonly IFleetPushService? _pushService = pushService;
+
+    private async Task NotifyExpenseChangedAsync()
+    {
+        if (_pushService == null) return;
+        try
+        {
+            await _pushService.PushExpenseUpdateAsync();
+            await _pushService.PushDashboardUpdateAsync();
+        }
+        catch { /* Best-effort realtime push */ }
+    }
 
     [HttpGet]
     public async Task<IActionResult> GetExpenses(
@@ -47,6 +60,7 @@ public class ExpensesController(
     {
         var result = await _expenseService.RecordExpenseAsync(dto);
         if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
+        await NotifyExpenseChangedAsync();
         return Ok(result.Value);
     }
 
@@ -56,6 +70,7 @@ public class ExpensesController(
     {
         var result = await _expenseService.RecordSplitExpenseAsync(dto);
         if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
+        await NotifyExpenseChangedAsync();
         return Ok(result.Value);
     }
 
@@ -82,10 +97,12 @@ public class ExpensesController(
                 RefundDate: body.RefundDate,
                 ReferenceNumber: body.ReferenceNumber,
                 InitiatedBy: actor));
+            if (refRes.IsSuccess) await NotifyExpenseChangedAsync();
             return refRes.IsSuccess ? Ok(refRes.Value) : BadRequest(new { message = refRes.ErrorMessage });
         }
 
         var voidRes = await _expenseService.VoidExpenseAsync(new VoidExpenseDto(id, body.Reason.Trim(), actor, body.ReversalMode));
+        if (voidRes.IsSuccess) await NotifyExpenseChangedAsync();
         return voidRes.IsSuccess ? Ok(new { success = true, mode = body.ReversalMode.ToString() }) : BadRequest(new { message = voidRes.ErrorMessage });
     }
 
@@ -100,6 +117,7 @@ public class ExpensesController(
             PaymentDate: body.PaymentDate ?? DateTime.UtcNow.Date,
             Reference: body.Reference,
             PaidBy: actor));
+        if (res.IsSuccess) await NotifyExpenseChangedAsync();
         return res.IsSuccess ? Ok(res.Value) : BadRequest(new { message = res.ErrorMessage });
     }
 }

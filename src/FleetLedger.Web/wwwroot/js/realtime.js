@@ -18,44 +18,57 @@
     .configureLogging(signalR.LogLevel.None)
     .build();
 
-  // Server→Client event handlers
+  // Server→Client event handlers (guarded by activeSection to avoid redundant background fetches)
   connection.on('dashboardUpdated', () => {
-    if (window.FleetLedger?.loadDashboard) {
-      console.log('[FleetRT] Dashboard push received — refreshing silently');
+    if (window.FleetLedger?.activeSection === 'dashboard' && typeof window.FleetLedger.loadDashboard === 'function') {
       window.FleetLedger.loadDashboard(null, { silent: true, force: true });
     }
   });
 
   connection.on('remittancesUpdated', () => {
-    if (window.FleetLedger?.loadRemittances) {
-      console.log('[FleetRT] Remittances push received — refreshing');
+    const sec = window.FleetLedger?.activeSection;
+    if ((sec === 'remittances' || sec === 'financial-hub') && typeof window.FleetLedger.loadRemittances === 'function') {
       window.FleetLedger.loadRemittances();
     }
   });
 
   connection.on('bankReconUpdated', () => {
-    if (window.FleetLedger?.loadBankRecon) {
-      console.log('[FleetRT] Bank Recon push received — refreshing');
+    const sec = window.FleetLedger?.activeSection;
+    if ((sec === 'bank-recon' || sec === 'financial-hub') && typeof window.FleetLedger.loadBankRecon === 'function') {
       window.FleetLedger.loadBankRecon();
     }
   });
 
-  connection.on('notificationBadge', (count) => {
-    const badge = document.getElementById('notification-count');
-    if (badge) {
-      badge.textContent = count;
-      badge.style.display = count > 0 ? 'inline-flex' : 'none';
+  connection.on('maintenanceUpdated', () => {
+    if (window.FleetLedger?.activeSection === 'maintenance' && typeof window.FleetLedger.loadMaintenance === 'function') {
+      window.FleetLedger.loadMaintenance();
     }
-    if (window.FleetLedger?.loadHolidayNotifications) {
-      window.FleetLedger.loadHolidayNotifications({ allowToast: true });
+  });
+
+  connection.on('expensesUpdated', () => {
+    if (window.FleetLedger?.activeSection === 'expenses' && typeof window.FleetLedger.loadExpenses === 'function') {
+      window.FleetLedger.loadExpenses();
+    }
+  });
+
+  connection.on('notificationBadge', (count) => {
+    const numericCount = Number(count) || 0;
+    const badge = document.getElementById('holiday-notif-badge');
+    if (badge) {
+      badge.textContent = String(numericCount);
+      badge.style.display = numericCount > 0 ? 'inline-flex' : 'none';
+    }
+    if (window.FleetLedger && typeof window.FleetLedger.loadHolidayNotifications === 'function') {
+      window.FleetLedger.loadHolidayNotifications({ allowToast: false });
     }
   });
 
   connection.on('notificationItem', (data) => {
-    // Show a toast notification
-    showToast(data.title, data.message, data.severity);
-    if (window.FleetLedger?.loadHolidayNotifications) {
-      window.FleetLedger.loadHolidayNotifications({ allowToast: true });
+    if (data) {
+      showToast(data.title || 'Notification', data.message || '', data.severity || 'info');
+    }
+    if (window.FleetLedger && typeof window.FleetLedger.loadHolidayNotifications === 'function') {
+      window.FleetLedger.loadHolidayNotifications({ allowToast: false });
     }
   });
 
@@ -80,6 +93,8 @@
       await connection.invoke('Subscribe', 'Dashboard');
       await connection.invoke('Subscribe', 'Remittances');
       await connection.invoke('Subscribe', 'BankRecon');
+      await connection.invoke('Subscribe', 'Maintenance');
+      await connection.invoke('Subscribe', 'Expenses');
       await connection.invoke('Subscribe', 'Notifications');
     } catch (err) {
       if (err.message && err.message.includes('401')) {
@@ -107,6 +122,8 @@
     connection.invoke('Subscribe', 'Dashboard').catch(() => { });
     connection.invoke('Subscribe', 'Remittances').catch(() => { });
     connection.invoke('Subscribe', 'BankRecon').catch(() => { });
+    connection.invoke('Subscribe', 'Maintenance').catch(() => { });
+    connection.invoke('Subscribe', 'Expenses').catch(() => { });
     connection.invoke('Subscribe', 'Notifications').catch(() => { });
   });
 
@@ -125,7 +142,7 @@
     }
   }
 
-  // Toast helper (creates a dismissible toast in the corner)
+  // Toast helper (creates a safe, XSS-escaped dismissible toast in the corner)
   function showToast(title, message, severity = 'info') {
     if (window.FleetLedger && typeof window.FleetLedger.showToast === 'function') {
       window.FleetLedger.showToast(title, message, severity);
@@ -141,7 +158,14 @@
       border-left:4px solid ${colors[severity] || colors.info};
       animation:slideIn 0.3s ease;
     `;
-    toast.innerHTML = `<strong style="display:block;margin-bottom:4px;font-size:0.9rem;">${title}</strong><span style="font-size:0.82rem;color:var(--text-muted,#94a3b8);">${message}</span>`;
+    const strong = document.createElement('strong');
+    strong.style.cssText = 'display:block;margin-bottom:4px;font-size:0.9rem;';
+    strong.textContent = String(title ?? '');
+    const span = document.createElement('span');
+    span.style.cssText = 'font-size:0.82rem;color:var(--text-muted,#94a3b8);';
+    span.textContent = String(message ?? '');
+    toast.appendChild(strong);
+    toast.appendChild(span);
     document.body.appendChild(toast);
     setTimeout(() => { toast.style.opacity = '0'; toast.style.transition = 'opacity 0.5s'; setTimeout(() => toast.remove(), 500); }, 4000);
   }

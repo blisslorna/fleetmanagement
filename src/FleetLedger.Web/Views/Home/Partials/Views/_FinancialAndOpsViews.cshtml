@@ -1,0 +1,410 @@
+
+        <!-- Removed Sections: Aliases, Assignments (moved), Routes (moved) -->
+
+        <!-- 7 & 8. Unified Financial Hub: Remittances & Banking -->
+        <section id="view-financial-hub" class="view-panel" style="display:none;">
+          <!-- Hub Header & Synchronized Tabs Navigation -->
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+            <div>
+              <h2 class="card-title" style="margin: 0;">Remittances &amp; Banking</h2>
+              <div style="font-size: 0.84rem; color: var(--text-muted); margin-top: 3px;">
+                Fleet financial overview: vehicle operational obligations and incoming bank reconciliations
+              </div>
+            </div>
+            <div class="fl-segmented-group fl-segmented-lg">
+              <button type="button" id="fin-tab-btn-vehicles" class="btn btn-primary" onclick="FleetLedger.switchFinancialHubTab('vehicle-targets')">
+                <span>Vehicle Targets</span>
+                <span id="fin-tab-badge-vehicles" class="badge" style="background:rgba(255,255,255,0.2); font-size:0.72rem;">-</span>
+              </button>
+              <button type="button" id="fin-tab-btn-bank" class="btn btn-secondary" onclick="FleetLedger.switchFinancialHubTab('bank-transactions')">
+                <span>Bank Transactions</span>
+                <span id="fin-tab-badge-unmatched" class="badge badge-warning" style="font-size:0.72rem; display:none;">0</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Tab Pane 1: Vehicle Targets (Daily Remittances) -->
+          <div id="fin-pane-vehicle-targets">
+            <!-- 3 Summary Cards for Vehicle Targets (Respects Filtered Date Range) -->
+            <div class="kpi-grid" style="margin: 0 0 16px 0; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px;">
+              <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid var(--color-primary);">
+                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem;">Expected</span></div>
+                <div id="remit-kpi-target" class="kpi-value" style="font-size: 1.4rem; color: var(--color-primary); font-weight:700;">KES 0</div>
+                <div class="kpi-subtext">Authoritative vehicle targets in period</div>
+              </div>
+              <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid #10B981;">
+                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; color:#10B981; font-weight:700;">Received</span></div>
+                <div id="remit-kpi-collected" class="kpi-value" style="font-size: 1.4rem; color: #10B981; font-weight:700;">KES 0</div>
+                <div class="kpi-subtext" id="remit-kpi-rate-subtext">Allocated collections in period</div>
+              </div>
+              <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid #EF4444;">
+                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; color:#EF4444; font-weight:700;">Outstanding</span></div>
+                <div id="remit-kpi-shortfall" class="kpi-value" style="font-size: 1.4rem; color: #EF4444; font-weight:700;">KES 0</div>
+                <div class="kpi-subtext">Unsettled vehicle shortfalls in period</div>
+              </div>
+            </div>
+
+            <div class="card-section">
+              <div class="card-header" style="flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;">
+                <div>
+                  <h3 class="card-title" style="margin: 0; font-size:1.05rem;">Daily Remittances</h3>
+                  <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 3px;">
+                    Select any vehicle row to view drivers, shift targets, allocated deposits, and history
+                  </div>
+                </div>
+                <div class="card-actions" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                  <input type="search" id="remittance-search-filter" name="fleet_remit_search_filter" class="form-control" style="width:165px;" placeholder="Search reg / driver..." autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="FleetLedger.debounceRemittanceSearch()">
+                  <select id="remittance-period-preset" class="form-control" style="width:130px;" onchange="FleetLedger.setRemittancePreset(this.value)">
+                    <option value="week" selected>Last 7 Days</option>
+                    <option value="today">Today</option>
+                    <option value="month">This Month</option>
+                    <option value="all">All Time</option>
+                    <option value="custom">Custom Dates...</option>
+                  </select>
+                  <button type="button" class="btn btn-secondary" id="remit-view-toggle" onclick="FleetLedger.toggleRemittanceViewMode()" style="font-size:0.78rem; padding:6px 10px; border-color:var(--accent-color); color:var(--accent-color);">View: Daily Rows</button>
+                  <button type="button" class="btn btn-secondary" id="remit-filters-toggle" onclick="FleetLedger.toggleRemittanceFilters()" style="font-size:0.78rem; padding:6px 10px;">Filters</button>
+
+                  <!-- Compact Secondary Actions Dropdown -->
+                  <div style="position:relative; display:inline-block;">
+                    <button type="button" class="btn btn-secondary" onclick="FleetLedger.toggleActionsMenu('remit-more-menu', event)" style="font-size:0.8rem; padding:6px 10px;">••• Actions</button>
+                    <div id="remit-more-menu" class="dropdown-menu" style="display:none; position:absolute; right:0; top:100%; margin-top:4px; background:var(--bg-card); border:1px solid var(--border-color); border-radius:var(--radius-sm); box-shadow:var(--shadow-modal); min-width:180px; z-index:30; padding:4px 0;">
+                      <button type="button" onclick="document.getElementById('remit-more-menu').style.display='none'; FleetLedger.exportRemittancesCsv();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">📥 Export CSV</button>
+                      <button type="button" data-perm-any="financial.remittance" onclick="document.getElementById('remit-more-menu').style.display='none'; FleetLedger.rebuildAllocationsCache();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">🔄 Recalculate Balances</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div id="remit-extra-filters" style="display:none; padding: 10px 20px; border-bottom: 1px solid var(--border-color); background: var(--bg-body); gap: 10px; flex-wrap: wrap; align-items: center;">
+                <div style="display: inline-flex; align-items: center; gap: 6px; background: var(--bg-card); padding: 3px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+                  <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted);">From:</span>
+                  <input type="date" id="remittance-start-filter" class="form-control" style="width:130px; padding: 4px 8px; font-size: 0.82rem;" onchange="FleetLedger.onRemittanceCustomDateChange()">
+                  <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted);">To:</span>
+                  <input type="date" id="remittance-end-filter" class="form-control" style="width:130px; padding: 4px 8px; font-size: 0.82rem;" onchange="FleetLedger.onRemittanceCustomDateChange()">
+                </div>
+                <select id="remittance-status-filter" class="form-control" style="width:140px;" onchange="FleetLedger.loadRemittances()">
+                  <option value="">All Statuses</option>
+                  <option value="Underpaid">⚠️ Underpaid</option>
+                  <option value="FullyPaid">✅ Fully Paid</option>
+                  <option value="Pending">⏳ Pending</option>
+                  <option value="Overpaid">⭐ Overpaid</option>
+                </select>
+                <select id="remittance-vehicle-filter" class="form-control" style="width:140px;" onchange="FleetLedger.loadRemittances()">
+                  <option value="">All Vehicles</option>
+                </select>
+                <button type="button" class="btn btn-secondary" onclick="FleetLedger.clearRemittanceFilters()" style="font-size:0.78rem; padding:5px 10px;">Reset</button>
+              </div>
+
+              <div class="table-responsive">
+                <table class="data-table mobile-cards">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Vehicle</th>
+                      <th>Driver</th>
+                      <th class="num">Received / Target</th>
+                      <th class="num">Shortfall</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="remittances-table-body">
+                    <tr><td colspan="7" style="text-align:center;">Loading remittances...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab Pane 2: Bank Transactions -->
+          <div id="fin-pane-bank-transactions" style="display:none;">
+            <!-- 3 Summary Cards for Bank Transactions (Respects Filtered Date Range) -->
+            <div class="kpi-grid" style="margin: 0 0 16px 0; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px;">
+              <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid var(--color-primary); cursor: pointer;" onclick="FleetLedger.filterBankRecon(null)" title="Show All Received Bank Payments">
+                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem;">Total Received</span></div>
+                <div id="bank-kpi-total-amount" class="kpi-value" style="font-size: 1.4rem; color: var(--color-primary); font-weight:700;">KES 0</div>
+                <div class="kpi-subtext" id="bank-kpi-total-count">0 incoming payments in period</div>
+              </div>
+              <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid #10B981; cursor: pointer;" onclick="FleetLedger.filterBankRecon('AutoReconciled')" title="Filter: Automatically Matched">
+                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; color: #10B981; font-weight: 700;">Automatically Matched</span></div>
+                <div id="bank-kpi-auto" class="kpi-value" style="font-size: 1.4rem; color: #10B981; font-weight:700;">KES 0</div>
+                <div class="kpi-subtext" id="bank-kpi-auto-sub">Matched depositor &rarr; credited to vehicle</div>
+              </div>
+              <div class="kpi-card" id="card-kpi-needs-review" style="padding: 14px 18px; border-left: 3px solid var(--color-warning); background: rgba(245, 158, 11, 0.05); cursor: pointer;" onclick="FleetLedger.filterBankRecon('NeedsReview')" title="Filter: Needs Review">
+                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; font-weight: 700; color: var(--color-warning);">⚠️ Needs Review</span></div>
+                <div id="bank-kpi-pending" class="kpi-value" style="font-size: 1.4rem; color: var(--color-warning); font-weight:800;">KES 0</div>
+                <div class="kpi-subtext" id="bank-kpi-pending-sub" style="color: var(--color-warning);">Unmatched depositor &rarr; review &amp; match</div>
+              </div>
+            </div>
+
+            <div class="card-section">
+              <div class="card-header" style="flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;">
+                <div>
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    <h3 class="card-title" style="margin: 0; font-size:1.05rem;">Bank Inflows &amp; Reconciliation</h3>
+                    <span class="badge badge-success" style="font-size: 0.75rem; padding: 3px 8px; display: inline-flex; align-items: center; gap: 5px;">
+                      <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #10B981;"></span>
+                      Bank Feed Active
+                    </span>
+                  </div>
+                  <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 3px;">
+                    Unmatched deposits remain pending review. Match an incoming deposit to credit it authoritatively to a driver and vehicle.
+                  </div>
+                </div>
+                <div class="card-actions" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                  <div style="display: inline-flex; align-items: center; gap: 6px; background: var(--bg-card); padding: 4px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+                    <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted);">From:</span>
+                    <input type="date" id="recon-start-filter" class="form-control" style="width:130px; padding: 4px 8px; font-size: 0.82rem;" onchange="FleetLedger.loadBankRecon()">
+                    <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted);">To:</span>
+                    <input type="date" id="recon-end-filter" class="form-control" style="width:130px; padding: 4px 8px; font-size: 0.82rem;" onchange="FleetLedger.loadBankRecon()">
+                  </div>
+                  <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('today')" style="font-size:0.78rem; padding:5px 8px;">Today</button>
+                  <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('month')" style="font-size:0.78rem; padding:5px 8px;">This Month</button>
+                  <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('all')" style="font-size:0.78rem; padding:5px 8px;">All</button>
+                  <input type="search" id="recon-search-filter" name="fleet_recon_search_filter" class="form-control" style="width:160px;" placeholder="Search depositor / ref..." autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="FleetLedger.debounceBankSearch()">
+                  <button type="button" class="btn btn-primary" data-perm-any="financial.reconcile,financial.remittance" onclick="FleetLedger.openManualReceiptModal()" style="font-size:0.8rem; padding:6px 10px;">+ Record Cash / M-Pesa</button>
+
+                  <!-- Compact Secondary Actions Dropdown -->
+                  <div style="position:relative; display:inline-block;">
+                    <button type="button" class="btn btn-secondary" onclick="FleetLedger.toggleActionsMenu('bank-more-menu', event)" style="font-size:0.8rem; padding:5px 10px;">••• Actions</button>
+                    <div id="bank-more-menu" class="dropdown-menu" style="display:none; position:absolute; right:0; top:100%; margin-top:4px; background:var(--bg-card); border:1px solid var(--border-color); border-radius:var(--radius-sm); box-shadow:var(--shadow-modal); min-width:190px; z-index:30; padding:4px 0;">
+                      <button type="button" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.exportReconCsv();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">📥 Export Statements CSV</button>
+                      <button type="button" data-perm-any="financial.reconcile" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.openSimulateBankPaymentModal();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">⚡ Test Bank API Payment</button>
+                      <button type="button" data-perm-any="financial.reconcile" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.openBankApiSetupModal();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">🔌 API Setup &amp; Webhook</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display: flex; justify-content: space-between; align-items: center; padding: 0 20px 12px; flex-wrap: wrap; gap: 10px;">
+                <div style="display: flex; gap: 8px; align-items: center;">
+                  <span style="font-size: 0.85rem; font-weight: 600;">View Filter:</span>
+                  <span id="recon-current-filter-badge" class="badge" style="background: var(--bg-card); border: 1px solid var(--border-color); font-size: 0.8rem;">All Payments</span>
+                  <span id="bank-ext-variance-badge" class="badge" style="display:none; font-size:0.78rem;"></span>
+                  <button id="recon-clear-filter-btn" class="btn btn-secondary" style="display:none; padding: 2px 8px; font-size: 0.75rem; min-height: 28px;" onclick="FleetLedger.filterBankRecon(null)">Show All</button>
+                </div>
+              </div>
+
+              <!-- Transaction Feed Table -->
+              <div class="table-responsive">
+                <table class="data-table mobile-cards">
+                  <thead>
+                    <tr>
+                      <th>Date &amp; Time</th>
+                      <th>Depositor</th>
+                      <th class="num">Amount (KES)</th>
+                      <th>Matched Driver</th>
+                      <th>Assigned Vehicle</th>
+                      <th>Bank &amp; Ref</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="recon-table-body">
+                    <tr><td colspan="8" style="text-align:center;">Loading incoming payments...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 10. Expenses View -->
+        <section id="view-expenses" class="view-panel" style="display:none;">
+          <div class="card-section">
+            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+              <div>
+                <h2 class="card-title" style="margin:0;">Operating Expenses</h2>
+                <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Direct vehicle expenses (GL 5010–5040) and general fleet-wide overhead (GL 5110–5120)</div>
+              </div>
+              <div class="card-actions" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <button class="btn btn-primary" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal({ scope: 'FleetGeneral', lockVehicle: false })">+ Record Expense</button>
+              </div>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; border-bottom:1px solid var(--border-color); background:var(--bg-body);">
+              <div id="expenses-scope-pills" style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" data-exp-filter="All" onclick="FleetLedger.setExpenseScopeFilter('All')">All Expenses</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-exp-filter="Vehicle" onclick="FleetLedger.setExpenseScopeFilter('Vehicle')">Vehicle-Specific</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-exp-filter="FleetGeneral" onclick="FleetLedger.setExpenseScopeFilter('FleetGeneral')">General Overhead</button>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <select id="expenses-vehicle-filter" class="form-control" style="width:190px; min-height:34px; font-size:0.84rem;" onchange="FleetLedger.filterExpensesTable()">
+                  <option value="">All Vehicles &amp; General</option>
+                  <option value="GENERAL">General Overhead Only</option>
+                </select>
+                <select id="expenses-category-filter" class="form-control" style="width:190px; min-height:34px; font-size:0.84rem;" onchange="FleetLedger.filterExpensesTable()">
+                  <option value="">All Categories</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Scope / Vehicle</th>
+                    <th>Category</th>
+                    <th>Description</th>
+                    <th class="num">Amount</th>
+                    <th>Receipt</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="expenses-table-body">
+                  <tr><td colspan="8" style="text-align:center;">Loading expenses...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 11. Unified Maintenance & Vehicle Downtime View -->
+        <section id="view-maintenance" class="view-panel" style="display:none;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:12px;">
+            <div>
+              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Maintenance &amp; Vehicle Downtime</h2>
+              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
+                Unified workshop repairs (GL 5020), off-road groundings &amp; driver shift target adjustments
+              </div>
+            </div>
+            <div>
+              <button type="button" class="btn btn-primary" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" onclick="FleetLedger.openServiceDowntimeModal({ mode: 'Maintenance', lockVehicle: false })">
+                + Log Service / Downtime
+              </button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" style="margin:0 0 18px 0; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:14px;">
+            <div class="kpi-card" style="padding:14px 18px; border-left:3px solid #F59E0B;">
+              <div class="kpi-header"><span class="kpi-title" style="font-size:0.75rem; color:#F59E0B; font-weight:700;">Active Groundings</span></div>
+              <div id="unified-kpi-groundings" class="kpi-value" style="font-size:1.4rem; color:#F59E0B; font-weight:700;">0</div>
+              <div class="kpi-subtext">Scheduled / active vehicles impacted</div>
+            </div>
+            <div class="kpi-card" style="padding:14px 18px; border-left:3px solid var(--color-primary);">
+              <div class="kpi-header"><span class="kpi-title" style="font-size:0.75rem; color:var(--color-primary); font-weight:700;">Maintenance &amp; Repairs</span></div>
+              <div id="unified-kpi-maint-count" class="kpi-value" style="font-size:1.4rem; color:var(--color-primary); font-weight:700;">0</div>
+              <div class="kpi-subtext">Workshop service logs recorded</div>
+            </div>
+            <div class="kpi-card" style="padding:14px 18px; border-left:3px solid #EF4444;">
+              <div class="kpi-header"><span class="kpi-title" style="font-size:0.75rem; color:#EF4444; font-weight:700;">Total Repair Cost (KES)</span></div>
+              <div id="unified-kpi-total-cost" class="kpi-value" style="font-size:1.4rem; color:#EF4444; font-weight:700;">KES 0.00</div>
+              <div class="kpi-subtext">Non-cancelled service &amp; repair spend</div>
+            </div>
+            <div class="kpi-card" style="padding:14px 18px; border-left:3px solid #8B5CF6;">
+              <div class="kpi-header"><span class="kpi-title" style="font-size:0.75rem; color:#8B5CF6; font-weight:700;">Standalone Downtimes</span></div>
+              <div id="unified-kpi-downtime-count" class="kpi-value" style="font-size:1.4rem; color:#8B5CF6; font-weight:700;">0</div>
+              <div class="kpi-subtext">Breakdowns, impounds &amp; holds</div>
+            </div>
+          </div>
+
+          <div class="card-section">
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+              <div id="unified-filter-pills" class="doc-filter-chips" style="display:inline-flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn-filter-chip active" data-unified-cat="all" onclick="FleetLedger.setUnifiedCategoryFilter('all', this)">All</button>
+                <button type="button" class="btn-filter-chip" data-unified-cat="maintenance" onclick="FleetLedger.setUnifiedCategoryFilter('maintenance', this)">Repairs &amp; Servicing</button>
+                <button type="button" class="btn-filter-chip" data-unified-cat="downtime" onclick="FleetLedger.setUnifiedCategoryFilter('downtime', this)">Off-Road / Downtime</button>
+                <button type="button" class="btn-filter-chip" data-unified-cat="active-groundings" onclick="FleetLedger.setUnifiedCategoryFilter('active-groundings', this)">Active Groundings</button>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <select id="unified-vehicle-filter" class="form-control" style="width:170px; font-size:0.84rem;" onchange="FleetLedger.loadMaintenance()">
+                  <option value="">All Vehicles</option>
+                </select>
+                <input type="search" id="unified-search-filter" class="form-control" style="width:210px; font-size:0.84rem;" placeholder="Search reg, type, reason, garage..." oninput="FleetLedger.renderUnifiedServiceDowntimeTable()">
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Vehicle</th>
+                    <th>Type / Reason</th>
+                    <th>Shift / Target Impact</th>
+                    <th class="num">Cost (KES)</th>
+                    <th>Status</th>
+                    <th style="text-align:right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="maintenance-table-body">
+                  <tr><td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">Loading service &amp; downtime records...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 13. Reports View -->
+        <section id="view-reports" class="view-panel" style="display:none;">
+          <div class="section-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div><h2>Vehicle Operational Scorecard</h2><p class="subtitle">Per-matatu remittances vs direct fuel &amp; maintenance. For full company profit &amp; loss (including overhead, depreciation, and loan interest), view <a href="#" onclick="event.preventDefault();FleetLedger.navigateTo('accounting-pl')">Income Statement</a>.</p></div>
+          </div>
+          <div class="kpi-grid kpi-grid-4">
+            <div class="kpi-card">
+              <span class="kpi-title">Fleet Collected Revenue</span>
+              <div id="report-total-revenue" class="kpi-value" style="color:var(--color-primary);">-</div>
+              <div id="report-revenue-sub" class="kpi-subtext">Allocated remittances in period</div>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-title">Fleet Operating Expenses</span>
+              <div id="report-total-expenses" class="kpi-value" style="color:var(--color-danger);">-</div>
+              <div id="report-expenses-sub" class="kpi-subtext">Vehicle direct + fleet general</div>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-title">Net Operating Profit</span>
+              <div id="report-net-income" class="kpi-value">-</div>
+              <div id="report-net-sub" class="kpi-subtext">Revenue minus total operating expenses</div>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-title">Operating Margin</span>
+              <div id="report-margin" class="kpi-value">-</div>
+              <div id="report-margin-sub" class="kpi-subtext">Return on collected revenue</div>
+            </div>
+          </div>
+
+          <div class="card-section">
+            <div class="card-header" style="flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;">
+              <div>
+                <h2 class="card-title" style="margin:0;">Vehicle &amp; Fleet Profit &amp; Loss Statement</h2>
+                <div id="report-period-label" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 3px;">
+                  Showing all recorded financial activity
+                </div>
+              </div>
+              <div class="card-actions" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                <div style="display: inline-flex; align-items: center; gap: 6px; background: var(--bg-card); padding: 4px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+                  <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted);">From:</span>
+                  <input type="date" id="report-start-date" class="form-control" style="width:130px; padding: 4px 8px; font-size: 0.82rem;" onchange="FleetLedger.loadReports()">
+                  <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted);">To:</span>
+                  <input type="date" id="report-end-date" class="form-control" style="width:130px; padding: 4px 8px; font-size: 0.82rem;" onchange="FleetLedger.loadReports()">
+                </div>
+                <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReportPreset('today')" style="font-size:0.78rem; padding:5px 8px;">Today</button>
+                <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReportPreset('month')" style="font-size:0.78rem; padding:5px 8px;">This Month</button>
+                <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReportPreset('all')" style="font-size:0.78rem; padding:5px 8px;">All</button>
+                <button class="btn btn-secondary" onclick="window.print()">🖨️ Print / PDF</button>
+                <button class="btn btn-secondary" data-perm-any="financial.export_reports" onclick="FleetLedger.exportReportCsv()">📥 Export CSV</button>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table mobile-cards">
+                <thead>
+                  <tr>
+                    <th>Registration</th>
+                    <th>Route</th>
+                    <th>Driver</th>
+                    <th class="num">Expected</th>
+                    <th class="num">Revenue</th>
+                    <th class="num">Arrears</th>
+                    <th class="num">Fuel</th>
+                    <th class="num">Repairs</th>
+                    <th class="num">Other</th>
+                    <th class="num">Expenses</th>
+                    <th class="num">Net Result</th>
+                    <th class="num">Margin</th>
+                  </tr>
+                </thead>
+                <tbody id="pnl-breakdown-body">
+                  <tr><td colspan="12" style="text-align:center;">Loading P&amp;L statement...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>

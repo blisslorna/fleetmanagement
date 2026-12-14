@@ -1474,13 +1474,16 @@ public class PaymentAllocationService(
         if (existing != null) return existing;
 
         var vehicle = await _dbContext.Vehicles.Include(v => v.Route).FirstOrDefaultAsync(v => v.Id == vehicleId);
-        var assignment = await _dbContext.DriverVehicleAssignments
+        var activeAssignments = await _dbContext.DriverVehicleAssignments
+            .Include(a => a.Driver)
             .Where(a => a.VehicleId == vehicleId
                      && a.StartDate <= targetDate
                      && (a.EndDate == null || a.EndDate >= targetDate)
                      && a.Status == AssignmentStatus.Active)
-            .OrderByDescending(a => a.StartDate)
-            .FirstOrDefaultAsync();
+            .OrderBy(a => a.IsCoDriver)
+            .ThenBy(a => a.StartDate)
+            .ToListAsync();
+        var primaryAssignment = activeAssignments.FirstOrDefault();
 
         bool isNonRevenue = vehicle != null && string.Equals(vehicle.VehicleType, "Personal / Non-Revenue", StringComparison.OrdinalIgnoreCase);
         decimal baseTarget = (vehicle == null || isNonRevenue) ? 0m : Math.Max(0m, vehicle.ExpectedDailyRemittance);
@@ -1491,7 +1494,7 @@ public class PaymentAllocationService(
             vehicle.Status == VehicleStatus.Suspended ||
             vehicle.Status == VehicleStatus.Decommissioned ||
             vehicle.Status == VehicleStatus.Sold);
-        var dayStatus = targetDate >= DateTime.UtcNow.Date ? DailyRemittanceDayStatus.Open : DailyRemittanceDayStatus.Closed;
+        var dayStatus = targetDate >= BusinessTime.GetCurrentBusinessDateEat() ? DailyRemittanceDayStatus.Open : DailyRemittanceDayStatus.Closed;
         var initialStatus = (isExempt || isNonRevenue)
             ? DailyRemittanceStatus.Exempted
             : (baseTarget == 0m ? DailyRemittanceStatus.FullyPaid : (dayStatus == DailyRemittanceDayStatus.Open ? DailyRemittanceStatus.Pending : DailyRemittanceStatus.Underpaid));
@@ -1499,7 +1502,7 @@ public class PaymentAllocationService(
         var newRemittance = new DailyRemittance
         {
             VehicleId = vehicleId,
-            DriverId = assignment?.DriverId,
+            DriverId = primaryAssignment?.DriverId,
             RemittanceDate = targetDate,
             OriginalTarget = isExempt ? 0m : baseTarget,
             ExpectedAmount = isExempt ? 0m : baseTarget,
@@ -1507,6 +1510,25 @@ public class PaymentAllocationService(
             Status = initialStatus,
             CachedAllocatedAmount = 0m
         };
+
+        foreach (var a in activeAssignments)
+        {
+            bool isRoutineDayOff = a.Driver?.RoutineDayOff.HasValue == true && a.Driver.RoutineDayOff.Value == targetDate.DayOfWeek;
+            newRemittance.DriverShifts.Add(new DailyRemittanceDriverShift
+            {
+                DriverId = a.DriverId,
+                ShiftType = isRoutineDayOff ? ShiftType.DayOff : a.ShiftType,
+                ScheduleStatus = isRoutineDayOff ? ScheduleStatus.DayOff : ScheduleStatus.Scheduled,
+                IsDayOff = isRoutineDayOff,
+                DayOffType = isRoutineDayOff ? "Routine" : null,
+                IsReplacementDriver = a.IsCoDriver,
+                IndicativeTarget = 0m
+            });
+        }
+
+        DailyRemittanceService.DistributeTargetAcrossWorkingShifts(
+            newRemittance.DriverShifts,
+            isExempt ? 0m : baseTarget);
 
         _dbContext.DailyRemittances.Add(newRemittance);
         await _dbContext.SaveChangesAsync();
