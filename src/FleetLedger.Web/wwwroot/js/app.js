@@ -1767,8 +1767,6 @@
             <td>
               <div class="table-actions" style="display:inline-flex; gap:6px; flex-wrap:nowrap; align-items:center; white-space:nowrap;">
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.viewVehicleDetails(${v.id})" title="View Details">${UI_ICONS.view}</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleOverviewModal(${v.id})" title="Vehicle 360° Overview">360°</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; min-height:32px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleMileageModal(${v.id}, '${this.escapeHtml(v.registrationNumber)}', ${v.currentOdometerKm || v.currentMileage || 0})" title="Log Weekly Mileage">🛣️ km</button>
                 ${this.hasPermission('fleet.manage') ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.editVehicle(${v.id})" title="Edit Vehicle">${UI_ICONS.edit}</button>
                 <button class="btn btn-secondary" style="padding:4px 8px; font-size:1.1rem; min-height:32px; line-height:1; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onclick="FleetLedger.openVehicleStatusModal(${v.id}, '${v.status}')" title="Change Status / Decommission">
                   ${v.status === 'Decommissioned' ? UI_ICONS.refresh : UI_ICONS.status}
@@ -11051,6 +11049,8 @@
         const data = await res.json();
         const unifiedMaintItems = (unifiedRes && unifiedRes.ok) ? await unifiedRes.json() : null;
         const v = data.overview;
+        this.currentVehicleDetailReg = v.registrationNumber || '';
+        this.currentVehicleDetailMileage = v.currentOdometerKm ?? v.currentMileage ?? 0;
 
         // Header
         document.getElementById('vd-title-reg').textContent = v.registrationNumber;
@@ -11382,6 +11382,20 @@
     },
 
     currentVehicleActiveTab: 'overview',
+
+    openCurrentVehicle360: function () {
+      if (!this.currentVehicleDetailId) return;
+      this.openVehicleOverviewModal(this.currentVehicleDetailId);
+    },
+
+    openCurrentVehicleMileage: function () {
+      if (!this.currentVehicleDetailId) return;
+      this.openVehicleMileageModal(
+        this.currentVehicleDetailId,
+        this.currentVehicleDetailReg || '',
+        this.currentVehicleDetailMileage || 0
+      );
+    },
 
     switchVehicleTab: function (tab, btn) {
       this.currentVehicleActiveTab = tab;
