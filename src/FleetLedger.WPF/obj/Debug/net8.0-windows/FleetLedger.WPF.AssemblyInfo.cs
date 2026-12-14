@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("FleetLedger.WPF")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+7edc9fa78a32a7b9900215baefcfc6436d2d5a6f")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+902429eb9d1deea42097679c1ef39cf52151d22d")]
 [assembly: System.Reflection.AssemblyProductAttribute("FleetLedger.WPF")]
 [assembly: System.Reflection.AssemblyTitleAttribute("FleetLedger.WPF")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
