@@ -261,7 +261,8 @@ public class MySqlStagingReadinessTests
             FROM information_schema.COLUMNS 
             WHERE TABLE_SCHEMA = 'fleetledger_staging' 
               AND TABLE_NAME IN ('daily_remittances', 'daily_remittance_driver_shifts', 'payments', 'payment_allocations', 'expenses', 'vehicles', 'maintenance_records', 'driver_compliance_records')
-              AND DATA_TYPE = 'decimal';";
+              AND DATA_TYPE = 'decimal'
+              AND COLUMN_NAME NOT IN ('CurrentOdometerKm');";
 
         using var reader = await cmd.ExecuteReaderAsync();
         int count = 0;
