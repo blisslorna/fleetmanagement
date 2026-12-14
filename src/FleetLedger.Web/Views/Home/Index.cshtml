@@ -27,7 +27,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="/css/site.css?v=1.0.53">
+  <link rel="stylesheet" href="/css/site.css?v=1.0.55">
   <script>
     (function () {
       const saved = localStorage.getItem('fl_theme') || 'dark';
@@ -78,16 +78,52 @@
           <!-- Global Search Bar (TASK-07) -->
           <div id="global-search-container" class="global-search-wrapper">
             <input id="global-search-input" type="search" name="fleet_global_search_no_autofill"
-              class="global-search-input" placeholder="Search drivers, vehicles… (Ctrl+K)" autocomplete="off" readonly
+              class="global-search-input" placeholder="Search drivers, vehicles…" autocomplete="off" readonly
               onfocus="this.removeAttribute('readonly');"
               onblur="if(!this.value) this.setAttribute('readonly', 'readonly');" autocorrect="off" autocapitalize="off"
               spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" data-bwignore="true">
-            <svg class="global-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            <svg class="global-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               stroke-width="2">
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
+            <kbd class="global-search-kbd" aria-hidden="true">Ctrl K</kbd>
           </div>
+
+          <!-- Global Quick Action Menu -->
+          <div id="quick-action-wrapper" class="quick-action-wrapper" style="position:relative;">
+            <button id="btn-quick-action" type="button" class="btn btn-primary btn-sm quick-action-btn"
+              title="Quick Log Action" aria-expanded="false" aria-controls="popover-quick-action"
+              onclick="event.stopPropagation(); const p = document.getElementById('popover-quick-action'); const open = p.style.display === 'block'; p.style.display = open ? 'none' : 'block'; this.setAttribute('aria-expanded', String(!open));">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              <span>Quick Log</span>
+            </button>
+            <div id="popover-quick-action" class="user-profile-popover quick-action-popover" role="menu" style="display:none;">
+              <div class="quick-action-popover-title">Quick Actions</div>
+              <button type="button" class="user-profile-menu-item" role="menuitem" data-perm-any="financial.remittance,financial.reconcile"
+                onclick="document.getElementById('popover-quick-action').style.display='none'; FleetLedger.openManualReceiptModal();">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                <span>Record Remittance</span>
+              </button>
+              <button type="button" class="user-profile-menu-item" role="menuitem" data-perm-any="financial.maintenance,fleet.manage,fleet.shifts"
+                onclick="document.getElementById('popover-quick-action').style.display='none'; FleetLedger.openServiceDowntimeModal();">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
+                <span>Log Service / Downtime</span>
+              </button>
+              <button type="button" class="user-profile-menu-item" role="menuitem" data-perm-any="financial.expense"
+                onclick="document.getElementById('popover-quick-action').style.display='none'; FleetLedger.openExpenseModal();">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+                <span>Record Expense</span>
+              </button>
+            </div>
+          </div>
+          <script>
+            document.addEventListener('click', function (e) {
+              var w = document.getElementById('quick-action-wrapper');
+              var p = document.getElementById('popover-quick-action');
+              if (w && p && !w.contains(e.target)) { p.style.display = 'none'; }
+            });
+          </script>
           <button id="pwa-install-btn" class="btn-pwa-install" onclick="window.installFleetLedgerPWA()">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>

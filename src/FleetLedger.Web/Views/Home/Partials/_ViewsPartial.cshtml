@@ -68,53 +68,80 @@
         <!-- 1. Dashboard View — Unified Single-Table Owner Overview (EAT / UTC+3) -->
         <section id="view-dashboard" class="view-panel">
           <!-- Header Bar -->
-          <div class="dashboard-header-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
-            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-              <h2 style="margin:0; font-size:1.4rem; font-weight:700; color:var(--text-main);">Owner Overview</h2>
-              <span id="dash-eat-date" class="badge badge-info" style="font-size:0.76rem;">EAT Today</span>
+          <div class="fl-page-header">
+            <div class="fl-page-header-left">
+              <div class="fl-page-title-row">
+                <h2 class="fl-page-title">Owner Overview</h2>
+                <span id="dash-eat-date" class="fl-date-pill">EAT Today</span>
+              </div>
+              <p class="fl-page-subtitle">Live fleet collections, active readiness, open arrears, and month-to-date net profit.</p>
             </div>
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div class="fl-page-actions">
               <button type="button" class="btn btn-primary btn-sm" data-perm-any="financial.remittance,financial.reconcile" onclick="FleetLedger.openManualReceiptModal()">+ Record Remittance</button>
               <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.maintenance,fleet.manage,fleet.shifts" onclick="FleetLedger.openServiceDowntimeModal()">+ Log Service / Downtime</button>
               <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal()">+ Record Expense</button>
             </div>
           </div>
 
-          <!-- 4-Slot Unified Summary Bar -->
-          <div id="dash-summary-strip" class="card-section" style="margin-bottom:18px; padding:0; overflow:hidden; font-variant-numeric:tabular-nums;">
-            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));">
-              <div style="padding:16px 20px; border-right:1px solid var(--border-color); cursor:pointer;" onclick="FleetLedger.navigateTo('remittances')" title="Open Daily Remittances">
-                <div style="font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted);">Today's Collections (EAT)</div>
-                <div id="dash-strip-today" style="font-size:1.2rem; font-weight:700; color:var(--text-main); margin-top:4px;">-</div>
-                <div id="dash-strip-today-sub" style="font-size:0.77rem; color:var(--text-muted); margin-top:3px;">-</div>
+          <!-- 4-Slot Unified Metric Strip -->
+          <div id="dash-summary-strip" class="fl-metric-strip">
+            <div class="fl-metric-cell is-clickable" onclick="FleetLedger.navigateTo('remittances')" title="Open Daily Remittances">
+              <div class="fl-metric-top">
+                <span class="fl-metric-label">Today's Collections</span>
+                <span class="fl-metric-icon fl-icon-emerald">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                </span>
               </div>
-              <div id="dash-strip-readiness-col" style="padding:16px 20px; border-right:1px solid var(--border-color);">
-                <div style="font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted);">Active Fleet &amp; Drivers</div>
-                <div style="font-size:1.08rem; font-weight:700; color:var(--text-main); margin-top:5px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                  <a href="javascript:void(0)" id="dash-strip-vehicles-link" onclick="FleetLedger.navigateTo('vehicles')" style="color:var(--text-main); text-decoration:none; border-bottom:1px dashed var(--border-color);" title="Open Fleet → Vehicles">- / - Vehicles</a>
-                  <span style="color:var(--text-muted); font-weight:400;">&middot;</span>
-                  <a href="javascript:void(0)" id="dash-strip-drivers-link" onclick="FleetLedger.navigateTo('drivers')" style="color:var(--text-main); text-decoration:none; border-bottom:1px dashed var(--border-color);" title="Open Fleet → Drivers">- / - Drivers</a>
-                </div>
-                <div id="dash-strip-readiness-sub" style="font-size:0.77rem; color:var(--text-muted); margin-top:4px;">-</div>
+              <div id="dash-strip-today" class="fl-metric-value">-</div>
+              <div id="dash-strip-today-sub" class="fl-metric-sub">-</div>
+            </div>
+
+            <div id="dash-strip-readiness-col" class="fl-metric-cell">
+              <div class="fl-metric-top">
+                <span class="fl-metric-label">Active Fleet &amp; Drivers</span>
+                <span class="fl-metric-icon fl-icon-sky">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+                </span>
               </div>
-              <div id="dash-strip-arrears-col" style="padding:16px 20px; border-right:1px solid var(--border-color); cursor:pointer;" onclick="FleetLedger.filterDashboardArrearsClick()" title="Filter Fleet Table to Shortfall / Pending">
-                <div style="font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted);">Open Remittance Arrears</div>
-                <div id="dash-strip-arrears" style="font-size:1.2rem; font-weight:700; color:var(--color-danger); margin-top:4px;">-</div>
-                <div id="dash-strip-arrears-sub" style="font-size:0.77rem; color:var(--text-muted); margin-top:3px;">Shortfalls only (excludes 1130 loans)</div>
+              <div class="fl-metric-value fl-metric-links">
+                <a href="javascript:void(0)" id="dash-strip-vehicles-link" onclick="FleetLedger.navigateTo('vehicles')" title="Open Fleet → Vehicles">- / - Vehicles</a>
+                <span class="fl-metric-dot">&middot;</span>
+                <a href="javascript:void(0)" id="dash-strip-drivers-link" onclick="FleetLedger.navigateTo('drivers')" title="Open Drivers">- / - Drivers</a>
               </div>
-              <div id="dash-strip-profit-col" style="padding:16px 20px; cursor:pointer;" onclick="FleetLedger.navigateTo('reports')" title="Open Vehicle Scorecard &amp; P&amp;L">
-                <div style="font-size:0.74rem; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted);">This Month Net Profit</div>
-                <div id="dash-strip-profit" style="font-size:1.2rem; font-weight:700; margin-top:4px;">-</div>
-                <div id="dash-strip-profit-sub" style="font-size:0.77rem; color:var(--text-muted); margin-top:3px;">-</div>
+              <div id="dash-strip-readiness-sub" class="fl-metric-sub">-</div>
+            </div>
+
+            <div id="dash-strip-arrears-col" class="fl-metric-cell is-clickable" onclick="FleetLedger.filterDashboardArrearsClick()" title="Filter Fleet Table to Shortfall / Pending">
+              <div class="fl-metric-top">
+                <span class="fl-metric-label">Open Remittance Arrears</span>
+                <span class="fl-metric-icon fl-icon-rose">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                </span>
               </div>
+              <div id="dash-strip-arrears" class="fl-metric-value is-danger">-</div>
+              <div id="dash-strip-arrears-sub" class="fl-metric-sub">Shortfalls only (excludes 1130 loans)</div>
+            </div>
+
+            <div id="dash-strip-profit-col" class="fl-metric-cell is-clickable" onclick="FleetLedger.navigateTo('reports')" title="Open Vehicle Scorecard &amp; P&amp;L">
+              <div class="fl-metric-top">
+                <span class="fl-metric-label">This Month Net Profit</span>
+                <span class="fl-metric-icon fl-icon-violet">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>
+                </span>
+              </div>
+              <div id="dash-strip-profit" class="fl-metric-value">-</div>
+              <div id="dash-strip-profit-sub" class="fl-metric-sub">-</div>
             </div>
           </div>
 
           <!-- Single Unified Fleet Table -->
-          <div id="dash-fleet-board-block" class="card-section" style="margin-bottom:24px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:14px 18px; border-bottom:1px solid var(--border-color);">
-              <input type="search" id="dash-board-search" class="form-control" style="max-width:250px; min-height:34px; font-size:0.84rem;" placeholder="Search vehicle or driver..." oninput="FleetLedger._renderDashboardShiftBoard()">
-              <div id="dash-shift-filter-pills" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <div id="dash-fleet-board-block" class="card-section fl-board-card">
+            <div class="fl-board-toolbar">
+              <div class="fl-board-toolbar-left">
+                <span class="fl-board-heading">Today's Fleet &amp; Remittance Board</span>
+                <input type="search" id="dash-board-search" class="form-control fl-toolbar-search" placeholder="Filter by vehicle or driver…" oninput="FleetLedger._renderDashboardShiftBoard()">
+              </div>
+              <div id="dash-shift-filter-pills" class="fl-segmented-group">
                 <button type="button" class="btn btn-sm btn-primary" data-shift-filter="all" onclick="FleetLedger.setDashboardShiftFilter('all')">All</button>
                 <button type="button" class="btn btn-sm btn-secondary" data-shift-filter="attention" onclick="FleetLedger.setDashboardShiftFilter('attention')">Shortfall / Pending</button>
                 <button type="button" class="btn btn-sm btn-secondary" data-shift-filter="settled" onclick="FleetLedger.setDashboardShiftFilter('settled')">Settled</button>
@@ -134,15 +161,15 @@
                   </tr>
                 </thead>
                 <tbody id="dash-shift-board-body">
-                  <tr><td colspan="6" style="text-align:center; padding:22px; color:var(--text-muted);">Loading fleet overview...</td></tr>
+                  <tr><td colspan="6" style="text-align:center; padding:28px; color:var(--text-muted);">Loading fleet overview...</td></tr>
                 </tbody>
               </table>
             </div>
             <!-- Single Clean Bottom Summary Strip -->
-            <div id="dash-unified-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px; padding:14px 18px; border-top:1px solid var(--border-color); background:var(--bg-body); font-size:0.84rem; font-variant-numeric:tabular-nums;">
-              <div id="dash-footer-overhead" style="color:var(--text-muted);">-</div>
-              <div id="dash-footer-channels" style="color:var(--text-muted);">-</div>
-              <div id="dash-footer-net-profit" style="font-weight:700; font-size:0.94rem;">-</div>
+            <div id="dash-unified-footer" class="fl-summary-footer">
+              <div id="dash-footer-overhead" class="fl-summary-chip">-</div>
+              <div id="dash-footer-channels" class="fl-summary-chip">-</div>
+              <div id="dash-footer-net-profit" class="fl-summary-total">-</div>
             </div>
           </div>
         </section>
@@ -806,10 +833,9 @@
               <!-- Table Sub-Header & Controls -->
               <div style="padding: 16px 22px; border-bottom: 1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:var(--bg-card);">
                 <div>
-                  <h3 class="card-title" style="margin:0; font-size:1.15rem; display:flex; align-items:center; gap:8px;">
-                    <span style="font-size:1.25rem;">📋</span>
+                  <h3 class="card-title" style="margin:0; font-size:1.05rem; display:flex; align-items:center; gap:8px;">
                     <span>Daily Driver Shift Roster</span>
-                    <span id="shifts-roster-count-badge" class="badge badge-info" style="font-size:0.75rem; font-weight:700; padding:2px 8px;">0 drivers</span>
+                    <span id="shifts-roster-count-badge" class="badge badge-info" style="font-size:0.74rem; font-weight:650; padding:2px 9px;">0 drivers</span>
                   </h3>
                   <p id="shifts-roster-date-subtitle" style="margin:3px 0 0; font-size:0.82rem; color:var(--text-muted);">
                     Roster of fleet drivers, assigned vehicles, on-duty working shifts, and rest days
@@ -818,18 +844,18 @@
 
                 <!-- Filter Pills & Quick Actions -->
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <div style="display:inline-flex; gap:3px; background:var(--bg-input); padding:3px; border-radius:6px; border:1px solid var(--border-color);">
-                    <button type="button" class="btn btn-primary btn-sm" id="shifts-filter-all-btn" onclick="FleetLedger.setRosterFilter('all')" style="padding:4px 10px; font-size:0.75rem;">All</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-working-btn" onclick="FleetLedger.setRosterFilter('working')" style="padding:4px 10px; font-size:0.75rem;">🟢 Working</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-daysoff-btn" onclick="FleetLedger.setRosterFilter('daysoff')" style="padding:4px 10px; font-size:0.75rem;">🟣 Day Off</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-holiday-btn" onclick="FleetLedger.setRosterFilter('holiday')" style="padding:4px 10px; font-size:0.75rem;">🟡 Holiday</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-unscheduled-btn" onclick="FleetLedger.setRosterFilter('unscheduled')" style="padding:4px 10px; font-size:0.75rem;">⚪ Unscheduled</button>
+                  <div class="fl-segmented-group">
+                    <button type="button" class="btn btn-primary btn-sm" id="shifts-filter-all-btn" onclick="FleetLedger.setRosterFilter('all')">All</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-working-btn" onclick="FleetLedger.setRosterFilter('working')"><span class="fl-dot fl-dot-green"></span>Working</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-daysoff-btn" onclick="FleetLedger.setRosterFilter('daysoff')"><span class="fl-dot fl-dot-purple"></span>Day Off</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-holiday-btn" onclick="FleetLedger.setRosterFilter('holiday')"><span class="fl-dot fl-dot-amber"></span>Holiday</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="shifts-filter-unscheduled-btn" onclick="FleetLedger.setRosterFilter('unscheduled')"><span class="fl-dot fl-dot-slate"></span>Unscheduled</button>
                   </div>
-                  <button type="button" class="btn btn-secondary btn-sm" data-perm-any="fleet.shifts,fleet.manage" onclick="FleetLedger.openPublicHolidaysModal()" style="display:inline-flex; align-items:center; gap:5px; font-size:0.8rem; padding:6px 10px;">
-                    📅 Public Holidays
+                  <button type="button" class="btn btn-secondary btn-sm" data-perm-any="fleet.shifts,fleet.manage" onclick="FleetLedger.openPublicHolidaysModal()">
+                    Public Holidays
                   </button>
-                  <button type="button" id="shifts-add-btn" class="btn btn-primary btn-sm" data-perm-any="fleet.shifts" onclick="FleetLedger.openAddShiftModal()" style="display:inline-flex; align-items:center; gap:5px; font-size:0.8rem; padding:6px 12px;">
-                    <span>+</span> Schedule Shift
+                  <button type="button" id="shifts-add-btn" class="btn btn-primary btn-sm" data-perm-any="fleet.shifts" onclick="FleetLedger.openAddShiftModal()">
+                    + Schedule Shift
                   </button>
                 </div>
               </div>
@@ -1097,14 +1123,14 @@
                 Fleet financial overview: vehicle operational obligations and incoming bank reconciliations
               </div>
             </div>
-            <div style="display:inline-flex; gap:8px; background:var(--bg-card); padding:4px; border-radius:var(--radius-sm); border:1px solid var(--border-color);">
-              <button type="button" id="fin-tab-btn-vehicles" class="btn btn-primary" onclick="FleetLedger.switchFinancialHubTab('vehicle-targets')" style="display:inline-flex; align-items:center; gap:8px; padding:6px 14px; font-size:0.86rem;">
-                <span>🚗 Vehicle Targets</span>
-                <span id="fin-tab-badge-vehicles" class="badge" style="background:rgba(255,255,255,0.2); font-size:0.75rem;">-</span>
+            <div class="fl-segmented-group fl-segmented-lg">
+              <button type="button" id="fin-tab-btn-vehicles" class="btn btn-primary" onclick="FleetLedger.switchFinancialHubTab('vehicle-targets')">
+                <span>Vehicle Targets</span>
+                <span id="fin-tab-badge-vehicles" class="badge" style="background:rgba(255,255,255,0.2); font-size:0.72rem;">-</span>
               </button>
-              <button type="button" id="fin-tab-btn-bank" class="btn btn-secondary" onclick="FleetLedger.switchFinancialHubTab('bank-transactions')" style="display:inline-flex; align-items:center; gap:8px; padding:6px 14px; font-size:0.86rem;">
-                <span>🏦 Bank Transactions</span>
-                <span id="fin-tab-badge-unmatched" class="badge badge-warning" style="font-size:0.75rem; display:none;">0</span>
+              <button type="button" id="fin-tab-btn-bank" class="btn btn-secondary" onclick="FleetLedger.switchFinancialHubTab('bank-transactions')">
+                <span>Bank Transactions</span>
+                <span id="fin-tab-badge-unmatched" class="badge badge-warning" style="font-size:0.72rem; display:none;">0</span>
               </button>
             </div>
           </div>
