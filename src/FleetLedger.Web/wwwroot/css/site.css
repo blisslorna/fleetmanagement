@@ -3829,44 +3829,9 @@ body {
   letter-spacing: 0.02em;
 }
 
-/* Topbar Quick Log Button & Popover */
-.quick-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 13px;
-  border-radius: 9px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.quick-action-popover {
-  right: 0;
-  top: calc(100% + 8px);
-  min-width: 224px;
-  padding: 6px;
-  z-index: 1200;
-}
-
-.quick-action-popover-title {
-  font-size: 0.68rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
-  padding: 6px 10px 4px;
-}
-
 @media (max-width: 900px) {
-  .quick-action-btn span,
   .global-search-kbd {
     display: none;
-  }
-  .quick-action-btn {
-    padding: 0 10px;
   }
 }
 
