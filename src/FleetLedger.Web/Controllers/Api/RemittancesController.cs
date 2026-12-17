@@ -49,9 +49,10 @@ public class RemittancesController(
         [FromQuery] string? endDate = null,
         [FromQuery] int? vehicleId = null,
         [FromQuery] string? status = null,
-        [FromQuery] string? searchTerm = null)
+        [FromQuery] string? searchTerm = null,
+        [FromQuery] bool all = false)
     {
-        var items = await QueryRemittancesAsync(date, startDate, endDate, vehicleId, status, searchTerm);
+        var items = await QueryRemittancesAsync(date, startDate, endDate, vehicleId, status, searchTerm, all);
         return Ok(items);
     }
 
@@ -62,9 +63,10 @@ public class RemittancesController(
         [FromQuery] string? endDate = null,
         [FromQuery] int? vehicleId = null,
         [FromQuery] string? status = null,
-        [FromQuery] string? searchTerm = null)
+        [FromQuery] string? searchTerm = null,
+        [FromQuery] bool all = false)
     {
-        var items = await QueryRemittancesAsync(date, startDate, endDate, vehicleId, status, searchTerm);
+        var items = await QueryRemittancesAsync(date, startDate, endDate, vehicleId, status, searchTerm, all);
         var csv = new StringBuilder();
         csv.AppendLine("Remittance Date,Vehicle Registration,Assigned Driver,Route,Expected Target (KES),Allocated Amount (KES),Shortfall (KES),Surplus (KES),Status");
         foreach (var r in items)
@@ -138,17 +140,24 @@ public class RemittancesController(
         string? endDate,
         int? vehicleId,
         string? status,
-        string? searchTerm)
+        string? searchTerm,
+        bool all = false)
     {
-        // Date range query
-        if (!string.IsNullOrWhiteSpace(startDate) && !string.IsNullOrWhiteSpace(endDate))
+        // All-Time or Date-Range query
+        bool hasRange = !string.IsNullOrWhiteSpace(startDate) && !string.IsNullOrWhiteSpace(endDate)
+            && DateTime.TryParse(startDate, out _) && DateTime.TryParse(endDate, out _);
+
+        if (all || hasRange)
         {
-            if (DateTime.TryParse(startDate, out var start) && DateTime.TryParse(endDate, out var end))
+            var today = FleetLedger.Application.Common.BusinessTime.GetCurrentBusinessDateEat();
+            DateTime? parsedStart = hasRange && DateTime.TryParse(startDate, out var sDt) ? sDt.Date : null;
+            DateTime? parsedEnd = hasRange && DateTime.TryParse(endDate, out var eDt) ? eDt.Date : null;
+
+            if (parsedStart.HasValue && parsedEnd.HasValue)
             {
-                var today = FleetLedger.Application.Common.BusinessTime.GetCurrentBusinessDateEat();
-                var backfillEnd = end.Date < today ? end.Date : today;
+                var backfillEnd = parsedEnd.Value < today ? parsedEnd.Value : today;
                 var minBackfillStart = today.AddDays(-90);
-                var backfillStart = start.Date > minBackfillStart ? start.Date : minBackfillStart;
+                var backfillStart = parsedStart.Value > minBackfillStart ? parsedStart.Value : minBackfillStart;
                 if (backfillStart <= backfillEnd)
                 {
                     var existingDates = await _dbContext.DailyRemittances
@@ -166,110 +175,125 @@ public class RemittancesController(
                         }
                     }
                 }
-
-                if (end.Date >= today || start.Date <= today)
-                {
-                    bool needsPrepaymentSync = await _dbContext.VehiclePrepayments
-                        .AsNoTracking()
-                        .AnyAsync(vp => vp.AvailableAmount > 0m && (!vehicleId.HasValue || vp.VehicleId == vehicleId.Value))
-                        || await _dbContext.PaymentAllocations
-                        .AsNoTracking()
-                        .AnyAsync(a => a.Status == PaymentAllocationStatus.Active
-                                    && a.VehiclePrepaymentId != null
-                                    && !a.IsRevenueRecognized
-                                    && a.DailyRemittance.RemittanceDate <= today
-                                    && (!vehicleId.HasValue || a.DailyRemittance.VehicleId == vehicleId.Value));
-
-                    if (needsPrepaymentSync)
-                    {
-                        await _prepaymentService.AutoApplyAvailablePrepaymentsAsync(today, vehicleId, "System");
-                    }
-                }
-
-                var query = _dbContext.DailyRemittances
-                    .AsNoTracking()
-                    .Include(dr => dr.Vehicle)
-                        .ThenInclude(v => v.Route)
-                    .Include(dr => dr.Driver)
-                    .Include(dr => dr.DriverShifts)
-                        .ThenInclude(ds => ds.Driver)
-                    .Include(dr => dr.Allocations)
-                    .Include(dr => dr.Adjustments)
-                    .Where(dr => dr.RemittanceDate >= start.Date && dr.RemittanceDate <= end.Date);
-
-                if (vehicleId.HasValue && vehicleId.Value > 0)
-                {
-                    query = query.Where(dr => dr.VehicleId == vehicleId.Value);
-                }
-
-                if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<DailyRemittanceStatus>(status, true, out var parsedStatus))
-                {
-                    query = query.Where(dr => dr.Status == parsedStatus);
-                }
-
-                if (!string.IsNullOrWhiteSpace(searchTerm))
-                {
-                    var term = searchTerm.Trim();
-                    query = query.Where(dr =>
-                        dr.Vehicle.RegistrationNumber.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                        (dr.Driver != null && dr.Driver.FullName.Contains(term, StringComparison.OrdinalIgnoreCase)));
-                }
-
-                var list = await query
-                    .OrderByDescending(dr => dr.RemittanceDate)
-                    .ThenBy(dr => dr.Vehicle.RegistrationNumber)
-                    .ToListAsync();
-
-                return [.. list.Select(r =>
-                {
-                    string? driverDisplay;
-                    if (r.DriverShifts.Count > 1)
-                    {
-                        driverDisplay = string.Join(", ", r.DriverShifts.Select(s => s.Driver != null
-                            ? (s.IsDayOff ? $"{s.Driver.FullName} (Off)" : $"{s.Driver.FullName} ({s.ShiftType})")
-                            : "Driver"));
-                    }
-                    else
-                    {
-                        driverDisplay = r.DriverShifts.FirstOrDefault()?.Driver?.FullName ?? r.Driver?.FullName;
-                    }
-
-                    var shiftDtos = r.DriverShifts.Select(s => new DriverShiftDto(
-                        Id: s.Id,
-                        DailyRemittanceId: s.DailyRemittanceId,
-                        DriverId: s.DriverId,
-                        DriverName: s.Driver?.FullName ?? $"Driver {s.DriverId}",
-                        ShiftType: s.ShiftType,
-                        StartTime: s.StartTime,
-                        EndTime: s.EndTime,
-                        IndicativeTarget: s.IndicativeTarget,
-                        IsDayOff: s.IsDayOff,
-                        IsReplacementDriver: s.IsReplacementDriver,
-                        Notes: s.Notes
-                    )).ToList();
-
-                    return new RemittanceItemDto(
-                        Id: r.Id,
-                        VehicleId: r.VehicleId,
-                        VehicleRegistration: r.Vehicle.RegistrationNumber,
-                        DriverId: r.DriverId,
-                        DriverName: driverDisplay,
-                        RouteName: r.Vehicle.Route?.RouteName,
-                        RemittanceDate: r.RemittanceDate,
-                        DayStatus: r.DayStatus,
-                        OriginalTarget: r.OriginalTarget,
-                        EffectiveTarget: r.GetEffectiveTarget(),
-                        TotalAdjustments: r.Adjustments.Sum(a => a.AmountAdjustment),
-                        AuthoritativeReceivedAmount: r.GetAuthoritativeAllocatedAmount(),
-                        OutstandingDeficit: r.GetAuthoritativeBalance(),
-                        DailySurplus: r.GetAuthoritativeSurplus(),
-                        AllocatedToPriorArrears: 0m,
-                        Status: r.Status,
-                        Notes: r.Notes,
-                        DriverShifts: shiftDtos
-                    );
-                })];
             }
+            else
+            {
+                // Ensure today's row exists when querying All Time
+                await _remittanceService.GetOrCreateDailyRemittancesForDateAsync(today, respectVehicleInceptionDate: true);
+            }
+
+            if (!parsedEnd.HasValue || parsedEnd.Value >= today || (parsedStart.HasValue && parsedStart.Value <= today))
+            {
+                bool needsPrepaymentSync = await _dbContext.VehiclePrepayments
+                    .AsNoTracking()
+                    .AnyAsync(vp => vp.AvailableAmount > 0m && (!vehicleId.HasValue || vp.VehicleId == vehicleId.Value))
+                    || await _dbContext.PaymentAllocations
+                    .AsNoTracking()
+                    .AnyAsync(a => a.Status == PaymentAllocationStatus.Active
+                                && a.VehiclePrepaymentId != null
+                                && !a.IsRevenueRecognized
+                                && a.DailyRemittance.RemittanceDate <= today
+                                && (!vehicleId.HasValue || a.DailyRemittance.VehicleId == vehicleId.Value));
+
+                if (needsPrepaymentSync)
+                {
+                    await _prepaymentService.AutoApplyAvailablePrepaymentsAsync(today, vehicleId, "System");
+                }
+            }
+
+            var query = _dbContext.DailyRemittances
+                .AsNoTracking()
+                .Include(dr => dr.Vehicle)
+                    .ThenInclude(v => v.Route)
+                .Include(dr => dr.Driver)
+                .Include(dr => dr.DriverShifts)
+                    .ThenInclude(ds => ds.Driver)
+                .Include(dr => dr.Allocations)
+                .Include(dr => dr.Adjustments)
+                .AsQueryable();
+
+            if (parsedStart.HasValue && parsedEnd.HasValue)
+            {
+                query = query.Where(dr => dr.RemittanceDate >= parsedStart.Value && dr.RemittanceDate <= parsedEnd.Value);
+            }
+            else
+            {
+                // All Time: show all recorded historical remittances up to today EAT (never future unreached days)
+                query = query.Where(dr => dr.RemittanceDate <= today);
+            }
+
+            if (vehicleId.HasValue && vehicleId.Value > 0)
+            {
+                query = query.Where(dr => dr.VehicleId == vehicleId.Value);
+            }
+
+            if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<DailyRemittanceStatus>(status, true, out var parsedStatus))
+            {
+                query = query.Where(dr => dr.Status == parsedStatus);
+            }
+
+            if (!string.IsNullOrWhiteSpace(searchTerm))
+            {
+                var term = searchTerm.Trim();
+                query = query.Where(dr =>
+                    dr.Vehicle.RegistrationNumber.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    (dr.Driver != null && dr.Driver.FullName.Contains(term, StringComparison.OrdinalIgnoreCase)));
+            }
+
+            var list = await query
+                .OrderByDescending(dr => dr.RemittanceDate)
+                .ThenBy(dr => dr.Vehicle.RegistrationNumber)
+                .ToListAsync();
+
+            return [.. list.Select(r =>
+            {
+                string? driverDisplay;
+                if (r.DriverShifts.Count > 1)
+                {
+                    driverDisplay = string.Join(", ", r.DriverShifts.Select(s => s.Driver != null
+                        ? (s.IsDayOff ? $"{s.Driver.FullName} (Off)" : $"{s.Driver.FullName} ({s.ShiftType})")
+                        : "Driver"));
+                }
+                else
+                {
+                    driverDisplay = r.DriverShifts.FirstOrDefault()?.Driver?.FullName ?? r.Driver?.FullName;
+                }
+
+                var shiftDtos = r.DriverShifts.Select(s => new DriverShiftDto(
+                    Id: s.Id,
+                    DailyRemittanceId: s.DailyRemittanceId,
+                    DriverId: s.DriverId,
+                    DriverName: s.Driver?.FullName ?? $"Driver {s.DriverId}",
+                    ShiftType: s.ShiftType,
+                    StartTime: s.StartTime,
+                    EndTime: s.EndTime,
+                    IndicativeTarget: s.IndicativeTarget,
+                    IsDayOff: s.IsDayOff,
+                    IsReplacementDriver: s.IsReplacementDriver,
+                    Notes: s.Notes
+                )).ToList();
+
+                return new RemittanceItemDto(
+                    Id: r.Id,
+                    VehicleId: r.VehicleId,
+                    VehicleRegistration: r.Vehicle.RegistrationNumber,
+                    DriverId: r.DriverId,
+                    DriverName: driverDisplay,
+                    RouteName: r.Vehicle.Route?.RouteName,
+                    RemittanceDate: r.RemittanceDate,
+                    DayStatus: r.DayStatus,
+                    OriginalTarget: r.OriginalTarget,
+                    EffectiveTarget: r.GetEffectiveTarget(),
+                    TotalAdjustments: r.Adjustments.Sum(a => a.AmountAdjustment),
+                    AuthoritativeReceivedAmount: r.GetAuthoritativeAllocatedAmount(),
+                    OutstandingDeficit: r.GetAuthoritativeBalance(),
+                    DailySurplus: r.GetAuthoritativeSurplus(),
+                    AllocatedToPriorArrears: 0m,
+                    Status: r.Status,
+                    Notes: r.Notes,
+                    DriverShifts: shiftDtos
+                );
+            })];
         }
 
         // Single date query

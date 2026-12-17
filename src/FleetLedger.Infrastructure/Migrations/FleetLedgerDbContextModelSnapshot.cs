@@ -212,6 +212,185 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.ToTable("bank_import_batches", (string)null);
                 });
 
+            modelBuilder.Entity("FleetLedger.Domain.Entities.BankStatementImport", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BankAccountId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BankAccountName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<int>("ClosedPeriodRowsSkipped")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("ClosingBalanceKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateOnly?>("DateRangeEnd")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("DateRangeStart")
+                        .HasColumnType("date");
+
+                    b.Property<int>("DuplicateRowsSkipped")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FileFormat")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)");
+
+                    b.Property<int>("ImportedRows")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("OpeningBalanceKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("TotalRows")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime>("UploadedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("UploadedByUserId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BankAccountId", "UploadedAtUtc");
+
+                    b.ToTable("bank_statement_imports", (string)null);
+                });
+
+            modelBuilder.Entity("FleetLedger.Domain.Entities.BankStatementLine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("AmountKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("AppliedSummary")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<int>("BankAccountId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CounterpartyName")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<string>("FingerprintHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("ImportId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("LinkedExpenseId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("LinkedPaymentId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("MatchConfidence")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<string>("MatchStatus")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("varchar(24)");
+
+                    b.Property<int?>("MatchedDriverId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MatchedVehicleId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<decimal?>("RunningBalanceKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateOnly>("TransactionDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateOnly?>("ValueDate")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ImportId");
+
+                    b.HasIndex("LinkedExpenseId");
+
+                    b.HasIndex("LinkedPaymentId");
+
+                    b.HasIndex("MatchedDriverId");
+
+                    b.HasIndex("MatchedVehicleId");
+
+                    b.HasIndex("BankAccountId", "FingerprintHash")
+                        .IsUnique();
+
+                    b.HasIndex("BankAccountId", "TransactionDate", "MatchStatus");
+
+                    b.ToTable("bank_statement_lines", (string)null);
+                });
+
             modelBuilder.Entity("FleetLedger.Domain.Entities.BankTransaction", b =>
                 {
                     b.Property<int>("Id")
@@ -1942,6 +2121,84 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.ToTable("maintenance_records", (string)null);
                 });
 
+            modelBuilder.Entity("FleetLedger.Domain.Entities.MonthlyBankReconciliation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BankAccountId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BankAccountName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<DateTime?>("ConfirmedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("ConfirmedByUserId")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("ConfirmedByUserName")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<decimal>("DifferenceKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("ExpectedClosingBalanceKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("IsReconciled")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<int>("Month")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<decimal>("StatementClosingBalanceKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("StatementOpeningBalanceKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("TotalMatchedCreditsKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("TotalMatchedDebitsKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BankAccountId", "Year", "Month")
+                        .IsUnique();
+
+                    b.ToTable("monthly_bank_reconciliations", (string)null);
+                });
+
             modelBuilder.Entity("FleetLedger.Domain.Entities.Notification", b =>
                 {
                     b.Property<int>("Id")
@@ -3142,6 +3399,45 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.ToTable("webhook_audit_logs", (string)null);
                 });
 
+            modelBuilder.Entity("FleetLedger.Domain.Entities.BankStatementLine", b =>
+                {
+                    b.HasOne("FleetLedger.Domain.Entities.BankStatementImport", "Import")
+                        .WithMany("Lines")
+                        .HasForeignKey("ImportId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FleetLedger.Domain.Entities.Expense", "LinkedExpense")
+                        .WithMany()
+                        .HasForeignKey("LinkedExpenseId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("FleetLedger.Domain.Entities.Payment", "LinkedPayment")
+                        .WithMany()
+                        .HasForeignKey("LinkedPaymentId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("FleetLedger.Domain.Entities.Driver", "MatchedDriver")
+                        .WithMany()
+                        .HasForeignKey("MatchedDriverId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("FleetLedger.Domain.Entities.Vehicle", "MatchedVehicle")
+                        .WithMany()
+                        .HasForeignKey("MatchedVehicleId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Import");
+
+                    b.Navigation("LinkedExpense");
+
+                    b.Navigation("LinkedPayment");
+
+                    b.Navigation("MatchedDriver");
+
+                    b.Navigation("MatchedVehicle");
+                });
+
             modelBuilder.Entity("FleetLedger.Domain.Entities.BankTransaction", b =>
                 {
                     b.HasOne("FleetLedger.Domain.Entities.BankImportBatch", "Batch")
@@ -3685,6 +3981,11 @@ namespace FleetLedger.Infrastructure.Migrations
             modelBuilder.Entity("FleetLedger.Domain.Entities.BankImportBatch", b =>
                 {
                     b.Navigation("Transactions");
+                });
+
+            modelBuilder.Entity("FleetLedger.Domain.Entities.BankStatementImport", b =>
+                {
+                    b.Navigation("Lines");
                 });
 
             modelBuilder.Entity("FleetLedger.Domain.Entities.BankTransaction", b =>

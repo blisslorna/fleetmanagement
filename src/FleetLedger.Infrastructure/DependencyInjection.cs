@@ -71,6 +71,7 @@ public static class DependencyInjection
         services.AddSingleton<FleetLedger.Infrastructure.BankIntegration.Parsers.ProfileDrivenCsvParser>();
         services.AddSingleton<BankStatementParserFactory>();
         services.AddScoped<IBankReconciliationService, BankReconciliationService>();
+        services.AddScoped<IBankStatementReconciliationService, BankStatementReconciliationService>();
 
         return services;
     }

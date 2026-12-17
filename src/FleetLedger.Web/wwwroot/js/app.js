@@ -2401,11 +2401,16 @@
       const search = document.getElementById('remittance-search-filter')?.value?.trim() || '';
 
       let params = new URLSearchParams();
+      const preset = document.getElementById('remittance-period-preset')?.value || 'week';
       const start = document.getElementById('remittance-start-filter')?.value || '';
       const end = document.getElementById('remittance-end-filter')?.value || '';
-      if (start) params.append('startDate', start);
-      if (end) params.append('endDate', end);
-      if (start && end && start === end) params.append('date', start);
+      if (preset === 'all') {
+        params.append('all', 'true');
+      } else {
+        if (start) params.append('startDate', start);
+        if (end) params.append('endDate', end);
+        if (start && end && start === end) params.append('date', start);
+      }
       if (vehicleId) params.append('vehicleId', vehicleId);
       if (status) params.append('status', status);
       if (search) params.append('searchTerm', search);
@@ -2509,7 +2514,8 @@
       try {
         const startInput = document.getElementById('remittance-start-filter');
         const endInput = document.getElementById('remittance-end-filter');
-        if (startInput && !startInput.value && endInput && !endInput.value) {
+        const presetVal = document.getElementById('remittance-period-preset')?.value || 'week';
+        if (presetVal !== 'all' && startInput && !startInput.value && endInput && !endInput.value) {
           const today = new Date().toISOString().substring(0, 10);
           const d = new Date();
           d.setDate(d.getDate() - 6);
@@ -2868,6 +2874,7 @@
     },
 
     loadBankRecon: async function () {
+      if (typeof this.loadStatementReconciliation === 'function') this.loadStatementReconciliation();
       try {
         let txUrl = '/api/bank-recon/transactions?';
         if (this.reconFilter) {
@@ -4139,6 +4146,10 @@
       document.getElementById('modal-driver-title').textContent = 'Add Driver';
       document.getElementById('drv-date').value = new Date().toISOString().substring(0, 10);
       document.getElementById('drv-primary-alias-group').style.display = 'block';
+      const reconSec = document.getElementById('drv-reconciliation-section');
+      if (reconSec) reconSec.style.display = 'block';
+      const editSavSec = document.getElementById('drv-edit-savings-section');
+      if (editSavSec) editSavSec.style.display = 'none';
       const aliasInput = document.getElementById('drv-alias');
       if (aliasInput) aliasInput.required = true;
 
@@ -4168,6 +4179,18 @@
         document.getElementById('drv-date').value = d.employmentStartDate ? d.employmentStartDate.substring(0, 10) : '';
         document.getElementById('drv-address').value = d.address || '';
         document.getElementById('drv-primary-alias-group').style.display = 'none';
+        const reconSec = document.getElementById('drv-reconciliation-section');
+        if (reconSec) reconSec.style.display = 'none';
+        const editSavSec = document.getElementById('drv-edit-savings-section');
+        if (editSavSec) editSavSec.style.display = 'block';
+        const typeEl = document.getElementById('drv-type');
+        if (typeEl && d.driverType) typeEl.value = d.driverType;
+        const expEl = document.getElementById('drv-prior-exp');
+        if (expEl) expEl.value = d.priorExperienceYears ?? 0;
+        const clsEl = document.getElementById('drv-license-classes');
+        if (clsEl) clsEl.value = d.licenseClasses || '';
+        const savEl = document.getElementById('drv-autodeduct-savings');
+        if (savEl) savEl.value = d.autoDeductSavingsAmount != null ? d.autoDeductSavingsAmount : '';
         const aliasInput = document.getElementById('drv-alias');
         if (aliasInput) aliasInput.required = false;
 
@@ -4295,10 +4318,8 @@
             return;
           }
           const drvType = document.getElementById('drv-type')?.value || 'PSV';
-          const licIssue = document.getElementById('drv-license-issue')?.value || null;
           const priorExp = parseInt(document.getElementById('drv-prior-exp')?.value || '0', 10) || 0;
           const licClasses = document.getElementById('drv-license-classes')?.value.trim() || null;
-          const primaryRouteIdVal = document.getElementById('drv-primary-route')?.value;
           const payload = {
             fullName: name,
             nationalId: idno,
@@ -4308,10 +4329,8 @@
             employmentStartDate: date ? new Date(date).toISOString() : new Date().toISOString(),
             primaryBankPaymentName: alias,
             driverType: drvType,
-            licenseIssueDate: licIssue,
             priorExperienceYears: priorExp,
-            licenseClasses: licClasses,
-            primaryRouteId: primaryRouteIdVal ? parseInt(primaryRouteIdVal, 10) : null
+            licenseClasses: licClasses
           };
           const res = await fetch('/api/drivers', {
             method: 'POST',
@@ -4339,26 +4358,20 @@
           }
 
         } else {
-          const loanDed = parseFloat(document.getElementById('drv-autodeduct-loan')?.value || '');
           const savDed = parseFloat(document.getElementById('drv-autodeduct-savings')?.value || '');
           const drvType = document.getElementById('drv-type')?.value || 'PSV';
-          const licIssue = document.getElementById('drv-license-issue')?.value || null;
           const priorExp = parseInt(document.getElementById('drv-prior-exp')?.value || '0', 10) || 0;
           const licClasses = document.getElementById('drv-license-classes')?.value.trim() || null;
-          const primaryRouteIdVal = document.getElementById('drv-primary-route')?.value;
           const payload = {
             id: parseInt(id),
             fullName: name,
             phoneNumber: phone,
             alternativePhone: altphone || null,
             address: address || null,
-            autoDeductLoanAmount: isNaN(loanDed) ? null : loanDed,
             autoDeductSavingsAmount: isNaN(savDed) ? null : savDed,
             driverType: drvType,
-            licenseIssueDate: licIssue,
             priorExperienceYears: priorExp,
-            licenseClasses: licClasses,
-            primaryRouteId: primaryRouteIdVal ? parseInt(primaryRouteIdVal, 10) : null
+            licenseClasses: licClasses
           };
           const res = await fetch(`/api/drivers/${id}`, {
             method: 'PUT',

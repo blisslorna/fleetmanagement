@@ -140,6 +140,30 @@ public class DriverAssignmentService(FleetLedgerDbContext dbContext, IAuditServi
             };
 
             _dbContext.DriverVehicleAssignments.Add(assignment);
+
+            // Sync driver's active route from the assigned vehicle (routes are owned on the Vehicle side)
+            driver.PrimaryRouteId = vehicle.RouteId;
+            var priorRoutes = await _dbContext.DriverRouteAssignments
+                .Where(r => r.DriverId == driver.Id && r.IsActive)
+                .ToListAsync();
+            foreach (var pr in priorRoutes)
+            {
+                pr.IsActive = false;
+                pr.EndDate = dto.StartDate.Date;
+            }
+            if (vehicle.RouteId.HasValue)
+            {
+                _dbContext.DriverRouteAssignments.Add(new DriverRouteAssignment
+                {
+                    DriverId = driver.Id,
+                    RouteId = vehicle.RouteId.Value,
+                    VehicleId = vehicle.Id,
+                    StartDate = dto.StartDate.Date,
+                    IsActive = true,
+                    Notes = $"Synced automatically from vehicle {vehicle.RegistrationNumber}."
+                });
+            }
+
             await _dbContext.SaveChangesAsync();
 
             await _auditService.LogAsync(

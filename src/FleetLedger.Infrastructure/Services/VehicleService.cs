@@ -368,6 +368,7 @@ public class VehicleService(
         if (vehicle == null)
             return Result<VehicleDetailDto>.Failure($"Vehicle with ID {dto.Id} not found.");
 
+        int? previousRouteId = vehicle.RouteId;
         vehicle.Make = dto.Make.Trim();
         vehicle.Model = dto.Model.Trim();
         vehicle.Year = dto.Year;
@@ -388,11 +389,40 @@ public class VehicleService(
         vehicle.Notes = dto.Notes;
 
         var activeVehicleAssignments = await _dbContext.DriverVehicleAssignments
+            .Include(a => a.Driver)
             .Where(a => a.VehicleId == vehicle.Id && a.Status == AssignmentStatus.Active)
             .ToListAsync();
+        var todayEat = BusinessTime.GetCurrentBusinessDateEat();
         foreach (var a in activeVehicleAssignments)
         {
             a.DailyTarget = vehicle.ExpectedDailyRemittance;
+            if (a.Driver != null)
+            {
+                a.Driver.PrimaryRouteId = vehicle.RouteId;
+            }
+            if (previousRouteId != vehicle.RouteId)
+            {
+                var openDriverRoutes = await _dbContext.DriverRouteAssignments
+                    .Where(r => r.DriverId == a.DriverId && r.IsActive)
+                    .ToListAsync();
+                foreach (var oldRoute in openDriverRoutes)
+                {
+                    oldRoute.IsActive = false;
+                    oldRoute.EndDate = todayEat;
+                }
+                if (vehicle.RouteId.HasValue)
+                {
+                    _dbContext.DriverRouteAssignments.Add(new DriverRouteAssignment
+                    {
+                        DriverId = a.DriverId,
+                        RouteId = vehicle.RouteId.Value,
+                        VehicleId = vehicle.Id,
+                        StartDate = todayEat,
+                        IsActive = true,
+                        Notes = $"Synced automatically from vehicle {vehicle.RegistrationNumber}."
+                    });
+                }
+            }
         }
 
         await _dbContext.SaveChangesAsync();

@@ -394,7 +394,8 @@ public record DisburseDriverLoanRequestDto(
     string? NonCashCreditAccountCode = null,
     bool AllowOverdraft = false,
     bool ValidateSourceBalance = false,
-    string? IdempotencyKey = null
+    string? IdempotencyKey = null,
+    decimal? AutoDeductLoanOnSurplusKes = null
 );
 
 public record DriverLoanRepaymentRequestDto(

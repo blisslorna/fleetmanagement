@@ -235,13 +235,13 @@ public class SubledgerAccountingService(
             .Select(g => new { AccountId = g.Key, Debits = g.Sum(x => x.DebitAmount), Credits = g.Sum(x => x.CreditAmount) })
             .ToDictionaryAsync(x => x.AccountId);
 
-        return accounts.Select(a =>
+        return [.. accounts.Select(a =>
         {
             decimal debits = totals.TryGetValue(a.Id, out var t) ? t.Debits : 0m;
             decimal credits = totals.TryGetValue(a.Id, out var t2) ? t2.Credits : 0m;
             decimal bal = a.NormalBalance == NormalBalance.Debit ? debits - credits : credits - debits;
             return new LiquidAccountBalanceDto(a.Code, a.Name, bal);
-        }).ToList();
+        })];
     }
 
     private async Task<Result<(string AccountCode, string PaymentMethodLabel, decimal AvailableBalance)>> ResolveAndCheckLiquidSourceAsync(
@@ -404,6 +404,11 @@ public class SubledgerAccountingService(
             }
 
             loan.JournalEntryId = jrnRes.Value!.Id;
+            if (request.AutoDeductLoanOnSurplusKes.HasValue && request.AutoDeductLoanOnSurplusKes.Value >= 0m)
+            {
+                driver.AutoDeductLoanAmount = request.AutoDeductLoanOnSurplusKes.Value;
+                driver.UpdatedAt = DateTime.UtcNow;
+            }
             await _dbContext.SaveChangesAsync();
             if (tx != null) await tx.CommitAsync();
 
@@ -542,8 +547,8 @@ public class SubledgerAccountingService(
                 newValue: JsonSerializer.Serialize(new
                 {
                     loan.LoanReference,
-                    PrincipalPaid = request.PrincipalPaid,
-                    InterestPaid = request.InterestPaid,
+                    request.PrincipalPaid,
+                    request.InterestPaid,
                     OutstandingAfter = loan.OutstandingPrincipal,
                     LiquidAccount = cashAcct,
                     repayment.JournalEntryId
@@ -746,7 +751,7 @@ public class SubledgerAccountingService(
                     loan.LoanReference,
                     loan.LenderName,
                     DebitAccount = debitAcct,
-                    PrincipalAmount = loan.PrincipalAmount,
+                    loan.PrincipalAmount,
                     OutstandingAfter = loan.OutstandingPrincipal,
                     loan.VehicleId,
                     loan.JournalEntryId
@@ -902,8 +907,8 @@ public class SubledgerAccountingService(
                 newValue: JsonSerializer.Serialize(new
                 {
                     loan.LoanReference,
-                    PrincipalPaid = request.PrincipalPaid,
-                    InterestPaid = request.InterestPaid,
+                    request.PrincipalPaid,
+                    request.InterestPaid,
                     OutstandingAfter = loan.OutstandingPrincipal,
                     LiquidAccount = cashAcct,
                     LiquidBalanceAfter = sourceCheck.Value.AvailableBalance - totalPaid,

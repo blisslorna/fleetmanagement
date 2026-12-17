@@ -136,9 +136,9 @@
             </div>
           </div>
 
-          <!-- Section 2: Classification, Route & Licensing -->
+          <!-- Section 2: Classification & Licensing -->
           <div style="background:var(--bg-input); border:1px solid var(--border-color); border-radius:10px; padding:14px 16px;">
-            <div style="font-size:0.75rem; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-muted); margin-bottom:10px;">2. Classification, Route &amp; Licensing</div>
+            <div style="font-size:0.75rem; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-muted); margin-bottom:10px;">2. Classification &amp; Licensing</div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">
               <div class="form-group" style="margin:0;">
                 <label class="form-label">Driver Type</label>
@@ -149,47 +149,40 @@
                 </select>
               </div>
               <div class="form-group" style="margin:0;">
-                <label class="form-label">Primary Route</label>
-                <select id="drv-primary-route" class="form-control">
-                  <option value="">-- Unassigned --</option>
-                </select>
-              </div>
-              <div class="form-group" style="margin:0;">
                 <label class="form-label">Employment Date <span style="color:var(--danger);">*</span></label>
                 <input type="date" id="drv-date" class="form-control" required>
-              </div>
-              <div class="form-group" style="margin:0;">
-                <label class="form-label">License Issue Date</label>
-                <input type="date" id="drv-license-issue" class="form-control">
               </div>
               <div class="form-group" style="margin:0;">
                 <label class="form-label">Prior Experience (Years)</label>
                 <input type="number" id="drv-prior-exp" class="form-control" min="0" max="60" value="0">
               </div>
-              <div class="form-group" style="margin:0;">
+              <div class="form-group" style="margin:0; grid-column:1 / -1;">
                 <label class="form-label">License Classes</label>
                 <input type="text" id="drv-license-classes" class="form-control" placeholder="e.g. A2, B, C1, D2 (PSV)">
+                <small style="color:var(--text-muted); font-size:0.74rem;">Upload license scans and track issue/expiry dates in the Documents tab after saving.</small>
               </div>
             </div>
           </div>
 
-          <!-- Section 3: Reconciliation & Auto-Deductions -->
-          <div style="background:var(--bg-input); border:1px solid var(--border-color); border-radius:10px; padding:14px 16px;">
-            <div style="font-size:0.75rem; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-muted); margin-bottom:10px;">3. Reconciliation &amp; Auto-Deductions</div>
+          <!-- Section 3: Reconciliation -->
+          <div id="drv-reconciliation-section" style="background:var(--bg-input); border:1px solid var(--border-color); border-radius:10px; padding:14px 16px;">
+            <div style="font-size:0.75rem; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-muted); margin-bottom:10px;">3. Reconciliation</div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
               <div class="form-group" id="drv-primary-alias-group" style="margin:0; grid-column:1 / -1;">
                 <label class="form-label">Primary Bank Depositor Name <span style="color:var(--danger);">*</span></label>
                 <input type="text" id="drv-alias" class="form-control" placeholder="Exact name as it appears on bank statements">
                 <small style="color:var(--text-muted); font-size:0.74rem;">Used by the reconciliation engine to automatically match deposits.</small>
               </div>
-              <div class="form-group" style="margin:0;">
-                <label class="form-label">Auto-Deduct Loan on Surplus (KES)</label>
-                <input type="number" id="drv-autodeduct-loan" class="form-control" step="0.01" min="0" placeholder="Optional">
-              </div>
-              <div class="form-group" style="margin:0;">
-                <label class="form-label">Auto-Deduct Savings on Surplus (KES)</label>
-                <input type="number" id="drv-autodeduct-savings" class="form-control" step="0.01" min="0" placeholder="Optional">
-              </div>
+            </div>
+          </div>
+
+          <!-- Edit-Only Financial Wallet Setting (hidden during Add Driver onboarding) -->
+          <div id="drv-edit-savings-section" style="display:none; background:var(--bg-input); border:1px solid var(--border-color); border-radius:10px; padding:14px 16px;">
+            <div style="font-size:0.75rem; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-muted); margin-bottom:10px;">Financial Settings (Driver Wallet)</div>
+            <div class="form-group" style="margin:0;">
+              <label class="form-label">Auto-Deduct Savings on Surplus (KES)</label>
+              <input type="number" id="drv-autodeduct-savings" class="form-control" step="0.01" min="0" placeholder="Optional">
+              <small style="color:var(--text-muted); font-size:0.74rem;">Optional: route surplus remittances into Driver Savings (GL 2130). Loan auto-deductions are configured inside Issue Driver Loan (1130).</small>
             </div>
           </div>
         </div>
@@ -617,6 +610,11 @@
               <input type="checkbox" id="dloan-allow-overdraft" style="width:16px; height:16px;">
               <span>Allow overdraft / shortfall disbursement from this account</span>
             </label>
+          </div>
+          <div>
+            <label class="form-label">Auto-Deduct Loan on Surplus (KES, optional)</label>
+            <input type="number" id="dloan-auto-deduct" class="form-control" step="0.01" min="0" placeholder="Optional e.g. 500">
+            <small style="color:var(--text-muted); font-size:0.74rem;">When set, surplus remittances above the daily target automatically apply up to this amount toward this loan (GL 1130).</small>
           </div>
           <div><label class="form-label">Notes</label><input type="text" id="dloan-desc" class="form-control" placeholder="Loan purpose"></div>
         </div>
@@ -3329,40 +3327,6 @@
     </div>
   </div>
 
-  <!-- Assign Driver Route Modal -->
-  <div id="modal-driver-route" class="modal-backdrop">
-    <div class="modal-card" style="max-width:460px; width:95%;">
-      <div class="modal-header">
-        <h2 class="card-title">Assign Driver Route</h2>
-        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModals()">✕</button>
-      </div>
-      <form id="form-driver-route" onsubmit="FleetLedger.saveDriverRouteAssignment(event)">
-        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
-          <div>
-            <label class="form-label">Route *</label>
-            <select id="drv-route-select" class="form-control" required></select>
-          </div>
-          <div>
-            <label class="form-label">Vehicle (Optional)</label>
-            <select id="drv-route-vehicle" class="form-control"><option value="">-- Any --</option></select>
-          </div>
-          <div>
-            <label class="form-label">Start Date *</label>
-            <input type="date" id="drv-route-start" class="form-control" required>
-          </div>
-          <div>
-            <label class="form-label">Notes</label>
-            <input type="text" id="drv-route-notes" class="form-control" placeholder="Optional route assignment note">
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModals()">Cancel</button>
-          <button type="submit" class="btn btn-primary">Assign Route</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <!-- Log Weekly Vehicle Mileage Modal -->
   <div id="modal-vehicle-mileage" class="modal-backdrop">
     <div class="modal-card" style="max-width:520px; width:95%;">
@@ -3731,6 +3695,155 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-reverse-entry')">Cancel</button>
           <button type="submit" id="btn-confirm-reverse-entry" class="btn btn-primary" style="background:#EF4444; border-color:#EF4444;">Confirm Reversal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- CSV / Excel Bank Statement Import Modal -->
+  <div id="modal-import-statement" class="modal-backdrop">
+    <div class="modal-card" style="max-width:920px; width:96%; max-height:92vh; display:flex; flex-direction:column;">
+      <div class="modal-header">
+        <div>
+          <h2 class="card-title" style="margin:0;">Import Bank / M-Pesa Statement (CSV or Excel)</h2>
+          <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Upload .csv or .xlsx &rarr; Preview duplicates &amp; driver matches &rarr; Confirm import safely</div>
+        </div>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-import-statement')">✕</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto; display:flex; flex-direction:column; gap:14px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Bank / Mobile Account *</label>
+            <select id="imp-stmt-account" class="form-control"></select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Statement File (.csv or .xlsx) *</label>
+            <input type="file" id="imp-stmt-file" class="form-control" accept=".csv,.xlsx,.xlsm" onchange="FleetLedger.previewBankStatementImport()">
+          </div>
+          <div class="form-group" style="margin:0; display:flex; align-items:flex-end;">
+            <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer; padding-bottom:6px;">
+              <input type="checkbox" id="imp-stmt-automatch" checked>
+              <span>Auto-allocate high-confidence driver credits (FIFO)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Column Mapper (populated after first preview) -->
+        <div id="imp-stmt-mapper" style="display:none; padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="font-size:0.82rem;">Column Mapping (Auto-Detected — adjust if needed)</strong>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.previewBankStatementImport(true)">Re-Preview Mapping</button>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:8px;">
+            <div><label class="form-label" style="font-size:0.72rem;">Transaction Date</label><select id="imp-map-date" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.72rem;">Description</label><select id="imp-map-desc" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.72rem;">Reference</label><select id="imp-map-ref" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.72rem;">Credit / Deposit</label><select id="imp-map-credit" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.72rem;">Debit / Withdrawal</label><select id="imp-map-debit" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.72rem;">Running Balance</label><select id="imp-map-bal" class="form-control"></select></div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
+            <div><label class="form-label" style="font-size:0.72rem;">Opening Balance (KES, optional override)</label><input type="number" id="imp-stmt-open-bal" class="form-control" step="0.01" placeholder="Auto-detected"></div>
+            <div><label class="form-label" style="font-size:0.72rem;">Closing Balance (KES, optional override)</label><input type="number" id="imp-stmt-close-bal" class="form-control" step="0.01" placeholder="Auto-detected"></div>
+          </div>
+        </div>
+
+        <div id="imp-stmt-summary" style="display:none;" class="fl-guide-callout fl-guide-callout--emerald"></div>
+
+        <div id="imp-stmt-preview-wrap" style="display:none; max-height:300px; overflow:auto; border:1px solid var(--border-color); border-radius:8px;">
+          <table class="data-table" style="font-size:0.8rem; font-variant-numeric:tabular-nums;">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Date</th>
+                <th>Description &amp; Ref</th>
+                <th>Type</th>
+                <th class="num" style="text-align:right;">Amount</th>
+                <th>Status</th>
+                <th>Suggested Match</th>
+              </tr>
+            </thead>
+            <tbody id="imp-stmt-preview-body"></tbody>
+          </table>
+        </div>
+
+        <div id="imp-stmt-error" style="display:none; padding:8px 10px; border-radius:6px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.82rem;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-import-statement')">Cancel</button>
+        <button type="button" id="btn-commit-stmt-import" class="btn btn-primary" onclick="FleetLedger.commitBankStatementImport()" disabled>Confirm Import</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Statement Line FIFO Allocation Modal -->
+  <div id="modal-stmt-allocate" class="modal-backdrop">
+    <div class="modal-card" style="max-width:480px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">Allocate Statement Deposit (FIFO)</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-stmt-allocate')">✕</button>
+      </div>
+      <form onsubmit="FleetLedger.submitStatementLineAllocate(event)">
+        <input type="hidden" id="stmt-alloc-line-id">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="stmt-alloc-info" style="font-size:0.84rem; padding:10px 12px; background:var(--bg-body); border-radius:8px; border:1px solid var(--border-color);"></div>
+          <div><label class="form-label">Driver *</label><select id="stmt-alloc-driver" class="form-control" required></select></div>
+          <div><label class="form-label">Vehicle *</label><select id="stmt-alloc-vehicle" class="form-control" required></select></div>
+          <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer;">
+            <input type="checkbox" id="stmt-alloc-save-alias" checked>
+            <span>Save counterparty name as driver depositor alias for future imports</span>
+          </label>
+          <div><label class="form-label">Notes</label><input type="text" id="stmt-alloc-notes" class="form-control" placeholder="Optional allocation note"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-stmt-allocate')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Allocate (Oldest Arrears First)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Statement Debit -> Expense Modal -->
+  <div id="modal-stmt-expense" class="modal-backdrop">
+    <div class="modal-card" style="max-width:480px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">Book Statement Debit as Expense</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-stmt-expense')">✕</button>
+      </div>
+      <form onsubmit="FleetLedger.submitStatementDebitExpense(event)">
+        <input type="hidden" id="stmt-exp-line-id">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="stmt-exp-info" style="font-size:0.84rem; padding:10px 12px; background:var(--bg-body); border-radius:8px; border:1px solid var(--border-color);"></div>
+          <div>
+            <label class="form-label">Expense Scope *</label>
+            <select id="stmt-exp-scope" class="form-control" onchange="document.getElementById('stmt-exp-veh-wrap').style.display = this.value === 'Vehicle' ? 'block' : 'none';">
+              <option value="General">General Overhead / Bank Charges</option>
+              <option value="Vehicle">Vehicle-Specific (Direct Cost)</option>
+            </select>
+          </div>
+          <div id="stmt-exp-veh-wrap" style="display:none;">
+            <label class="form-label">Vehicle *</label>
+            <select id="stmt-exp-vehicle" class="form-control"></select>
+          </div>
+          <div>
+            <label class="form-label">Category *</label>
+            <select id="stmt-exp-category" class="form-control">
+              <option value="BankAndMobileMoneyFees">Bank &amp; Mobile Money Fees</option>
+              <option value="Maintenance">Maintenance (GL 5020)</option>
+              <option value="Repairs">Repairs (GL 5020)</option>
+              <option value="Fuel">Fuel (GL 5010)</option>
+              <option value="Tyres">Tyres (GL 5020)</option>
+              <option value="SaccoLeviesAndFees">SACCO Levies &amp; Fees</option>
+              <option value="RentAndUtilities">Rent &amp; Utilities</option>
+              <option value="AdminAndDispatchPayroll">Admin &amp; Dispatch Payroll</option>
+              <option value="Other">Other Operating Expense</option>
+            </select>
+          </div>
+          <div><label class="form-label">Description</label><input type="text" id="stmt-exp-desc" class="form-control"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-stmt-expense')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Record Expense</button>
         </div>
       </form>
     </div>

@@ -29,6 +29,7 @@ public partial class DriverService(
             .Include(d => d.PaymentNames)
             .Include(d => d.Assignments)
                 .ThenInclude(a => a.Vehicle)
+                    .ThenInclude(v => v.Route)
             .Include(d => d.PrimaryRoute)
             .Include(d => d.Incidents)
             .Include(d => d.Payments)
@@ -120,8 +121,8 @@ public partial class DriverService(
                 d.DriverType,
                 d.TotalExperienceYears,
                 d.LicenseClasses,
-                d.PrimaryRouteId,
-                d.PrimaryRoute?.RouteName,
+                activeAssignment?.Vehicle?.RouteId,
+                activeAssignment?.Vehicle?.Route?.RouteName,
                 perfScore,
                 perfTier
             );
@@ -135,6 +136,7 @@ public partial class DriverService(
             .Include(x => x.PrimaryRoute)
             .Include(x => x.Assignments)
                 .ThenInclude(a => a.Vehicle)
+                    .ThenInclude(v => v.Route)
             .FirstOrDefaultAsync(x => x.Id == driverId);
 
         if (d == null) return null;
@@ -193,8 +195,8 @@ public partial class DriverService(
             d.TotalExperienceYears,
             d.LicenseClasses,
             d.ExperienceNotes,
-            d.PrimaryRouteId,
-            d.PrimaryRoute?.RouteName
+            activeAssignment?.Vehicle?.RouteId,
+            activeAssignment?.Vehicle?.Route?.RouteName
         );
     }
 
@@ -1003,7 +1005,7 @@ public partial class DriverService(
 
     public async Task<IReadOnlyList<DriverRouteAssignmentDto>> GetDriverRoutesAsync(int driverId)
     {
-        return await _dbContext.DriverRouteAssignments
+        var explicitRows = await _dbContext.DriverRouteAssignments
             .AsNoTracking()
             .Include(r => r.Route)
             .Include(r => r.Vehicle)
@@ -1022,6 +1024,44 @@ public partial class DriverService(
                 r.IsActive,
                 r.Notes))
             .ToListAsync();
+
+        // Also derive route entries from the driver's vehicle assignments (for historical assignments
+        // created before automatic route-sync was added, since routes live on the Vehicle side).
+        var vehicleAssignments = await _dbContext.DriverVehicleAssignments
+            .AsNoTracking()
+            .Include(a => a.Vehicle)
+                .ThenInclude(v => v.Route)
+            .Where(a => a.DriverId == driverId && a.Vehicle.RouteId != null && a.Vehicle.Route != null)
+            .OrderByDescending(a => a.Status == AssignmentStatus.Active)
+            .ThenByDescending(a => a.StartDate)
+            .ToListAsync();
+
+        var merged = new List<DriverRouteAssignmentDto>(explicitRows);
+        foreach (var va in vehicleAssignments)
+        {
+            bool isActive = va.Status == AssignmentStatus.Active;
+            bool alreadyTracked = explicitRows.Any(e =>
+                e.VehicleId == va.VehicleId
+                && e.RouteId == va.Vehicle.RouteId!.Value
+                && e.IsActive == isActive);
+            if (alreadyTracked) continue;
+
+            merged.Add(new DriverRouteAssignmentDto(
+                -va.Id,
+                driverId,
+                va.Vehicle.RouteId!.Value,
+                va.Vehicle.Route!.RouteName,
+                va.VehicleId,
+                va.Vehicle.RegistrationNumber,
+                va.StartDate,
+                va.EndDate,
+                isActive,
+                $"Synced from vehicle {va.Vehicle.RegistrationNumber}"));
+        }
+
+        return [.. merged
+            .OrderByDescending(r => r.IsActive)
+            .ThenByDescending(r => r.StartDate)];
     }
 
     public async Task<Result<DriverRouteAssignmentDto>> AssignDriverRouteAsync(int driverId, AssignDriverRouteDto dto, string actor = "Owner")

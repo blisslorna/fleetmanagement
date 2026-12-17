@@ -51,6 +51,9 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
     public DbSet<PublicHolidayOccurrenceDecision> PublicHolidayOccurrenceDecisions => Set<PublicHolidayOccurrenceDecision>();
     public DbSet<OwnerNotification> OwnerNotifications => Set<OwnerNotification>();
     public DbSet<DailyDigestLog> DailyDigestLogs => Set<DailyDigestLog>();
+    public DbSet<BankStatementImport> BankStatementImports => Set<BankStatementImport>();
+    public DbSet<BankStatementLine> BankStatementLines => Set<BankStatementLine>();
+    public DbSet<MonthlyBankReconciliation> MonthlyBankReconciliations => Set<MonthlyBankReconciliation>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -1086,6 +1089,85 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
                   .WithMany()
                   .HasForeignKey(e => e.PrimaryDriverId)
                   .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<BankStatementImport>(entity =>
+        {
+            entity.ToTable("bank_statement_imports");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.BankAccountName).HasMaxLength(120).IsRequired();
+            entity.Property(e => e.FileName).HasMaxLength(255).IsRequired();
+            entity.Property(e => e.FileFormat).HasMaxLength(16).IsRequired();
+            entity.Property(e => e.DateRangeStart).HasColumnType("date");
+            entity.Property(e => e.DateRangeEnd).HasColumnType("date");
+            entity.Property(e => e.OpeningBalanceKes).HasPrecision(18, 2);
+            entity.Property(e => e.ClosingBalanceKes).HasPrecision(18, 2);
+            entity.Property(e => e.UploadedByUserId).HasMaxLength(100).IsRequired();
+            entity.HasIndex(e => new { e.BankAccountId, e.UploadedAtUtc });
+        });
+
+        modelBuilder.Entity<BankStatementLine>(entity =>
+        {
+            entity.ToTable("bank_statement_lines");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.TransactionDate).HasColumnType("date").IsRequired();
+            entity.Property(e => e.ValueDate).HasColumnType("date");
+            entity.Property(e => e.Reference).HasMaxLength(120);
+            entity.Property(e => e.Description).HasMaxLength(500).IsRequired();
+            entity.Property(e => e.CounterpartyName).HasMaxLength(200);
+            entity.Property(e => e.Direction).HasConversion<string>().HasMaxLength(16).IsRequired();
+            entity.Property(e => e.AmountKes).HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.RunningBalanceKes).HasPrecision(18, 2);
+            entity.Property(e => e.FingerprintHash).HasMaxLength(64).IsRequired();
+            entity.Property(e => e.MatchStatus).HasConversion<string>().HasMaxLength(24).IsRequired();
+            entity.Property(e => e.MatchConfidence).HasPrecision(5, 2);
+            entity.Property(e => e.AppliedSummary).HasMaxLength(500);
+            entity.Property(e => e.Notes).HasMaxLength(500);
+
+            entity.HasIndex(e => new { e.BankAccountId, e.FingerprintHash }).IsUnique();
+            entity.HasIndex(e => new { e.BankAccountId, e.TransactionDate, e.MatchStatus });
+
+            entity.HasOne(e => e.Import)
+                  .WithMany(i => i.Lines)
+                  .HasForeignKey(e => e.ImportId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.MatchedDriver)
+                  .WithMany()
+                  .HasForeignKey(e => e.MatchedDriverId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(e => e.MatchedVehicle)
+                  .WithMany()
+                  .HasForeignKey(e => e.MatchedVehicleId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(e => e.LinkedPayment)
+                  .WithMany()
+                  .HasForeignKey(e => e.LinkedPaymentId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(e => e.LinkedExpense)
+                  .WithMany()
+                  .HasForeignKey(e => e.LinkedExpenseId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<MonthlyBankReconciliation>(entity =>
+        {
+            entity.ToTable("monthly_bank_reconciliations");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.BankAccountName).HasMaxLength(120).IsRequired();
+            entity.Property(e => e.StatementOpeningBalanceKes).HasPrecision(18, 2);
+            entity.Property(e => e.TotalMatchedCreditsKes).HasPrecision(18, 2);
+            entity.Property(e => e.TotalMatchedDebitsKes).HasPrecision(18, 2);
+            entity.Property(e => e.ExpectedClosingBalanceKes).HasPrecision(18, 2);
+            entity.Property(e => e.StatementClosingBalanceKes).HasPrecision(18, 2);
+            entity.Property(e => e.DifferenceKes).HasPrecision(18, 2);
+            entity.Property(e => e.ConfirmedByUserId).HasMaxLength(100);
+            entity.Property(e => e.ConfirmedByUserName).HasMaxLength(120);
+            entity.Property(e => e.Notes).HasMaxLength(500);
+            entity.HasIndex(e => new { e.BankAccountId, e.Year, e.Month }).IsUnique();
         });
     }
 }

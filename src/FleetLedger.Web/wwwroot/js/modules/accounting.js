@@ -792,6 +792,8 @@
         if (chk) chk.checked = true;
       }
 
+      const autoDeductRaw = document.getElementById('dloan-auto-deduct')?.value;
+      const autoDeductLoanOnSurplusKes = autoDeductRaw !== '' && autoDeductRaw != null ? parseFloat(autoDeductRaw) : null;
       const payload = {
         driverId: parseInt(document.getElementById('dloan-driver').value),
         principalAmount,
@@ -800,6 +802,7 @@
         paymentMethod,
         sourceAccountCode,
         allowOverdraft,
+        autoDeductLoanOnSurplusKes: (autoDeductLoanOnSurplusKes != null && !isNaN(autoDeductLoanOnSurplusKes)) ? autoDeductLoanOnSurplusKes : null,
         notes: document.getElementById('dloan-desc').value.trim() || null
       };
 

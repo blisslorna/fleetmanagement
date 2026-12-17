@@ -128,57 +128,66 @@
             </div>
           </div>
 
-          <!-- Tab Pane 2: Bank Transactions -->
+          <!-- Tab Pane 2: Unified Bank Reconciliation (Statement Lines + Expandable Allocations) -->
           <div id="fin-pane-bank-transactions" style="display:none;">
-            <!-- 3 Summary Cards for Bank Transactions (Respects Filtered Date Range) -->
+            <!-- 3 Summary Cards (Respects Active Period & Bank Account) -->
             <div class="kpi-grid" style="margin: 0 0 16px 0; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px;">
-              <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid var(--color-primary); cursor: pointer;" onclick="FleetLedger.filterBankRecon(null)" title="Show All Received Bank Payments">
-                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem;">Total Received</span></div>
+              <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid var(--color-primary); cursor: pointer;" onclick="FleetLedger.setStatementFilterPill('all')" title="Show All Statement Lines">
+                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem;">Total Inflows (Credits)</span></div>
                 <div id="bank-kpi-total-amount" class="kpi-value" style="font-size: 1.4rem; color: var(--color-primary); font-weight:700;">KES 0</div>
-                <div class="kpi-subtext" id="bank-kpi-total-count">0 incoming payments in period</div>
+                <div class="kpi-subtext" id="bank-kpi-total-count">0 inflows in period</div>
               </div>
-              <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid #10B981; cursor: pointer;" onclick="FleetLedger.filterBankRecon('AutoReconciled')" title="Filter: Automatically Matched">
-                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; color: #10B981; font-weight: 700;">Automatically Matched</span></div>
+              <div class="kpi-card" style="padding: 14px 18px; border-left: 3px solid #10B981; cursor: pointer;" onclick="FleetLedger.setStatementFilterPill('allocated')" title="Filter: Matched & Allocated">
+                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; color: #10B981; font-weight: 700;">Matched &amp; Allocated</span></div>
                 <div id="bank-kpi-auto" class="kpi-value" style="font-size: 1.4rem; color: #10B981; font-weight:700;">KES 0</div>
-                <div class="kpi-subtext" id="bank-kpi-auto-sub">Matched depositor &rarr; credited to vehicle</div>
+                <div class="kpi-subtext" id="bank-kpi-auto-sub">Credited to vehicle targets / GL</div>
               </div>
-              <div class="kpi-card" id="card-kpi-needs-review" style="padding: 14px 18px; border-left: 3px solid var(--color-warning); background: rgba(245, 158, 11, 0.05); cursor: pointer;" onclick="FleetLedger.filterBankRecon('NeedsReview')" title="Filter: Needs Review">
-                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; font-weight: 700; color: var(--color-warning);">⚠️ Needs Review</span></div>
+              <div class="kpi-card" id="card-kpi-needs-review" style="padding: 14px 18px; border-left: 3px solid var(--color-warning); background: rgba(245, 158, 11, 0.05); cursor: pointer;" onclick="FleetLedger.setStatementFilterPill('unmatched')" title="Filter: Unmatched / Unallocated">
+                <div class="kpi-header"><span class="kpi-title" style="font-size: 0.75rem; font-weight: 700; color: var(--color-warning);">⚠️ Unmatched / Unallocated</span></div>
                 <div id="bank-kpi-pending" class="kpi-value" style="font-size: 1.4rem; color: var(--color-warning); font-weight:800;">KES 0</div>
-                <div class="kpi-subtext" id="bank-kpi-pending-sub" style="color: var(--color-warning);">Unmatched depositor &rarr; review &amp; match</div>
+                <div class="kpi-subtext" id="bank-kpi-pending-sub" style="color: var(--color-warning);">Click to allocate or book expense</div>
               </div>
             </div>
 
+            <!-- Single Unified Bank Reconciliation Card & Table -->
             <div class="card-section">
-              <div class="card-header" style="flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;">
+              <div class="card-header" style="flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between;">
                 <div>
-                  <div style="display: flex; align-items: center; gap: 10px;">
-                    <h3 class="card-title" style="margin: 0; font-size:1.05rem;">Bank Inflows &amp; Reconciliation</h3>
-                    <span class="badge badge-success" style="font-size: 0.75rem; padding: 3px 8px; display: inline-flex; align-items: center; gap: 5px;">
-                      <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #10B981;"></span>
-                      Bank Feed Active
+                  <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <h3 class="card-title" style="margin:0; font-size:1.05rem;">Bank Reconciliation</h3>
+                    <span class="badge badge-success" style="font-size:0.74rem; padding:3px 8px; display:inline-flex; align-items:center; gap:5px;">
+                      <span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:#10B981;"></span>
+                      EAT (UTC+3)
                     </span>
                   </div>
-                  <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 3px;">
-                    Unmatched deposits remain pending review. Match an incoming deposit to credit it authoritatively to a driver and vehicle.
+                  <div style="font-size:0.8rem; color:var(--text-muted); margin-top:3px;">
+                    Import CSV/Excel bank statements safely without duplicates, expand rows to inspect exact PaidOn &rarr; SettledForDate allocations, and balance month-end totals.
                   </div>
                 </div>
-                <div class="card-actions" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-                  <div style="display: inline-flex; align-items: center; gap: 6px; background: var(--bg-card); padding: 4px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
-                    <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted);">From:</span>
-                    <input type="date" id="recon-start-filter" class="form-control" style="width:130px; padding: 4px 8px; font-size: 0.82rem;" onchange="FleetLedger.loadBankRecon()">
-                    <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted);">To:</span>
-                    <input type="date" id="recon-end-filter" class="form-control" style="width:130px; padding: 4px 8px; font-size: 0.82rem;" onchange="FleetLedger.loadBankRecon()">
+                <div class="card-actions" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <select id="stmt-recon-account" class="form-control" style="width:185px; font-size:0.82rem;" onchange="FleetLedger.loadStatementReconciliation()">
+                    <option value="">Primary Bank Account</option>
+                  </select>
+                  <div class="fl-segmented-group">
+                    <button type="button" class="btn btn-sm btn-primary" data-stmt-mode="daily" onclick="FleetLedger.setStatementReconMode('daily')">Daily</button>
+                    <button type="button" class="btn btn-sm btn-secondary" data-stmt-mode="monthly" onclick="FleetLedger.setStatementReconMode('monthly')">Monthly</button>
+                    <button type="button" class="btn btn-sm btn-secondary" data-stmt-mode="custom" onclick="FleetLedger.setStatementReconMode('custom')">Custom Range</button>
                   </div>
-                  <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('today')" style="font-size:0.78rem; padding:5px 8px;">Today</button>
-                  <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('month')" style="font-size:0.78rem; padding:5px 8px;">This Month</button>
-                  <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('all')" style="font-size:0.78rem; padding:5px 8px;">All</button>
-                  <input type="search" id="recon-search-filter" name="fleet_recon_search_filter" class="form-control" style="width:160px;" placeholder="Search depositor / ref..." autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="FleetLedger.debounceBankSearch()">
-                  <button type="button" class="btn btn-primary" data-perm-any="financial.reconcile,financial.remittance" onclick="FleetLedger.openManualReceiptModal()" style="font-size:0.8rem; padding:6px 10px;">+ Record Cash / M-Pesa</button>
-
-                  <!-- Compact Secondary Actions Dropdown -->
+                  <input type="date" id="stmt-recon-date" class="form-control" style="width:135px; font-size:0.82rem;" onchange="FleetLedger.loadStatementReconciliation()">
+                  <input type="month" id="stmt-recon-month" class="form-control" style="width:145px; font-size:0.82rem; display:none;" onchange="FleetLedger.loadStatementReconciliation()">
+                  <div id="stmt-recon-custom-wrap" style="display:none; align-items:center; gap:6px;">
+                    <input type="date" id="stmt-recon-start" class="form-control" style="width:130px; font-size:0.82rem;" onchange="FleetLedger.loadStatementReconciliation()">
+                    <span style="font-size:0.78rem; color:var(--text-muted);">to</span>
+                    <input type="date" id="stmt-recon-end" class="form-control" style="width:130px; font-size:0.82rem;" onchange="FleetLedger.loadStatementReconciliation()">
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" data-perm-any="financial.reconcile" onclick="FleetLedger.openImportStatementModal()">
+                    📤 Import Statement (CSV/Excel)
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.reconcile,financial.remittance" onclick="FleetLedger.openManualReceiptModal()">
+                    + Record Cash / M-Pesa
+                  </button>
                   <div style="position:relative; display:inline-block;">
-                    <button type="button" class="btn btn-secondary" onclick="FleetLedger.toggleActionsMenu('bank-more-menu', event)" style="font-size:0.8rem; padding:5px 10px;">••• Actions</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.toggleActionsMenu('bank-more-menu', event)">•••</button>
                     <div id="bank-more-menu" class="dropdown-menu" style="display:none; position:absolute; right:0; top:100%; margin-top:4px; background:var(--bg-card); border:1px solid var(--border-color); border-radius:var(--radius-sm); box-shadow:var(--shadow-modal); min-width:190px; z-index:30; padding:4px 0;">
                       <button type="button" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.exportReconCsv();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">📥 Export Statements CSV</button>
                       <button type="button" data-perm-any="financial.reconcile" onclick="document.getElementById('bank-more-menu').style.display='none'; FleetLedger.openSimulateBankPaymentModal();" style="display:block; width:100%; text-align:left; padding:8px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.84rem;">⚡ Test Bank API Payment</button>
@@ -188,36 +197,49 @@
                 </div>
               </div>
 
-              <div style="display: flex; justify-content: space-between; align-items: center; padding: 0 20px 12px; flex-wrap: wrap; gap: 10px;">
-                <div style="display: flex; gap: 8px; align-items: center;">
-                  <span style="font-size: 0.85rem; font-weight: 600;">View Filter:</span>
-                  <span id="recon-current-filter-badge" class="badge" style="background: var(--bg-card); border: 1px solid var(--border-color); font-size: 0.8rem;">All Payments</span>
-                  <span id="bank-ext-variance-badge" class="badge" style="display:none; font-size:0.78rem;"></span>
-                  <button id="recon-clear-filter-btn" class="btn btn-secondary" style="display:none; padding: 2px 8px; font-size: 0.75rem; min-height: 28px;" onclick="FleetLedger.filterBankRecon(null)">Show All</button>
+              <!-- Monthly Mode Balance Check Strip -->
+              <div id="stmt-monthly-strip" style="display:none; padding:14px 18px; border-bottom:1px solid var(--border-color); background:var(--bg-body);">
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; align-items:center; font-variant-numeric:tabular-nums;">
+                  <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">Opening Balance</div><strong id="stmt-m-opening" style="font-size:1rem;">KES 0.00</strong></div>
+                  <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">+ Matched Credits</div><strong id="stmt-m-credits" style="font-size:1rem; color:#059669;">KES 0.00</strong></div>
+                  <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">&minus; Matched Debits</div><strong id="stmt-m-debits" style="font-size:1rem; color:#DC2626;">KES 0.00</strong></div>
+                  <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">= Calculated Closing</div><strong id="stmt-m-expected" style="font-size:1rem;">KES 0.00</strong></div>
+                  <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">Statement Closing</div><strong id="stmt-m-statement" style="font-size:1rem;">KES 0.00</strong></div>
+                  <div><div style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase;">Difference</div><strong id="stmt-m-diff" style="font-size:1.05rem;">KES 0.00</strong></div>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px; padding-top:10px; border-top:1px solid var(--border-color);">
+                  <div id="stmt-m-status-summary" style="font-size:0.82rem; color:var(--text-secondary);"></div>
+                  <button type="button" id="btn-confirm-monthly-recon" class="btn btn-primary btn-sm" onclick="FleetLedger.confirmMonthlyReconciliation()" disabled>
+                    ✓ Confirm Month Reconciled
+                  </button>
                 </div>
               </div>
 
-              <div class="fl-filter-explainer">
-                <strong>How matching works:</strong> Deposit date is the day money hit your bank or M-Pesa. Deposits matching a driver's name or saved alias auto-credit their vehicle; unmatched deposits stay in <strong>Needs Review</strong> until you click <strong>Review &amp; Match</strong> (you can also save the depositor name as an alias for next time).
+              <!-- Quick Filter Pills & Search -->
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 18px; border-bottom:1px solid var(--border-color); background:var(--bg-body);">
+                <div class="fl-segmented-group">
+                  <button type="button" class="btn btn-sm btn-primary" data-stmt-pill="all" onclick="FleetLedger.setStatementFilterPill('all')">All</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-stmt-pill="unmatched" onclick="FleetLedger.setStatementFilterPill('unmatched')">Unmatched / Unallocated</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-stmt-pill="allocated" onclick="FleetLedger.setStatementFilterPill('allocated')">Allocated</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-stmt-pill="debits" onclick="FleetLedger.setStatementFilterPill('debits')">Debits / Expenses</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-stmt-pill="reversed" onclick="FleetLedger.setStatementFilterPill('reversed')">Reversed</button>
+                </div>
+                <input type="search" id="stmt-recon-search" class="form-control" style="width:220px; font-size:0.82rem;" placeholder="Search depositor, ref, description..." oninput="FleetLedger.renderStatementLinesTable()">
               </div>
 
-              <!-- Transaction Feed Table -->
               <div class="table-responsive">
-                <table class="data-table mobile-cards">
+                <table class="data-table mobile-cards" style="font-variant-numeric:tabular-nums;">
                   <thead>
                     <tr>
-                      <th>Date &amp; Time</th>
-                      <th>Depositor</th>
-                      <th class="num">Amount (KES)</th>
-                      <th>Matched Driver</th>
-                      <th>Assigned Vehicle</th>
-                      <th>Bank &amp; Ref</th>
-                      <th>Status</th>
-                      <th>Action</th>
+                      <th>Date (EAT)</th>
+                      <th>Reference &amp; Depositor</th>
+                      <th class="num" style="text-align:right;">Direction &amp; Amount (KES)</th>
+                      <th>Status &amp; Applied To</th>
+                      <th style="text-align:right;">Actions</th>
                     </tr>
                   </thead>
-                  <tbody id="recon-table-body">
-                    <tr><td colspan="8" style="text-align:center;">Loading incoming payments...</td></tr>
+                  <tbody id="stmt-recon-lines-body">
+                    <tr><td colspan="5" style="text-align:center; padding:24px; color:var(--text-muted);">Click <strong>Import Statement (CSV/Excel)</strong> to upload a bank or M-Pesa statement.</td></tr>
                   </tbody>
                 </table>
               </div>
