@@ -2631,6 +2631,10 @@ namespace FleetLedger.Infrastructure.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("BuyerName")
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
                     b.Property<int>("Capacity")
                         .HasColumnType("int");
 
@@ -2647,6 +2651,17 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.Property<decimal>("CurrentOdometerKm")
                         .HasPrecision(18, 1)
                         .HasColumnType("decimal(18,1)");
+
+                    b.Property<string>("DisposalReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<DateTime?>("DisposedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("DisposedByUserId")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
 
                     b.Property<string>("EngineNumber")
                         .HasMaxLength(50)
@@ -2708,6 +2723,13 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.Property<string>("Sacco")
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)");
+
+                    b.Property<DateOnly?>("SaleDate")
+                        .HasColumnType("date");
+
+                    b.Property<decimal?>("SalePriceKes")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<DateOnly?>("SpeedGovernorExpiry")
                         .HasColumnType("date");

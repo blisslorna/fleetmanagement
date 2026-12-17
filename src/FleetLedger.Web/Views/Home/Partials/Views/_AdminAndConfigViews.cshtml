@@ -1,13 +1,28 @@
 
         <!-- 15. System Settings View -->
         <section id="view-settings" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Administration / System Settings</div>
+              <h2 class="fl-page-title">System Settings</h2>
+              <p class="fl-page-subtitle">Configure fleet defaults, EAT daily target rules, holiday behavior, payment auto-matching, and session lock.</p>
+            </div>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-primary" data-perm-any="admin.settings,Settings.HolidayPolicy.Edit" onclick="FleetLedger.saveWorkflowSettings(this)">Save Settings</button>
+            </div>
+          </div>
+          <div class="fl-guide-callout fl-guide-callout--emerald">
+            <span class="fl-guide-icon">i</span>
+            <div class="fl-guide-body">
+              <strong>How settings apply:</strong> Edit any field in the 4 numbered sections below and click <strong>Save Settings</strong>. Changes take effect immediately across new targets, matching, and alerts without affecting already-closed accounting periods.
+            </div>
+          </div>
           <div class="card-section">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <h2 class="card-title" style="margin:0;">System Settings</h2>
-                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:3px;">Configure fleet defaults, daily targets, holiday rules, payment matching, and security controls.</div>
+                <h2 class="card-title" style="margin:0;">Configuration Sections</h2>
+                <div style="font-size:0.82rem; color:var(--text-muted); margin-top:3px;">Grouped into 4 clear areas: Fleet Defaults, Daily Targets &amp; Holidays, Payment Matching, and Security Controls.</div>
               </div>
-              <button type="button" class="btn btn-primary" data-perm-any="admin.settings,Settings.HolidayPolicy.Edit" onclick="FleetLedger.saveWorkflowSettings(this)">Save Settings</button>
             </div>
 
             <div style="padding:20px; display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px;">
@@ -144,10 +159,17 @@
 
         <!-- 16. Audit Trail View -->
         <section id="view-audit" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Administration / Audit Trail</div>
+              <h2 class="fl-page-title">Security &amp; Operations Audit Trail</h2>
+              <p class="fl-page-subtitle">Read-only history of every financial, fleet, login, and permission change — click any row to see Before &rarr; After details.</p>
+            </div>
+          </div>
           <div class="card-section">
             <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <h2 class="card-title" style="margin:0;">Security &amp; Operations Audit Trail</h2>
+                <h2 class="card-title" style="margin:0;">Audit Log &amp; Webhook Gateway</h2>
                 <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">Click any summary chip to filter or expand any row to inspect Before &rarr; After diffs, role, channel &amp; correlation ID.</div>
               </div>
               <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
@@ -292,14 +314,13 @@
 
         <!-- 17. Unified Financial Reversals View -->
         <section id="view-refunds" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Financial Reversals</h2>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Financial Management &bull; Unified audit ledger of all reversed payments, allocations, and full or partial expense reversals
-              </div>
+              <div class="fl-page-crumb">Home / Financial Management / Financial Reversals</div>
+              <h2 class="fl-page-title">Financial Reversals</h2>
+              <p class="fl-page-subtitle">Audit-safe ledger of all reversed payments, allocations, and voided or refunded expenses.</p>
             </div>
-            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <div class="fl-page-actions">
               <button type="button" class="btn btn-primary" onclick="FleetLedger.startReversalInteractiveDemo()" style="display:inline-flex; align-items:center; gap:6px; font-size:0.84rem; background:#EF4444; border-color:#EF4444;">
                 <span>🎬</span> Watch Live 4-Step Reversal Demo
               </button>
@@ -307,6 +328,12 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
                 Refresh
               </button>
+            </div>
+          </div>
+          <div class="fl-guide-callout">
+            <span class="fl-guide-icon">i</span>
+            <div class="fl-guide-body">
+              <strong>Why records are reversed instead of deleted:</strong> FleetLedger never erases posted financial entries. Instead, reversing a payment or expense posts an equal-and-opposite journal entry so your books stay 100% auditable.
             </div>
           </div>
 
@@ -381,17 +408,16 @@
 
         <!-- 18. Centralized Roles & Permissions View -->
         <section id="view-roles" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
+              <div class="fl-page-crumb">Home / Administration / Roles &amp; Permissions</div>
               <div style="display:flex; align-items:center; gap:10px;">
-                <h2 class="card-title" style="margin:0; font-size:1.4rem;">Roles &amp; Permissions Matrix</h2>
+                <h2 class="fl-page-title">Roles &amp; Permissions Matrix</h2>
                 <span id="roles-matrix-status-badge" class="badge badge-info" style="font-size:0.74rem;">Default Matrix</span>
               </div>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Administration &bull; Centralized role templates, module action boundaries, and two-person financial safeguards
-              </div>
+              <p class="fl-page-subtitle">Select a role card below to review or customize which pages and actions that role can access.</p>
             </div>
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div class="fl-page-actions">
               <button type="button" id="btn-reset-roles-matrix" class="btn btn-secondary" onclick="FleetLedger.resetRolesMatrix()" style="display:inline-flex; align-items:center; gap:6px; font-size:0.84rem;">
                 🔄 Reset to Defaults
               </button>
@@ -550,16 +576,17 @@
              ========================================== -->
         <!-- 19. Driver Document Types Configuration -->
         <section id="view-config-driver-docs" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Driver Document Types</h2>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Drivers &bull; Configure required compliance certifications, driving licenses, PSV badges, and renewal alerts
-              </div>
+              <div class="fl-page-crumb">Home / Configuration / Driver Document Types</div>
+              <h2 class="fl-page-title">Driver Document Types</h2>
+              <p class="fl-page-subtitle">Define required driver documents (Driving License, PSV Badge, Good Conduct) and expiry alert tracking.</p>
             </div>
-            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('DriverDocumentType', 'Driver Document Type')">
-              <span>+</span> Add Document Type
-            </button>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('DriverDocumentType', 'Driver Document Type')">
+                <span>+</span> Add Document Type
+              </button>
+            </div>
           </div>
           <div class="card-section">
             <div class="table-responsive">
@@ -584,16 +611,17 @@
 
         <!-- 20. Shift Types Configuration -->
         <section id="view-config-shifts" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Shift Types &amp; Rostering Rules</h2>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Drivers &bull; Configure shift hours, indicative target splits, and operational roster designations
-              </div>
+              <div class="fl-page-crumb">Home / Configuration / Shift Types</div>
+              <h2 class="fl-page-title">Shift Types &amp; Rostering Rules</h2>
+              <p class="fl-page-subtitle">Configure shift names (Full Day, Morning, Afternoon, Night) and default target split ratios for co-drivers.</p>
             </div>
-            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('ShiftType', 'Shift Type')">
-              <span>+</span> Add Shift Type
-            </button>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('ShiftType', 'Shift Type')">
+                <span>+</span> Add Shift Type
+              </button>
+            </div>
           </div>
           <div class="card-section">
             <div class="table-responsive">
@@ -618,13 +646,19 @@
 
         <!-- 20b. Public Holidays Configuration -->
         <section id="view-config-public-holidays" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2 class="card-title" style="margin:0; font-size:1.45rem;">🟡 Public Holidays Configuration</h2>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Drivers &bull; Holidays automatically exempt daily remittance targets (KES 0) even when drivers work
-              </div>
+              <div class="fl-page-crumb">Home / Configuration / Public Holidays</div>
+              <h2 class="fl-page-title">Public Holidays Configuration</h2>
+              <p class="fl-page-subtitle">Manage Kenya/custom public holidays and decide whether daily targets are Exempted (KES 0), Reduced, or Enforced.</p>
             </div>
+          </div>
+          <div class="fl-step-strip">
+            <div class="fl-step-item"><span class="fl-step-num">1</span> <span><strong>Add Holiday</strong> (recurring annual or one-time date)</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">2</span> <span><strong>Confirm Rule</strong> when alerted ahead of the holiday</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">3</span> <span><strong>Auto-Applied</strong> to daily targets without false arrears</span></div>
           </div>
 
           <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:14px; margin-bottom:20px;">
@@ -706,16 +740,17 @@
 
         <!-- 21. Vehicle Document Types Configuration -->
         <section id="view-config-vehicle-docs" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Vehicle Document Types</h2>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Fleet &bull; Manage statutory vehicle regulatory items, insurance policies, and annual NTSA inspection categories
-              </div>
+              <div class="fl-page-crumb">Home / Configuration / Vehicle Document Types</div>
+              <h2 class="fl-page-title">Vehicle Document Types</h2>
+              <p class="fl-page-subtitle">Manage statutory vehicle documents (Insurance, NTSA Inspection, TLB/RSL, Speed Governor) and renewal lead days.</p>
             </div>
-            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('VehicleDocumentType', 'Vehicle Document Type')">
-              <span>+</span> Add Document Type
-            </button>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('VehicleDocumentType', 'Vehicle Document Type')">
+                <span>+</span> Add Document Type
+              </button>
+            </div>
           </div>
           <div class="card-section">
             <div class="table-responsive">
@@ -742,16 +777,17 @@
 
         <!-- 22. Expense Categories Configuration -->
         <section id="view-config-expenses" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Expense Categories</h2>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Financial Management &bull; Configure cost categories for direct vehicle operations and general fleet overheads
-              </div>
+              <div class="fl-page-crumb">Home / Configuration / Expense Categories</div>
+              <h2 class="fl-page-title">Expense Categories</h2>
+              <p class="fl-page-subtitle">Configure categories for direct vehicle costs and general fleet-wide overhead so every expense maps cleanly to P&amp;L.</p>
             </div>
-            <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('ExpenseCategory', 'Expense Category')">
-              <span>+</span> Add Expense Category
-            </button>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-primary" data-perm-any="fleet.manage,admin.settings" onclick="FleetLedger.openAddLookupModal('ExpenseCategory', 'Expense Category')">
+                <span>+</span> Add Expense Category
+              </button>
+            </div>
           </div>
           <div class="card-section">
             <div class="table-responsive">
@@ -776,14 +812,13 @@
 
         <!-- 23. Unified Maintenance, Repair & Downtime Occurrence Types Configuration -->
         <section id="view-config-maintenance" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Maintenance &amp; Downtime Types</h2>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Fleet &bull; Configure garage service/repair jobs and off-road downtime/occurrence classifications in one place
-              </div>
+              <div class="fl-page-crumb">Home / Configuration / Maintenance &amp; Downtime Types</div>
+              <h2 class="fl-page-title">Maintenance &amp; Downtime Types</h2>
+              <p class="fl-page-subtitle">Configure workshop repair jobs (Oil Change, Brake Service) and off-road grounding reasons (Breakdown, Impound) in one list.</p>
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;" data-perm-any="fleet.manage,admin.settings">
+            <div class="fl-page-actions" data-perm-any="fleet.manage,admin.settings">
               <button type="button" class="btn btn-primary" onclick="FleetLedger.openAddLookupModal('MaintenanceType', 'Maintenance & Repair Type')">
                 <span>+</span> Add Service / Repair Type
               </button>

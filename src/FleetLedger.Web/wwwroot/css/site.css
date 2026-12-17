@@ -432,7 +432,7 @@ body {
   justify-content: space-between;
   padding: 6px 12px;
   border-radius: var(--border-radius-sm);
-  color: #0F172A !important;
+  color: #CBD5E1;
   font-size: 0.86rem;
   font-weight: 550;
   line-height: 1.3;
@@ -4361,4 +4361,912 @@ body {
   color: var(--color-primary);
   border-bottom-color: var(--color-primary);
   font-weight: 650;
+}
+
+
+/* ============================================================================
+   FINSCOERP-INSPIRED EMERALD & SLATE DESIGN SYSTEM (Light Workspace + Dark Navy Sidebar)
+   ============================================================================ */
+
+[data-theme="light"] {
+  --color-primary: #059669;
+  --color-primary-hover: #047857;
+  --color-primary-soft: rgba(5, 150, 105, 0.08);
+  --bg-app: #F8FAFC;
+  --bg-body: #F8FAFC;
+  --bg-main: #F8FAFC;
+  --bg-card: #FFFFFF;
+  --bg-card-hover: #F8FAFC;
+  --bg-input: #FDFDFD;
+  --border-color: #E2E8F0;
+  --border-color-light: #CBD5E1;
+  --text-primary: #1E293B;
+  --text-main: #1E293B;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+  --shadow-card: none;
+  --header-height: 48px;
+}
+
+[data-theme="light"] body {
+  background-color: #F8FAFC;
+  background-image: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #1E293B;
+}
+
+/* Deep Navy Sidebar (Always dark like FinscoERP for high-contrast orientation) */
+[data-theme="light"] .sidebar {
+  --text-primary: #F8FAFC;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --border-color: rgba(148, 163, 184, 0.14);
+  --bg-card-hover: rgba(255, 255, 255, 0.07);
+  background: linear-gradient(180deg, #020617 0%, #0F172A 100%);
+  border-right: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: 2px 0 10px rgba(0, 0, 0, 0.15);
+  color: #E2E8F0;
+}
+
+[data-theme="light"] .sidebar .sidebar-header {
+  border-bottom-color: rgba(148, 163, 184, 0.14);
+}
+
+[data-theme="light"] .sidebar .brand-name,
+[data-theme="light"] .sidebar .sidebar-brand,
+[data-theme="light"] .sidebar .logo-text {
+  color: #FFFFFF;
+}
+
+[data-theme="light"] .sidebar .brand-tagline {
+  color: #94A3B8;
+}
+
+[data-theme="light"] .sidebar .nav-section-title,
+[data-theme="light"] .sidebar .nav-group-label,
+[data-theme="light"] .sidebar .sidebar-group-title,
+[data-theme="light"] .sidebar .nav-subgroup-label {
+  color: #94A3B8;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+[data-theme="light"] .sidebar .nav-item,
+[data-theme="light"] .sidebar .nav-parent,
+[data-theme="light"] .sidebar .nav-link,
+[data-theme="light"] .sidebar .sidebar-link {
+  color: #E2E8F0;
+  font-size: 13.5px;
+  font-weight: 500;
+  border-radius: 8px;
+}
+
+[data-theme="light"] .sidebar .nav-parent svg,
+[data-theme="light"] .sidebar .nav-item svg {
+  color: #94A3B8;
+  stroke: #94A3B8;
+}
+
+[data-theme="light"] .sidebar .nav-parent:hover,
+[data-theme="light"] .sidebar .nav-item:hover,
+[data-theme="light"] .sidebar .nav-link:hover,
+[data-theme="light"] .sidebar .sidebar-link:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+}
+
+[data-theme="light"] .sidebar .nav-parent:hover svg,
+[data-theme="light"] .sidebar .nav-item:hover svg {
+  color: #FFFFFF;
+  stroke: #FFFFFF;
+}
+
+[data-theme="light"] .sidebar .nav-group.open > .nav-parent {
+  color: #34D399;
+}
+
+[data-theme="light"] .sidebar .nav-group.open > .nav-parent svg {
+  color: #34D399;
+  stroke: #34D399;
+}
+
+[data-theme="light"] .sidebar .nav-children {
+  border-left-color: rgba(52, 211, 153, 0.35);
+}
+
+[data-theme="light"] .sidebar .nav-sub-item {
+  color: #CBD5E1 !important;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 7px;
+}
+
+[data-theme="light"] .sidebar .nav-sub-item:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #FFFFFF !important;
+}
+
+[data-theme="light"] .sidebar .nav-item.active,
+[data-theme="light"] .sidebar .nav-sub-item.active,
+[data-theme="light"] .sidebar .nav-link.active,
+[data-theme="light"] .sidebar .sidebar-link.active {
+  background: #059669 !important;
+  color: #FFFFFF !important;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.3);
+}
+
+[data-theme="light"] .sidebar .nav-item.active svg,
+[data-theme="light"] .sidebar .nav-link.active svg {
+  color: #FFFFFF;
+  stroke: #FFFFFF;
+}
+
+[data-theme="light"] .sidebar .sidebar-footer {
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  color: #CBD5E1;
+}
+
+[data-theme="light"] .sidebar .sidebar-footer .user-name {
+  color: #F8FAFC;
+}
+
+[data-theme="light"] .sidebar .sidebar-footer .user-role {
+  color: #94A3B8;
+}
+
+[data-theme="light"] .sidebar .sidebar-footer button,
+[data-theme="light"] .sidebar .sidebar-footer svg {
+  color: #CBD5E1;
+}
+
+/* Ultra-clean 48px White Topbar */
+[data-theme="light"] .app-header {
+  height: 48px;
+  min-height: 48px;
+  background: #FFFFFF;
+  border-bottom: 1px solid #E2E8F0;
+  box-shadow: none;
+  padding: 0 18px;
+}
+
+[data-theme="light"] .page-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: #1E293B;
+}
+
+/* Crisp Flat Cards & Clean Tables */
+[data-theme="light"] .card-section {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+[data-theme="light"] .data-table thead th {
+  background: #F8FAFC;
+  color: #64748B;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-bottom: 1px solid #E2E8F0;
+  padding: 9px 14px;
+}
+
+[data-theme="light"] .data-table tbody td {
+  font-size: 13px;
+  color: #1E293B;
+  border-bottom: 1px solid #E2E8F0;
+  padding: 9px 14px;
+}
+
+[data-theme="light"] .data-table tbody tr:hover {
+  background: rgba(5, 150, 105, 0.04);
+}
+
+[data-theme="light"] .btn {
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+[data-theme="light"] .btn-primary {
+  background: #059669;
+  border-color: #059669;
+  color: #FFFFFF;
+}
+
+[data-theme="light"] .btn-primary:hover {
+  background: #047857;
+  border-color: #047857;
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.28);
+}
+
+[data-theme="light"] .btn-secondary {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  color: #334155;
+}
+
+[data-theme="light"] .btn-secondary:hover {
+  background: #F8FAFC;
+  border-color: #CBD5E1;
+}
+
+[data-theme="light"] .tab-btn.active {
+  color: #059669;
+  border-bottom: 2px solid #059669;
+}
+
+/* Tier 1: Personalized Greeting Hero Banner */
+.fl-hero {
+  background:
+    radial-gradient(900px 260px at 100% 0%, rgba(5, 150, 105, 0.30), transparent 60%),
+    linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
+  border-radius: 14px;
+  border-bottom: 3px solid #059669;
+  padding: 20px 24px;
+  margin-bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  color: #FFFFFF;
+}
+
+.fl-hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 240px;
+}
+
+.fl-hero-date {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: #94A3B8;
+}
+
+.fl-hero-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fl-hero-greeting {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  color: #FFFFFF;
+  letter-spacing: -0.015em;
+}
+
+.fl-hero-role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(5, 150, 105, 0.24);
+  color: #A7F3D0;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.fl-hero-eat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.08);
+  color: #CBD5E1;
+}
+
+.fl-hero-summary {
+  margin: 2px 0 0 0;
+  font-size: 13px;
+  color: #CBD5E1;
+}
+
+.fl-hero-search {
+  display: flex;
+  align-items: stretch;
+  background: #FFFFFF;
+  border-radius: 8px;
+  overflow: hidden;
+  min-width: 280px;
+  max-width: 360px;
+  flex: 1 1 280px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+.fl-hero-search-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  padding: 8px 12px;
+  height: 38px;
+  font-size: 13px;
+  color: #1E293B;
+  background: #FFFFFF;
+}
+
+.fl-hero-search-input::placeholder {
+  color: #94A3B8;
+}
+
+.fl-hero-search-btn {
+  border: none;
+  background: #059669;
+  color: #FFFFFF;
+  font-weight: 600;
+  font-size: 12.5px;
+  padding: 0 16px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.fl-hero-search-btn:hover {
+  background: #047857;
+}
+
+/* Tier 2: 4-Column Color-Coded KPI Strip */
+.fl-kpi-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.fl-kpi-tile {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-top: 3px solid #CBD5E1;
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.fl-kpi-tile.is-clickable {
+  cursor: pointer;
+}
+
+.fl-kpi-tile.is-clickable:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+}
+
+.fl-tile-emerald { border-top-color: #059669; }
+.fl-tile-blue    { border-top-color: #2563EB; }
+.fl-tile-danger  { border-top-color: #DC2626; }
+.fl-tile-green   { border-top-color: #16A34A; }
+
+.fl-kpi-tile-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.fl-kpi-tile-val {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fl-kpi-tile-val.is-danger {
+  color: #DC2626;
+}
+
+.fl-kpi-tile-links {
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fl-kpi-tile-links a {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.fl-kpi-tile-links a:hover {
+  color: #059669;
+  text-decoration: underline;
+}
+
+.fl-kpi-tile-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+/* Tier 3: 2-Column Asymmetric Main Grid */
+.fl-dash-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 14px;
+  align-items: start;
+}
+
+.fl-dash-main,
+.fl-dash-side {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fl-side-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.fl-side-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.fl-side-card-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.fl-side-card-link {
+  font-size: 12px;
+  font-weight: 600;
+  color: #059669;
+  text-decoration: none;
+}
+
+.fl-side-card-link:hover {
+  color: #047857;
+  text-decoration: underline;
+}
+
+/* Quick Shortcuts 2-Col Tile Grid */
+.fl-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+}
+
+.fl-shortcut-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.fl-shortcut-tile svg {
+  color: #059669;
+  stroke: #059669;
+}
+
+.fl-shortcut-tile:hover {
+  background: rgba(5, 150, 105, 0.06);
+  border-color: rgba(5, 150, 105, 0.4);
+  transform: translateY(-1px);
+}
+
+/* Separate Balances Key-Value Table */
+.fl-kv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.fl-kv-table td {
+  padding: 9px 16px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.fl-kv-table tr:last-child td {
+  border-bottom: none;
+}
+
+.fl-kv-table tr:hover td {
+  background: rgba(5, 150, 105, 0.04);
+}
+
+.fl-kv-table td.num {
+  text-align: right;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.fl-gl-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--text-muted);
+  margin-left: 4px;
+}
+
+@media (max-width: 1180px) {
+  .fl-dash-grid {
+    grid-template-columns: 1fr;
+  }
+  .fl-shortcuts-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 992px) {
+  .fl-kpi-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .fl-kpi-tiles {
+    grid-template-columns: 1fr;
+  }
+  .fl-shortcuts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fl-hero {
+    padding: 16px;
+  }
+  .fl-hero-search {
+    min-width: 100%;
+  }
+}
+
+/* ============================================================================
+   FinscoERP-Inspired Beginner-Friendly Inner Page Workflows & Guidance
+   ============================================================================ */
+
+/* Page Intro Header (Breadcrumb + Title + Plain-English Subtitle + Right CTAs) */
+.fl-page-intro {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.fl-page-crumb {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+
+.fl-page-title {
+  margin: 0;
+  font-size: 1.32rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fl-page-subtitle {
+  margin: 3px 0 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  max-width: 780px;
+}
+
+.fl-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Inline Beginner Workflow / "How This Works" Callout */
+.fl-guide-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 15px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: #1E293B;
+  background: #F0F9FF;
+  border: 1px solid #BAE6FD;
+  border-left: 3.5px solid #0284C7;
+}
+
+.fl-guide-callout--emerald {
+  background: #ECFDF5;
+  border-color: #A7F3D0;
+  border-left-color: #059669;
+}
+
+.fl-guide-callout--amber {
+  background: #FFFBEB;
+  border-color: #FDE68A;
+  border-left-color: #D97706;
+}
+
+[data-theme="dark"] .fl-guide-callout {
+  background: rgba(2, 132, 199, 0.12);
+  border-color: rgba(56, 189, 248, 0.25);
+  border-left-color: #38BDF8;
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .fl-guide-callout--emerald {
+  background: rgba(5, 150, 105, 0.12);
+  border-color: rgba(16, 185, 129, 0.28);
+  border-left-color: #10B981;
+}
+
+[data-theme="dark"] .fl-guide-callout--amber {
+  background: rgba(217, 119, 6, 0.12);
+  border-color: rgba(245, 158, 11, 0.28);
+  border-left-color: #F59E0B;
+}
+
+.fl-guide-icon {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  background: #0284C7;
+  color: #FFFFFF;
+  margin-top: 1px;
+}
+
+.fl-guide-callout--emerald .fl-guide-icon {
+  background: #059669;
+}
+
+.fl-guide-callout--amber .fl-guide-icon {
+  background: #D97706;
+}
+
+.fl-guide-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.fl-guide-body strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+/* Numbered Step-by-Step Workflow Strip (FinscoERP 1 -> 2 -> 3 style) */
+.fl-step-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 15px;
+  margin-bottom: 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.fl-step-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.fl-step-num {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #059669;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.fl-step-num--navy {
+  background: #0F172A;
+}
+
+.fl-step-arrow {
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.fl-step-item strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Dark Navy Card Header (FinscoERP Structured Section Header) */
+.fl-navy-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 18px;
+  background: #0F172A;
+  color: #F8FAFC;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.fl-navy-card-header .card-title,
+.fl-navy-card-header h2,
+.fl-navy-card-header h3 {
+  color: #FFFFFF !important;
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+
+.fl-navy-card-sub {
+  font-size: 0.78rem;
+  color: #94A3B8;
+  margin-top: 2px;
+}
+
+/* FinscoERP-Style "What you'll see:" Report Directory Grid */
+.fl-report-dir {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.fl-report-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.fl-report-card:hover {
+  border-color: #059669;
+  transform: translateY(-1px);
+}
+
+.fl-report-card-head {
+  background: #0F172A;
+  color: #FFFFFF;
+  padding: 11px 15px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fl-report-card-head span.fl-rc-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  color: #6EE7B7;
+}
+
+.fl-report-card-body {
+  padding: 14px 15px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.fl-report-card-body p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.fl-report-preview-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+
+.fl-report-card-body ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--text-secondary);
+}
+
+.fl-report-card-foot {
+  padding: 0 15px 14px;
+}
+
+.fl-report-card-foot .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+/* Inline Filter Explainer Strip */
+.fl-filter-explainer {
+  padding: 8px 16px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  background: rgba(15, 23, 42, 0.02);
+  border-bottom: 1px solid var(--border-color);
+  line-height: 1.45;
+}
+
+[data-theme="dark"] .fl-filter-explainer {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+@media (max-width: 768px) {
+  .fl-step-strip {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .fl-step-arrow {
+    display: none;
+  }
 }

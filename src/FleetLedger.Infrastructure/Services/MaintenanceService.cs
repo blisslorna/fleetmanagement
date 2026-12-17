@@ -1117,6 +1117,7 @@ public class MaintenanceService(
 
         var records = await _dbContext.MaintenanceRecords
             .Include(m => m.Vehicle)
+            .Where(m => m.Vehicle.Status != VehicleStatus.Sold && m.Vehicle.Status != VehicleStatus.Decommissioned)
             .Where(m => m.Status == MaintenanceStatus.Completed || m.Status == MaintenanceStatus.Scheduled || m.Status == MaintenanceStatus.InProgress)
             .Where(m => m.NextServiceDate != null || m.NextServiceMileage != null)
             .ToListAsync();

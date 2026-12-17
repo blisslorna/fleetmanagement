@@ -440,7 +440,7 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
             bool hasFullDayDowntime = vehDowntime != null && !vehDowntime.IsPartialDay;
 
             bool isInactive = v.Status == VehicleStatus.Inactive;
-            bool isGrounded = !isInactive && (v.Status == VehicleStatus.UnderMaintenance || v.Status == VehicleStatus.Suspended || hasFullDayDowntime);
+            bool isGrounded = !isInactive && (v.Status == VehicleStatus.UnderMaintenance || v.Status == VehicleStatus.Impounded || v.Status == VehicleStatus.Suspended || hasFullDayDowntime);
 
             var assign = activeAssignments
                 .Where(a => a.VehicleId == v.Id)
@@ -531,8 +531,9 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
                 ? "Holiday Decision Pending"
                 : vehDowntime?.Reason
                   ?? shifts.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.OccurrenceReason))?.OccurrenceReason
-                  ?? (v.Status == VehicleStatus.UnderMaintenance ? "Under Maintenance"
-                      : v.Status == VehicleStatus.Suspended ? "Suspended / Impounded"
+                  ?? (v.Status == VehicleStatus.UnderMaintenance ? "Grounded · Under Maintenance"
+                      : v.Status == VehicleStatus.Impounded ? "Grounded · Impounded"
+                      : v.Status == VehicleStatus.Suspended ? "Grounded · Suspended"
                       : isInactive ? "Vehicle Inactive"
                       : null);
 
@@ -595,6 +596,22 @@ public class DashboardService(FleetLedgerDbContext dbContext) : IDashboardServic
                 DriverLoan1130Kes: vDriverLoan,
                 GroundedDays: groundedDays
             ));
+        }
+
+        // Preserve MTD collections & direct vehicle expenses for vehicles sold/decommissioned mid-month so MTD P&L stays accurate
+        if (includeFinancials)
+        {
+            var activeFleetIds = allVehicles.Select(v => v.Id).ToHashSet();
+            var disposedMtdRemittances = mtdRemittances.Where(r => !activeFleetIds.Contains(r.VehicleId));
+            foreach (var r in disposedMtdRemittances)
+            {
+                if (r.Status != DailyRemittanceStatus.Exempted && !r.IsHolidayDecisionPending && r.Status != DailyRemittanceStatus.PendingHolidayDecision)
+                    mtdTargetTotalKes += r.GetEffectiveTarget();
+                mtdCollectedTotalKes += r.ActualRemittedAmount > 0m ? r.ActualRemittedAmount : r.GetAuthoritativeAllocatedAmount();
+            }
+            mtdDirectExpensesTotalKes += directVehicleExpenses
+                .Where(e => e.VehicleId.HasValue && !activeFleetIds.Contains(e.VehicleId.Value))
+                .Sum(e => e.Amount);
         }
 
         int assignedActiveDriversCount = assignedActiveDriverIdsToday.Count;

@@ -2,7 +2,7 @@
   Layout = null;
 }
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 
 <head>
   <meta charset="UTF-8">
@@ -27,10 +27,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="/css/site.css?v=1.0.57">
+  <link rel="stylesheet" href="/css/site.css?v=1.0.59">
   <script>
     (function () {
-      const saved = localStorage.getItem('fl_theme') || 'dark';
+      const saved = localStorage.getItem('fl_theme') || 'light';
       document.documentElement.setAttribute('data-theme', saved);
     })();
   </script>
@@ -211,7 +211,7 @@
   @await Html.PartialAsync("Partials/_ModalsPartial")
 
   <!-- Scripts -->
-  <script src="/js/app.js?v=1.0.211"></script>
+  <script src="/js/app.js?v=1.0.214"></script>
   <script src="/js/modules/admin.js?v=1.0.2"></script>
   <script src="/js/modules/accounting.js?v=1.0.1"></script>
   <script src="/js/pwa.js?v=1.0.21"></script>

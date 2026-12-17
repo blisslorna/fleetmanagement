@@ -35,6 +35,14 @@ public class Vehicle : BaseEntity
     public string? PolicyNumber { get; set; }
     public string? Notes { get; set; }
 
+    // Disposal / Sale Metadata
+    public DateTime? DisposedAtUtc { get; set; }
+    public DateOnly? SaleDate { get; set; }
+    public decimal? SalePriceKes { get; set; }
+    public string? BuyerName { get; set; }
+    public string? DisposalReference { get; set; }
+    public string? DisposedByUserId { get; set; }
+
     public ICollection<DriverVehicleAssignment> Assignments { get; set; } = [];
     public ICollection<Payment> Payments { get; set; } = [];
     public ICollection<DailyRemittance> DailyRemittances { get; set; } = [];

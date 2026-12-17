@@ -43,7 +43,8 @@ public record VehicleListDto(
     decimal TodayOutstanding,
     decimal TodaySurplus,
     VehicleStatus Status,
-    VehicleDocumentComplianceSummaryDto? DocumentCompliance = null
+    VehicleDocumentComplianceSummaryDto? DocumentCompliance = null,
+    DateOnly? SaleDate = null
 );
 
 public record VehicleDetailDto(
@@ -71,7 +72,13 @@ public record VehicleDetailDto(
     DailyVehicleFinancialSummaryDto TodayFinancials,
     decimal MonthToDateIncome,
     decimal MonthToDateExpenses,
-    decimal MonthToDateNetProfit
+    decimal MonthToDateNetProfit,
+    DateOnly? SaleDate = null,
+    decimal? SalePriceKes = null,
+    string? BuyerName = null,
+    string? DisposalReference = null,
+    DateTime? DisposedAtUtc = null,
+    string? DisposedByUserId = null
 );
 
 public record CreateVehicleDto(
@@ -119,7 +126,11 @@ public record VehicleStatusChangeDto(
     VehicleStatus NewStatus,
     DateTime EffectiveDate,
     string? Reason,
-    string? ChangedBy = null
+    string? ChangedBy = null,
+    bool UnassignDriver = false,
+    int? LinkedDowntimeId = null,
+    bool AllowOwnerOverride = false,
+    bool IsOwnerCaller = false
 );
 
 public record VehicleRemittanceSummaryDto(
@@ -183,5 +194,52 @@ public record VehicleComprehensiveDetailDto(
     IReadOnlyList<VehicleDocumentDto> Documents,
     IReadOnlyList<AuditLogDto> Activities,
     IReadOnlyList<VehiclePaymentItemDto>? Payments = null
+);
+
+public record VehicleDisposalImpactDto(
+    int VehicleId,
+    string RegistrationNumber,
+    VehicleStatus CurrentStatus,
+    DateOnly ProposedSaleDateEat,
+    int? ActiveDriverId,
+    string? ActiveDriverName,
+    decimal OpenRemittanceArrearsKes,
+    int OpenArrearsCount,
+    decimal ActiveDriverLoan1130Kes,
+    decimal HeldPrepayments2120Kes,
+    int FutureScheduledMaintenanceCount,
+    int FutureScheduledDowntimeCount,
+    int FutureDailyTargetsCount,
+    IReadOnlyList<VehicleTransferTargetDto> EligibleTransferVehicles
+);
+
+public record VehicleTransferTargetDto(int Id, string RegistrationNumber, string? DriverName);
+
+public record DisposeVehicleRequestDto(
+    DateOnly SaleDate,
+    decimal? SalePriceKes = null,
+    string? BuyerName = null,
+    string? DisposalReference = null,
+    string? Notes = null,
+    Prepayment2120HandlingMode Prepayment2120Handling = Prepayment2120HandlingMode.None,
+    int? TargetVehicleId = null,
+    string RefundMethod = "Cash",
+    VehicleStatus TargetStatus = VehicleStatus.Sold
+);
+
+public record DisposeVehicleResultDto(
+    int VehicleId,
+    string RegistrationNumber,
+    DateOnly SaleDate,
+    decimal? SalePriceKes,
+    string? BuyerName,
+    int UnassignedAssignmentsCount,
+    decimal OpenArrearsCarriedForwardKes,
+    decimal ActiveDriverLoan1130PreservedKes,
+    decimal Prepayment2120HandledKes,
+    string Prepayment2120Action,
+    int CancelledMaintenanceCount,
+    int CancelledDowntimeCount,
+    int VoidedFutureRemittancesCount
 );
 

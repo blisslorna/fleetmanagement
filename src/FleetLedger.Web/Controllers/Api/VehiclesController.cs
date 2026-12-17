@@ -18,10 +18,14 @@ namespace FleetLedger.Web.Controllers.Api;
 [Authorize]
 [RequirePermission("fleet.view", "fleet.manage")]
 [Route("api/[controller]")]
-public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbContext dbContext) : ControllerBase
+public class VehiclesController(
+    IVehicleService vehicleService,
+    FleetLedgerDbContext dbContext,
+    IFleetPushService? pushService = null) : ControllerBase
 {
     private readonly IVehicleService _vehicleService = vehicleService;
     private readonly FleetLedgerDbContext _dbContext = dbContext;
+    private readonly IFleetPushService? _pushService = pushService;
 
     [HttpGet("compliance-alerts")]
     public async Task<IActionResult> GetComplianceAlerts([FromQuery] int withinDays = 30)
@@ -115,9 +119,68 @@ public class VehiclesController(IVehicleService vehicleService, FleetLedgerDbCon
     public async Task<IActionResult> ChangeStatus(int id, [FromBody] VehicleStatusChangeDto dto)
     {
         if (id != dto.VehicleId) return BadRequest(new { message = "Vehicle ID mismatch." });
-        var result = await _vehicleService.ChangeVehicleStatusAsync(dto);
-        if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
+
+        bool isOwner = User?.IsInRole("Owner") == true;
+        if (dto.NewStatus is VehicleStatus.Sold or VehicleStatus.Decommissioned && !isOwner)
+        {
+            return StatusCode(403, new { success = false, message = "Only the Owner can mark a vehicle as Sold or Decommissioned." });
+        }
+
+        string actor = User?.Identity?.Name ?? dto.ChangedBy ?? "Owner";
+        var effectiveDto = dto with { ChangedBy = actor, IsOwnerCaller = isOwner };
+
+        var result = await _vehicleService.ChangeVehicleStatusAsync(effectiveDto);
+        if (!result.IsSuccess)
+        {
+            if (result.ErrorMessage?.Contains("closed accounting period", StringComparison.OrdinalIgnoreCase) == true)
+                return Conflict(new { success = false, message = result.ErrorMessage });
+            return BadRequest(new { success = false, message = result.ErrorMessage });
+        }
+
+        if (_pushService != null)
+        {
+            await _pushService.PushDashboardUpdateAsync();
+            await _pushService.PushRemittanceUpdateAsync();
+            await _pushService.PushMaintenanceUpdateAsync();
+        }
+
         return Ok(new { success = true });
+    }
+
+    [HttpGet("{id:int}/disposal-impact")]
+    [Authorize(Roles = "Owner")]
+    public async Task<IActionResult> GetDisposalImpact(int id, [FromQuery] DateOnly? saleDate = null)
+    {
+        var result = await _vehicleService.GetVehicleDisposalImpactAsync(id, saleDate);
+        if (!result.IsSuccess) return NotFound(new { message = result.ErrorMessage });
+        return Ok(result.Value);
+    }
+
+    [HttpPost("{id:int}/dispose")]
+    [Authorize(Roles = "Owner")]
+    public async Task<IActionResult> DisposeVehicle(int id, [FromBody] DisposeVehicleRequestDto dto)
+    {
+        string actorUserId = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? User?.Identity?.Name
+            ?? "Owner";
+        string actorUserName = User?.Identity?.Name ?? "Owner";
+
+        var result = await _vehicleService.DisposeVehicleAsync(id, dto, actorUserId, actorUserName);
+        if (!result.IsSuccess)
+        {
+            if (result.ErrorMessage?.Contains("closed accounting period", StringComparison.OrdinalIgnoreCase) == true)
+                return Conflict(new { message = result.ErrorMessage });
+            return BadRequest(new { message = result.ErrorMessage });
+        }
+
+        if (_pushService != null)
+        {
+            await _pushService.PushDashboardUpdateAsync();
+            await _pushService.PushRemittanceUpdateAsync();
+            await _pushService.PushMaintenanceUpdateAsync();
+        }
+
+        return Ok(result.Value);
     }
 
     [HttpDelete("{id}")]

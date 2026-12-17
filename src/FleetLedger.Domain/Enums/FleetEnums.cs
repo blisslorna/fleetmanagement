@@ -7,7 +7,16 @@ public enum VehicleStatus
     UnderMaintenance = 3,
     Sold = 4,
     Suspended = 5,
-    Decommissioned = 6
+    Decommissioned = 6,
+    Impounded = 7
+}
+
+public enum Prepayment2120HandlingMode
+{
+    None = 0,
+    ApplyToArrears = 1,
+    TransferToNewVehicle = 2,
+    RefundToDriver = 3
 }
 
 public enum DriverStatus

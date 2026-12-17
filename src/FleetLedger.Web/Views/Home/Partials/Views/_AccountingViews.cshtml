@@ -1,15 +1,24 @@
 
         <!-- Vehicle Prepayment Ledger (Phase 1C) -->
         <section id="view-prepayments" class="view-panel" style="display:none;">
-          <div class="section-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2>Vehicle Prepayments (Advance Payments)</h2>
-              <p class="subtitle">Track extra money drivers paid ahead of schedule, see what is still held in reserve, and release matured amounts into revenue.</p>
+              <div class="fl-page-crumb">Home / Accounting / Prepayments (GL 2120)</div>
+              <h2 class="fl-page-title">Vehicle Prepayments (Advance Payments)</h2>
+              <p class="fl-page-subtitle">Track surplus payments held ahead of schedule (GL 2120) and release matured days into earned revenue (GL 4010).</p>
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <div class="fl-page-actions">
               <button type="button" class="btn btn-secondary" onclick="FleetLedger.loadPrepaymentsLedger()">Refresh</button>
               <button type="button" class="btn btn-primary" onclick="FleetLedger.matureEligiblePrepayments()" title="Convert advance payments for dates that have arrived into earned revenue">Release Matured Prepayments</button>
             </div>
+          </div>
+
+          <div class="fl-step-strip">
+            <div class="fl-step-item"><span class="fl-step-num">1</span> <span><strong>Surplus Received</strong> held in Reserve (GL 2120)</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">2</span> <span><strong>Scheduled</strong> for next active driving day (paused if off-road)</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">3</span> <span><strong>Matured</strong> into Earned Revenue (GL 4010) when day arrives</span></div>
           </div>
 
           <div class="kpi-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:14px; margin-bottom:18px;">
@@ -133,15 +142,30 @@
 
         <!-- Phase 3: Subledger Management Pages (Clean Vehicles/Expenses Card Layout + Modals) -->
         <section id="view-accounting-savings" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Driver Savings (GL 2130)</div>
+              <h2 class="fl-page-title">Driver Savings</h2>
+              <p class="fl-page-subtitle">Manage refundable driver savings contributions and withdrawals held in trust (GL 2130).</p>
+            </div>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-savings')">+ Record Savings</button>
+            </div>
+          </div>
+          <div class="fl-guide-callout">
+            <span class="fl-guide-icon">i</span>
+            <div class="fl-guide-body">
+              <strong>Liability, not revenue:</strong> Driver savings are held on behalf of drivers in <strong>GL 2130</strong> and never inflate company revenue. Switch between <strong>Balances</strong> (per driver) and <strong>History</strong> (every deposit/withdrawal).
+            </div>
+          </div>
           <div id="sav-kpis" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:16px;"></div>
           <div class="card-section">
             <div class="card-header">
-              <h2 class="card-title">Driver Savings</h2>
+              <h2 class="card-title">Savings Register</h2>
               <div class="card-actions">
                 <select id="sav-filter-driver" class="form-control" style="width:180px;" onchange="FleetLedger.loadAccountingPage('accounting-savings')"><option value="">All Drivers</option></select>
                 <button type="button" id="sav-tab-btn-balances" class="btn btn-secondary" onclick="FleetLedger.switchSavingsTab('balances')">Balances</button>
                 <button type="button" id="sav-tab-btn-tx" class="btn btn-secondary" onclick="FleetLedger.switchSavingsTab('tx')">History</button>
-                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-savings')">+ Record Savings</button>
               </div>
             </div>
             <div id="sav-tab-balances" class="table-responsive">
@@ -160,14 +184,29 @@
         </section>
 
         <section id="view-accounting-dloans" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Driver Loans (GL 1130)</div>
+              <h2 class="fl-page-title">Driver Loans</h2>
+              <p class="fl-page-subtitle">Issue cash advances/loans to drivers and track principal repayments separately from daily remittances.</p>
+            </div>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-dloan-repay')">+ Record Repayment</button>
+              <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-dloan-disburse')">+ Issue Loan</button>
+            </div>
+          </div>
+          <div class="fl-guide-callout fl-guide-callout--amber">
+            <span class="fl-guide-icon">!</span>
+            <div class="fl-guide-body">
+              <strong>Strict separation rule:</strong> Driver Loans (<strong>GL 1130</strong>) are never mixed with unpaid daily remittance shortfalls. Even if a driver's vehicle is sold or reassigned, their loan remains collectible here.
+            </div>
+          </div>
           <div id="dloan-kpis" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:16px;"></div>
           <div class="card-section">
             <div class="card-header">
-              <h2 class="card-title">Driver Loans</h2>
+              <h2 class="card-title">Driver Loan Ledger</h2>
               <div class="card-actions">
                 <select id="dloan-filter-driver" class="form-control" style="width:180px;" onchange="FleetLedger.loadAccountingPage('accounting-dloans')"><option value="">All Drivers</option></select>
-                <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-dloan-repay')">+ Record Repayment</button>
-                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-dloan-disburse')">+ Issue Loan</button>
               </div>
             </div>
             <div class="table-responsive">
@@ -180,14 +219,27 @@
         </section>
 
         <section id="view-accounting-bloans" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Business &amp; Vehicle Loans (GL 2210)</div>
+              <h2 class="fl-page-title">Business &amp; Vehicle Loans</h2>
+              <p class="fl-page-subtitle">Track bank/SACCO asset financing loans and split every installment cleanly between principal (GL 2210) and interest (GL 5310).</p>
+            </div>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-bloan-repay')">+ Record Repayment</button>
+              <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-bloan-create')">+ New Business Loan</button>
+            </div>
+          </div>
+          <div class="fl-guide-callout">
+            <span class="fl-guide-icon">i</span>
+            <div class="fl-guide-body">
+              <strong>How repayments post:</strong> Principal payments reduce your Loan Liability (<strong>GL 2210</strong>) on the Balance Sheet, while the interest portion posts to Loan Interest Expense (<strong>GL 5310</strong>) on your Income Statement.
+            </div>
+          </div>
           <div id="bloan-kpis" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:16px;"></div>
           <div class="card-section">
             <div class="card-header">
-              <h2 class="card-title">Business &amp; Vehicle Loans</h2>
-              <div class="card-actions">
-                <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-bloan-repay')">+ Record Repayment</button>
-                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-bloan-create')">+ New Business Loan</button>
-              </div>
+              <h2 class="card-title">Active &amp; Settled Financing</h2>
             </div>
             <div class="table-responsive">
               <table class="data-table mobile-cards">
@@ -199,15 +251,31 @@
         </section>
 
         <section id="view-accounting-assets" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Fixed Assets &amp; ROI</div>
+              <h2 class="fl-page-title">Fixed Assets &amp; Vehicle ROI</h2>
+              <p class="fl-page-subtitle">Record vehicle purchase costs, run monthly straight-line depreciation, and track payback progress per vehicle.</p>
+            </div>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-asset-acquire')">+ Add Asset</button>
+            </div>
+          </div>
+          <div class="fl-step-strip">
+            <div class="fl-step-item"><span class="fl-step-num">1</span> <span><strong>Add Fixed Asset</strong> (link to vehicle &amp; purchase price)</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">2</span> <span><strong>Run Monthly Depreciation</strong> before closing each month</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">3</span> <span><strong>Monitor ROI &amp; Payback %</strong> in the scorecard below</span></div>
+          </div>
           <div id="asset-kpis" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:16px;"></div>
           <div class="card-section">
             <div class="card-header">
-              <h2 class="card-title">Fixed Assets</h2>
+              <h2 class="card-title">Fixed Asset Register</h2>
               <div class="card-actions" style="flex-wrap:wrap;">
                 <input type="month" id="acct-depr-period" class="form-control" style="width:150px;">
                 <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.runMonthlyDepreciation()">Run Monthly Depreciation</button>
                 <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-asset-depr')">+ Record Depreciation</button>
-                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-subledger-asset-acquire')">+ Add Asset</button>
               </div>
             </div>
             <div class="table-responsive">
@@ -234,12 +302,25 @@
 
         <!-- Phase 2 & 3: General Ledger & Official Financial Statement Templates -->
         <section id="view-accounting-coa" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Chart of Accounts</div>
+              <h2 class="fl-page-title">Chart of Accounts</h2>
+              <p class="fl-page-subtitle">Your complete accounting hierarchy: Assets (1xxx) &rarr; Liabilities (2xxx) &rarr; Equity (3xxx) &rarr; Revenue (4xxx) &rarr; Expenses (5xxx).</p>
+            </div>
+            <div class="fl-page-actions">
+              <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-coa')">Refresh</button>
+            </div>
+          </div>
+          <div class="fl-guide-callout">
+            <span class="fl-guide-icon">i</span>
+            <div class="fl-guide-body">
+              <strong>How to read account codes:</strong> <strong>1xxx</strong> = Cash, Bank, M-Pesa, Driver Loans &amp; Vehicles; <strong>2xxx</strong> = Prepayments, Driver Savings &amp; Business Loans; <strong>3xxx</strong> = Owner Equity; <strong>4xxx</strong> = Remittance Revenue; <strong>5xxx</strong> = Fuel, Repairs (5020) &amp; Overhead.
+            </div>
+          </div>
           <div class="card-section">
             <div class="card-header">
-              <h2 class="card-title">Chart of Accounts</h2>
-              <div class="card-actions">
-                <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-coa')">Refresh</button>
-              </div>
+              <h2 class="card-title">Active General Ledger Accounts</h2>
             </div>
             <div class="table-responsive">
               <table class="data-table mobile-cards stmt-table">
@@ -251,9 +332,26 @@
         </section>
 
         <section id="view-accounting-journals" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Journal Entries</div>
+              <h2 class="fl-page-title">Journal Entries</h2>
+              <p class="fl-page-subtitle">Audit every automatic double-entry posting or record manual adjustments &amp; owner equity injections.</p>
+            </div>
+            <div class="fl-page-actions">
+              <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-owner-equity')">+ Owner Equity</button>
+              <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-manual-journal')">+ New Journal</button>
+            </div>
+          </div>
+          <div class="fl-guide-callout">
+            <span class="fl-guide-icon">i</span>
+            <div class="fl-guide-body">
+              <strong>Automatic vs. Manual Journals:</strong> Remittances, expenses, loans, and maintenance post here automatically. Only create a <strong>Manual Journal</strong> for accounting adjustments (Total Debits must equal Total Credits to the cent).
+            </div>
+          </div>
           <div class="card-section">
             <div class="card-header">
-              <h2 class="card-title">Journal Entries</h2>
+              <h2 class="card-title">Posted &amp; Reversed Journals</h2>
               <div class="card-actions" style="flex-wrap:wrap;">
                 <input type="date" id="acct-jrn-from" class="form-control" style="width:140px;" title="From Date">
                 <input type="date" id="acct-jrn-to" class="form-control" style="width:140px;" title="To Date">
@@ -263,8 +361,6 @@
                 <input type="text" id="acct-jrn-ref" class="form-control" style="width:130px;" placeholder="Ref / Desc">
                 <button class="btn btn-secondary" onclick="FleetLedger.loadAccountingPage('accounting-journals', 1)">Filter</button>
                 <button class="btn btn-secondary" onclick="FleetLedger.resetJournalFilters()">Reset</button>
-                <button type="button" class="btn btn-secondary acct-editor-only" onclick="FleetLedger.openModal('modal-owner-equity')">+ Owner Equity</button>
-                <button type="button" class="btn btn-primary acct-editor-only" onclick="FleetLedger.openModal('modal-manual-journal')">+ New Journal</button>
               </div>
             </div>
             <div class="table-responsive">
@@ -278,6 +374,13 @@
         </section>
 
         <section id="view-accounting-gl" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / General Ledger</div>
+              <h2 class="fl-page-title">General Ledger Account</h2>
+              <p class="fl-page-subtitle">Pick any account and date range below to trace every debit, credit, and running balance.</p>
+            </div>
+          </div>
           <div class="card-section">
             <div class="card-header">
               <h2 class="card-title">General Ledger Account</h2>
@@ -306,6 +409,13 @@
         </section>
 
         <section id="view-accounting-tb" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Trial Balance</div>
+              <h2 class="fl-page-title">Trial Balance</h2>
+              <p class="fl-page-subtitle">Confirm that every posted debit equals every posted credit across all accounts as of any date.</p>
+            </div>
+          </div>
           <div class="card-section">
             <div class="card-header">
               <h2 class="card-title">Trial Balance <span id="acct-tb-badge" style="font-size:0.85rem; margin-left:6px;"></span></h2>
@@ -332,6 +442,13 @@
         </section>
 
         <section id="view-accounting-pl" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Income Statement (P&amp;L)</div>
+              <h2 class="fl-page-title">Income Statement</h2>
+              <p class="fl-page-subtitle">Company-wide profitability: earned remittance revenue minus direct vehicle expenses, general overhead, depreciation, and loan interest.</p>
+            </div>
+          </div>
           <div class="card-section">
             <div class="card-header">
               <h2 class="card-title">Income Statement</h2>
@@ -359,6 +476,13 @@
         </section>
 
         <section id="view-accounting-bs" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Balance Sheet</div>
+              <h2 class="fl-page-title">Balance Sheet</h2>
+              <p class="fl-page-subtitle">Financial position snapshot showing what the business owns (Assets), owes (Liabilities), and retains (Equity).</p>
+            </div>
+          </div>
           <div class="card-section">
             <div class="card-header">
               <h2 class="card-title">Balance Sheet <span id="acct-bs-eq-badge" style="font-size:0.85rem; margin-left:6px;"></span></h2>
@@ -386,6 +510,13 @@
         </section>
 
         <section id="view-accounting-cf" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Cash Flow Statement</div>
+              <h2 class="fl-page-title">Cash Flow Statement</h2>
+              <p class="fl-page-subtitle">See real cash moving in and out across Operating, Investing (vehicle purchases), and Financing (loans &amp; equity) activities.</p>
+            </div>
+          </div>
           <div class="card-section">
             <div class="card-header">
               <h2 class="card-title">Cash Flow Statement</h2>
@@ -414,14 +545,25 @@
         </section>
 
         <section id="view-accounting-recon" class="view-panel" style="display:none;">
-          <div class="section-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-            <div><h2>Subledger-to-GL Reconciliation (12 Areas)</h2><p class="subtitle">Read-only comparison of operational subledgers against GL accounts; blocks period close on discrepancies.</p></div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Subledger Reconciliation</div>
+              <h2 class="fl-page-title">Subledger-to-GL Reconciliation (12 Areas)</h2>
+              <p class="fl-page-subtitle">Verify that operational records (prepayments, savings, loans, assets, remittances) match the General Ledger to the cent.</p>
+            </div>
+            <div class="fl-page-actions">
               <input type="date" id="acct-recon-date" class="form-control" style="width:auto;">
               <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-recon')">Refresh</button>
               <button class="btn btn-secondary" onclick="FleetLedger.previewHistoricalInit()">Preview Unposted History</button>
               <button class="btn btn-secondary acct-editor-only" onclick="FleetLedger.runHistoricalInit()">Initialize Historical GL</button>
             </div>
+          </div>
+          <div class="fl-step-strip">
+            <div class="fl-step-item"><span class="fl-step-num">1</span> <span><strong>Pick As-Of Date</strong> (defaults to today)</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">2</span> <span><strong>Check All 12 Rows</strong> show KES 0.00 difference</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">3</span> <span><strong>Proceed to Month-End Close</strong> once all 12 pass</span></div>
           </div>
           <div id="acct-hist-preview-panel" class="card-section" style="display:none; margin-bottom:16px;"></div>
           <div class="card-section">
@@ -435,12 +577,23 @@
         </section>
 
         <section id="view-accounting-periods" class="view-panel" style="display:none;">
-          <div class="section-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-            <div><h2>Accounting Periods &amp; Month-End Close</h2><p class="subtitle">Open and closed period controls; closing requires balanced Trial Balance and all 12 reconciliations passing.</p></div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Accounting / Periods &amp; Month-End Close</div>
+              <h2 class="fl-page-title">Accounting Periods &amp; Month-End Close</h2>
+              <p class="fl-page-subtitle">Lock finished months to prevent accidental backdated edits to remittances, expenses, or journals.</p>
+            </div>
+            <div class="fl-page-actions">
               <a href="/api/accounting/export-backup" class="btn btn-secondary acct-editor-only" style="text-decoration:none;">📦 Export Full Ledger Backup (.ZIP)</a>
               <button class="btn btn-primary" onclick="FleetLedger.loadAccountingPage('accounting-periods')">Refresh</button>
             </div>
+          </div>
+          <div class="fl-step-strip">
+            <div class="fl-step-item"><span class="fl-step-num">1</span> <span><strong>Review Checklist</strong> below for the month</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">2</span> <span><strong>Ensure Trial Balance &amp; 12 Recons</strong> pass</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">3</span> <span><strong>Close Period</strong> to protect historical books</span></div>
           </div>
           <div id="acct-monthend-panel" class="card-section acct-editor-only" style="margin-bottom:20px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:8px;">

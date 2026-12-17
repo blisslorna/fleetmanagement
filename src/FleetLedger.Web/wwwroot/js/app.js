@@ -268,14 +268,14 @@
       const themeBtn = document.getElementById('theme-toggle-btn');
       if (themeBtn) {
         themeBtn.addEventListener('click', () => {
-          const current = document.documentElement.getAttribute('data-theme') || 'dark';
+          const current = document.documentElement.getAttribute('data-theme') || 'light';
           const next = current === 'dark' ? 'light' : 'dark';
           document.documentElement.setAttribute('data-theme', next);
           localStorage.setItem('fl_theme', next);
         });
       }
 
-      const savedTheme = localStorage.getItem('fl_theme') || 'dark';
+      const savedTheme = localStorage.getItem('fl_theme') || 'light';
       document.documentElement.setAttribute('data-theme', savedTheme);
     },
 
@@ -1758,6 +1758,18 @@
 
     _lastRenderedDashboardSig: null,
 
+    runHeroVehicleSearch: function (e) {
+      if (e) e.preventDefault();
+      const q = (document.getElementById('dash-hero-search-input')?.value || '').trim();
+      const boardInput = document.getElementById('dash-board-search');
+      if (boardInput) {
+        boardInput.value = q;
+        this._renderDashboardShiftBoard();
+        const board = document.getElementById('dash-fleet-board-block');
+        if (board) board.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+
     renderDashboardData: function (d) {
       if (!d || !d.summaryStrip) return;
       const sig = JSON.stringify(d);
@@ -1771,10 +1783,43 @@
       const canFin = d.canViewFinancials !== false;
       this._lastDashboardCanFin = canFin;
 
-      // Header EAT Date
+      // Tier 1: Hero Greeting Banner (EAT Date, Time-of-Day Greeting, Plain-English Summary, Role Pill)
       const eatDateEl = document.getElementById('dash-eat-date');
-      if (eatDateEl && d.businessDateEat) {
-        eatDateEl.textContent = `EAT ${String(d.businessDateEat).slice(0, 10)}`;
+      const heroDateEl = document.getElementById('dash-hero-date');
+      const heroGreetEl = document.getElementById('dash-hero-greeting');
+      const heroRoleEl = document.getElementById('dash-hero-role');
+      const heroSummaryEl = document.getElementById('dash-hero-summary');
+      if (d.businessDateEat) {
+        const isoDate = String(d.businessDateEat).slice(0, 10);
+        if (eatDateEl) eatDateEl.textContent = `EAT ${isoDate}`;
+        if (heroDateEl) {
+          const dt = new Date(`${isoDate}T12:00:00Z`);
+          heroDateEl.textContent = !Number.isNaN(dt.getTime())
+            ? dt.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).toUpperCase()
+            : `EAT ${isoDate}`;
+        }
+      }
+      if (heroGreetEl) {
+        const eatHour = (new Date().getUTCHours() + 3) % 24;
+        const salutation = eatHour < 12 ? 'Good morning' : (eatHour < 17 ? 'Good afternoon' : 'Good evening');
+        const firstName = (this.currentUser?.fullName || this.currentUser?.username || 'Owner').split(/\s+/)[0];
+        heroGreetEl.textContent = `${salutation}, ${firstName}`;
+      }
+      if (heroRoleEl) {
+        heroRoleEl.textContent = this.currentUser?.role || 'Owner';
+      }
+      if (heroSummaryEl) {
+        const attentionRows = (d.fleetRows || []).filter(r => r.remittanceStatus === 'Shortfall' || r.remittanceStatus === 'Pending').length;
+        const arrearsKes = Number(s.totalOpenRemittanceArrearsKes || 0);
+        if (attentionRows === 0 && arrearsKes <= 0) {
+          heroSummaryEl.textContent = 'Everything is settled today — no open remittance shortfalls.';
+        } else {
+          const parts = [];
+          if (attentionRows > 0) parts.push(`${attentionRows} vehicle${attentionRows === 1 ? '' : 's'} pending or in shortfall today`);
+          if (arrearsKes > 0) parts.push(`${this.fmtMoney(arrearsKes)} open remittance arrears`);
+          if ((s.groundedVehiclesCount ?? 0) > 0) parts.push(`${s.groundedVehiclesCount} grounded`);
+          heroSummaryEl.textContent = parts.join(' · ') + '.';
+        }
       }
 
       // 4-Slot Summary Strip
@@ -1844,6 +1889,16 @@
           profitCol.title = `Prepayments (2120): ${this.fmtMoney(s.tomorrowPrepayments2120Kes)} · Business Loans (2310): ${this.fmtMoney(s.businessLoansOutstandingKes)} · SACCO Monthly Fees: ${this.fmtMoney(s.saccoMonthlyFeesKes)}`;
         }
 
+        // Populate Separate Balances right-rail card
+        const setBal = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+        setBal('dash-bal-2120', this.fmtMoney(s.tomorrowPrepayments2120Kes || 0));
+        setBal('dash-bal-1130', this.fmtMoney(s.activeDriverLoans1130Kes || 0));
+        setBal('dash-bal-2210', this.fmtMoney(s.businessLoansOutstandingKes || 0));
+        setBal('dash-bal-sacco', this.fmtMoney(s.saccoMonthlyFeesKes || 0));
+        setBal('dash-bal-unalloc', (s.unallocatedInflowsCount || 0) > 0
+          ? `${s.unallocatedInflowsCount} · ${this.fmtMoney(s.unallocatedInflowsKes || 0)}`
+          : 'KES 0');
+
         // Single Clean Bottom Summary Strip
         const ovhEl = document.getElementById('dash-footer-overhead');
         const chEl = document.getElementById('dash-footer-channels');
@@ -1861,6 +1916,8 @@
           netEl.innerHTML = `Fleet Net Profit (This Month): <span style="color:${netColor};">${this.fmtMoney(t.fleetNetProfitMtdKes)}</span>`;
         }
       }
+      const sideBalCard = document.getElementById('dash-side-balances-card');
+      if (sideBalCard) sideBalCard.style.display = canFin ? '' : 'none';
 
       // Unified Fleet Table (one row per vehicle)
       this._lastDashboardShiftBoard = d.fleetRows || [];
@@ -1950,7 +2007,7 @@
                 ${this.fmtMoney(v.todayRecognizedPayments || 0)}
               </strong>
             </td>
-            <td><span class="badge ${badgeClass}">${v.status}</span></td>
+            <td>${(() => { const sm = this.getVehicleStatusDisplay(v.status, v.saleDate); return `<span class="badge ${sm.badgeClass}">${this.escapeHtml(sm.label)}</span>`; })()}</td>
             <td>${compBadge}</td>
             <td>
               <div class="table-actions" style="display:inline-flex; gap:6px; flex-wrap:nowrap; align-items:center; white-space:nowrap;">
@@ -9951,7 +10008,7 @@
         nextOperatingDate: data.nextOperatingDate ? data.nextOperatingDate.substring(0, 10) : new Date(Date.now() + 86400000).toISOString().substring(0, 10)
       };
       const msgEl = document.getElementById('surplus-prompt-message');
-      const listEl = document.getElementById('surplus-settled-list');
+      const listEl = document.getElementById('surplus-prompt-settled-list') || document.getElementById('surplus-settled-list');
       if (msgEl) {
         msgEl.textContent = `${this.fmtMoney(data.surplusAmount)} exceeds today's target (after clearing arrears). Apply surplus toward tomorrow's target (${this._pendingSurplusContext.nextOperatingDate})?`;
       }
@@ -10087,10 +10144,32 @@
 
         // Header
         document.getElementById('vd-title-reg').textContent = v.registrationNumber;
+        const isSold = v.status === 'Sold';
+        const isExited = isSold || v.status === 'Decommissioned';
         const badge = document.getElementById('vd-status-badge');
-        badge.textContent = v.status;
-        badge.className = 'badge ' + (v.status === 'Active' ? 'badge-success' : (v.status === 'Decommissioned' ? 'badge-secondary' : 'badge-warning'));
-        document.getElementById('vd-subtitle').textContent = `${v.make} ${v.model} (${v.year}) • ${v.sacco || 'Independent'} • Route: ${v.routeName || 'Unassigned'}`;
+        const badgeMeta = this.getVehicleStatusDisplay(v.status, v.saleDate);
+        badge.textContent = badgeMeta.label;
+        badge.className = 'badge ' + badgeMeta.badgeClass;
+        document.getElementById('vd-subtitle').textContent = `${v.make} ${v.model} (${v.year}) • ${v.sacco || 'Independent'} • Route: ${v.routeName || 'Unassigned'}` +
+          (isSold && v.buyerName ? ` • Buyer: ${v.buyerName}` : '');
+
+        // Owner-only Mark as Sold button & Sold/Decommissioned operational guards
+        const disposeBtn = document.getElementById('btn-vd-dispose');
+        if (disposeBtn) {
+          const isOwner = (this.currentUser?.role || '').toLowerCase() === 'owner';
+          disposeBtn.style.display = (isOwner && !isSold) ? 'inline-flex' : 'none';
+        }
+        const logMaintBtn = document.getElementById('btn-vd-log-maint');
+        if (logMaintBtn) {
+          logMaintBtn.disabled = isExited;
+          logMaintBtn.title = isExited ? `Disabled for ${v.status} vehicles` : '';
+          logMaintBtn.style.opacity = isExited ? '0.5' : '';
+        }
+        const assignBtn = document.getElementById('btn-toggle-inline-assign');
+        if (assignBtn) {
+          assignBtn.disabled = isExited;
+          assignBtn.style.display = isExited ? 'none' : '';
+        }
 
 
         // Tab 1: Overview
@@ -10990,26 +11069,278 @@
     // ==========================================
     // VEHICLE STATUS CHANGE & DECOMMISSIONING
     // ==========================================
-    openVehicleStatusModal: function (id, currentStatus) {
+    getVehicleStatusDisplay: function (status, saleDate = null) {
+      switch (status) {
+        case 'Active': return { label: 'Active', badgeClass: 'badge-success' };
+        case 'UnderMaintenance': return { label: 'Under Maintenance', badgeClass: 'badge-warning' };
+        case 'Impounded': return { label: 'Impounded', badgeClass: 'badge-danger' };
+        case 'Decommissioned': return { label: saleDate ? `Decommissioned · ${saleDate}` : 'Decommissioned', badgeClass: 'badge-secondary' };
+        case 'Sold': return { label: saleDate ? `Sold · ${saleDate}` : 'Sold', badgeClass: 'badge-secondary' };
+        default: return { label: status || 'Unknown', badgeClass: 'badge-secondary' };
+      }
+    },
+
+    // --- Mark Vehicle as Sold / Decommission Disposal Modal (Owner Only) ---
+    openDisposeVehicleModal: async function (vehicleId = null, targetStatus = 'Sold') {
+      const id = vehicleId || this.currentVehicleDetailId;
+      if (!id) return;
+      const isDecom = targetStatus === 'Decommissioned';
+      const form = document.getElementById('form-dispose-vehicle');
+      if (form) form.reset();
+      document.getElementById('dispose-vehicle-id').value = id;
+      const tsEl = document.getElementById('dispose-target-status');
+      if (tsEl) tsEl.value = isDecom ? 'Decommissioned' : 'Sold';
+
+      const titleEl = document.getElementById('dispose-modal-title');
+      if (titleEl) titleEl.textContent = isDecom ? 'Decommission Vehicle (Permanent Exit)' : 'Mark Vehicle as Sold / Dispose';
+      const dateLbl = document.getElementById('dispose-date-label');
+      if (dateLbl) dateLbl.textContent = isDecom ? 'Effective Exit Date (EAT) *' : 'Sale Date (EAT) *';
+      const priceGrp = document.getElementById('dispose-sale-price-group');
+      if (priceGrp) priceGrp.style.display = isDecom ? 'none' : '';
+      const buyerRow = document.getElementById('dispose-buyer-row');
+      if (buyerRow) buyerRow.style.display = isDecom ? 'none' : 'grid';
+      const confirmBtn = document.getElementById('btn-confirm-dispose-vehicle');
+      if (confirmBtn) confirmBtn.textContent = isDecom ? 'Confirm Decommission' : 'Confirm Mark as Sold';
+
+      // Default sale/exit date to today in EAT (UTC+3)
+      const nowEat = new Date(Date.now() + 3 * 3600 * 1000);
+      const todayEatStr = nowEat.toISOString().slice(0, 10);
+      const dateEl = document.getElementById('dispose-sale-date');
+      if (dateEl) dateEl.value = todayEatStr;
+
+      const errEl = document.getElementById('dispose-error-msg');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+
+      this.openModal('modal-dispose-vehicle');
+      await this.refreshDisposeImpact();
+    },
+
+    refreshDisposeImpact: async function () {
+      const id = document.getElementById('dispose-vehicle-id')?.value;
+      const saleDate = document.getElementById('dispose-sale-date')?.value || '';
+      if (!id) return;
+      try {
+        const url = `/api/vehicles/${encodeURIComponent(id)}/disposal-impact` + (saleDate ? `?saleDate=${encodeURIComponent(saleDate)}` : '');
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const imp = await res.json();
+        this._lastDisposeImpact = imp;
+
+        const sub = document.getElementById('dispose-veh-subtitle');
+        if (sub) sub.textContent = `${imp.registrationNumber} — Retire vehicle without deleting history or cancelling unpaid arrears.`;
+
+        const setTxt = (elId, txt) => { const el = document.getElementById(elId); if (el) el.textContent = txt; };
+        setTxt('dispose-impact-arrears', this.fmtMoney(imp.openRemittanceArrearsKes || 0));
+        setTxt('dispose-impact-loan', this.fmtMoney(imp.activeDriverLoan1130Kes || 0));
+        setTxt('dispose-impact-prepay', this.fmtMoney(imp.heldPrepayments2120Kes || 0));
+        const totalFuture = (imp.futureScheduledMaintenanceCount || 0) + (imp.futureScheduledDowntimeCount || 0) + (imp.futureDailyTargetsCount || 0);
+        setTxt('dispose-impact-future', `${totalFuture}`);
+
+        const drvNote = document.getElementById('dispose-impact-driver-note');
+        if (drvNote) {
+          drvNote.textContent = imp.activeDriverName
+            ? `Active driver '${imp.activeDriverName}' will be unassigned on ${imp.proposedSaleDateEat} (their GL 1130 loan balance remains untouched).`
+            : 'No active driver is currently assigned to this vehicle.';
+        }
+
+        const prepaySection = document.getElementById('dispose-prepay-section');
+        const hasPrepay = Number(imp.heldPrepayments2120Kes || 0) > 0;
+        if (prepaySection) prepaySection.style.display = hasPrepay ? 'block' : 'none';
+
+        const targetSel = document.getElementById('dispose-target-vehicle');
+        if (targetSel) {
+          const targets = imp.eligibleTransferVehicles || [];
+          targetSel.innerHTML = targets.length
+            ? targets.map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber)}${v.driverName ? ` (${this.escapeHtml(v.driverName)})` : ''}</option>`).join('')
+            : '<option value="">No other active vehicles available</option>';
+        }
+        this.onDisposePrepayHandlingChange();
+      } catch (err) {
+        console.error('Failed to load disposal impact:', err);
+      }
+    },
+
+    onDisposePrepayHandlingChange: function () {
+      const mode = parseInt(document.getElementById('dispose-prepay-handling')?.value || '1', 10);
+      const targetGrp = document.getElementById('dispose-target-vehicle-group');
+      const refundGrp = document.getElementById('dispose-refund-method-group');
+      if (targetGrp) targetGrp.style.display = mode === 2 ? 'block' : 'none';
+      if (refundGrp) refundGrp.style.display = mode === 3 ? 'block' : 'none';
+    },
+
+    submitDisposeVehicle: async function (e) {
+      if (e) e.preventDefault();
+      const id = document.getElementById('dispose-vehicle-id')?.value;
+      const saleDate = document.getElementById('dispose-sale-date')?.value;
+      const salePriceRaw = document.getElementById('dispose-sale-price')?.value;
+      const buyerName = document.getElementById('dispose-buyer-name')?.value?.trim() || null;
+      const disposalReference = document.getElementById('dispose-reference')?.value?.trim() || null;
+      const notes = document.getElementById('dispose-notes')?.value?.trim() || null;
+      const hasPrepay = Number(this._lastDisposeImpact?.heldPrepayments2120Kes || 0) > 0;
+      const prepayment2120Handling = hasPrepay
+        ? parseInt(document.getElementById('dispose-prepay-handling')?.value || '1', 10)
+        : 0;
+      const targetVehicleId = prepayment2120Handling === 2
+        ? (parseInt(document.getElementById('dispose-target-vehicle')?.value || '0', 10) || null)
+        : null;
+      const refundMethod = document.getElementById('dispose-refund-method')?.value || 'Cash';
+
+      const targetStatus = document.getElementById('dispose-target-status')?.value || 'Sold';
+      const errEl = document.getElementById('dispose-error-msg');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+
+      const btn = document.getElementById('btn-confirm-dispose-vehicle');
+      await this.withIdempotentSubmit(btn, async (idempKey) => {
+        try {
+          const res = await fetch(`/api/vehicles/${encodeURIComponent(id)}/dispose`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Idempotency-Key': idempKey
+            },
+            body: JSON.stringify({
+              saleDate,
+              salePriceKes: targetStatus === 'Sold' && salePriceRaw !== '' ? parseFloat(salePriceRaw) : null,
+              buyerName: targetStatus === 'Sold' ? buyerName : null,
+              disposalReference,
+              notes,
+              prepayment2120Handling,
+              targetVehicleId,
+              refundMethod,
+              targetStatus
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            if (errEl) {
+              errEl.textContent = data.message || `Unable to retire vehicle (HTTP ${res.status}).`;
+              errEl.style.display = 'block';
+            }
+            return;
+          }
+
+          this.closeModal('modal-dispose-vehicle');
+          this.showToast(`Vehicle ${data.registrationNumber} marked as ${targetStatus} (${data.saleDate}). Open arrears carried forward: ${this.fmtMoney(data.openArrearsCarriedForwardKes || 0)}.`, 'success');
+          if (this.currentVehicleDetailId === parseInt(id, 10)) await this.viewVehicleDetails(id);
+          if (typeof this.loadVehicles === 'function') this.loadVehicles();
+        } catch (err) {
+          if (errEl) {
+            errEl.textContent = err.message || 'Error disposing vehicle.';
+            errEl.style.display = 'block';
+          }
+        }
+      });
+    },
+
+    openVehicleStatusModal: async function (id, currentStatus) {
+      const cur = currentStatus || 'Active';
+      const isOwner = (this.currentUser?.role || '').toLowerCase() === 'owner';
       document.getElementById('veh-status-id').value = id;
-      document.getElementById('veh-new-status').value = currentStatus || 'Active';
-      document.getElementById('veh-status-effective-date').value = new Date().toISOString().substring(0, 10);
+      const curEl = document.getElementById('veh-current-status');
+      if (curEl) curEl.value = cur;
+
+      const sel = document.getElementById('veh-new-status');
+      if (sel) {
+        // Gate permanent exits & reactivation from permanent exits to Owner
+        Array.from(sel.options).forEach(opt => {
+          if ((opt.value === 'Sold' || opt.value === 'Decommissioned') && !isOwner) {
+            opt.disabled = true;
+          } else if (opt.value === 'Active' && (cur === 'Sold' || cur === 'Decommissioned') && !isOwner) {
+            opt.disabled = true;
+          } else {
+            opt.disabled = false;
+          }
+        });
+        sel.value = cur;
+      }
+
+      const nowEat = new Date(Date.now() + 3 * 3600 * 1000);
+      document.getElementById('veh-status-effective-date').value = nowEat.toISOString().slice(0, 10);
       document.getElementById('veh-status-reason').value = '';
-      document.getElementById('veh-status-info').textContent = `Updating status for Vehicle ID #${id}. Changing status will be recorded in the audit trail.`;
+      const unassignCb = document.getElementById('veh-status-unassign-driver');
+      if (unassignCb) unassignCb.checked = false;
+      const overrideCb = document.getElementById('veh-status-owner-override');
+      if (overrideCb) overrideCb.checked = false;
+
+      document.getElementById('veh-status-info').textContent = `Current status: ${this.getVehicleStatusDisplay(cur).label}. All transitions are audited under Fleet & Vehicles.`;
+
+      // Load any open downtime entries for optional linking
+      const linkWrap = document.getElementById('veh-status-link-downtime-wrap');
+      const linkSel = document.getElementById('veh-status-link-downtime');
+      if (linkSel) linkSel.innerHTML = '<option value="">Auto-create new grounding entry</option>';
+      if (linkWrap) linkWrap.style.display = 'none';
+      try {
+        const res = await fetch(`/api/maintenance/unified?vehicleId=${encodeURIComponent(id)}&status=Active`);
+        if (res.ok) {
+          const items = await res.json();
+          const openDts = (items || []).filter(x => x.linkedDowntimeId && (x.status === 'Active' || x.status === 'InProgress'));
+          if (openDts.length > 0 && linkSel && linkWrap) {
+            openDts.forEach(d => {
+              const opt = document.createElement('option');
+              opt.value = d.linkedDowntimeId;
+              opt.textContent = `${d.categoryLabel || 'Downtime'} (${(d.date || '').slice(0, 10)})`;
+              linkSel.appendChild(opt);
+            });
+            linkWrap.style.display = 'block';
+          }
+        }
+      } catch (_) { }
+
       this.handleVehicleStatusSelectChange();
       this.openModal('modal-vehicle-status');
     },
 
     handleVehicleStatusSelectChange: function () {
-      const status = document.getElementById('veh-new-status').value;
+      const id = parseInt(document.getElementById('veh-status-id')?.value || '0', 10);
+      const cur = document.getElementById('veh-current-status')?.value || 'Active';
+      const status = document.getElementById('veh-new-status')?.value || 'Active';
+      const isOwner = (this.currentUser?.role || '').toLowerCase() === 'owner';
+
+      const activeNote = document.getElementById('veh-status-active-note');
+      const groundingBox = document.getElementById('veh-status-grounding-box');
+      const overrideBox = document.getElementById('veh-status-override-box');
       const warning = document.getElementById('veh-decom-warning');
       const btn = document.getElementById('btn-save-veh-status');
-      if (status === 'Decommissioned') {
-        warning.style.display = 'block';
-        btn.textContent = 'Decommission Vehicle';
-        btn.className = 'btn btn-danger';
-      } else {
-        warning.style.display = 'none';
+
+      if (activeNote) activeNote.style.display = 'none';
+      if (groundingBox) groundingBox.style.display = 'none';
+      if (overrideBox) overrideBox.style.display = 'none';
+      if (warning) warning.style.display = 'none';
+
+      // Permanent exits -> open Disposal & Impact Summary modal immediately
+      if ((status === 'Sold' || status === 'Decommissioned') && status !== cur) {
+        if (!isOwner) {
+          this.showToast('Only the Owner can mark a vehicle as Sold or Decommissioned.', 'warning');
+          document.getElementById('veh-new-status').value = cur;
+          return;
+        }
+        if (warning) warning.style.display = 'block';
+        if (id) {
+          this.closeModal('modal-vehicle-status');
+          this.openDisposeVehicleModal(id, status);
+        }
+        return;
+      }
+
+      if (status === 'UnderMaintenance' || status === 'Impounded') {
+        if (groundingBox) groundingBox.style.display = 'flex';
+        if (btn) {
+          btn.textContent = status === 'Impounded' ? 'Mark as Impounded' : 'Mark Under Maintenance';
+          btn.className = 'btn btn-primary';
+        }
+      } else if (status === 'Active' && (cur === 'UnderMaintenance' || cur === 'Impounded' || cur === 'Suspended')) {
+        if (activeNote) activeNote.style.display = 'block';
+        if (btn) {
+          btn.textContent = 'Return to Active Service';
+          btn.className = 'btn btn-primary';
+        }
+      } else if (status === 'Active' && (cur === 'Sold' || cur === 'Decommissioned')) {
+        if (overrideBox) overrideBox.style.display = 'block';
+        if (btn) {
+          btn.textContent = 'Confirm Owner Override';
+          btn.className = 'btn btn-danger';
+        }
+      } else if (btn) {
         btn.textContent = 'Update Status';
         btn.className = 'btn btn-primary';
       }
@@ -11017,53 +11348,71 @@
 
     saveVehicleStatusChange: async function (e) {
       e.preventDefault();
-      const id = parseInt(document.getElementById('veh-status-id').value);
+      const id = parseInt(document.getElementById('veh-status-id').value, 10);
+      const cur = document.getElementById('veh-current-status')?.value || 'Active';
       const newStatus = document.getElementById('veh-new-status').value;
       const effectiveDate = document.getElementById('veh-status-effective-date').value;
       const reason = document.getElementById('veh-status-reason').value.trim();
+      const unassignDriver = !!document.getElementById('veh-status-unassign-driver')?.checked;
+      const linkedDowntimeRaw = document.getElementById('veh-status-link-downtime')?.value || '';
+      const linkedDowntimeId = linkedDowntimeRaw ? parseInt(linkedDowntimeRaw, 10) : null;
+      const allowOwnerOverride = !!document.getElementById('veh-status-owner-override')?.checked;
 
-      if (!effectiveDate) {
-        alert('Please specify an effective date.');
+      if (newStatus === 'Sold' || newStatus === 'Decommissioned') {
+        this.closeModal('modal-vehicle-status');
+        this.openDisposeVehicleModal(id, newStatus);
         return;
       }
 
-      try {
-        const res = await fetch(`/api/vehicles/${id}/status`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            vehicleId: id,
-            newStatus: newStatus,
-            effectiveDate: effectiveDate,
-            reason: reason,
-            changedBy: 'Owner'
-          })
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-          throw new Error(data.message || 'Failed to update vehicle status');
-        }
-
-        alert(`Vehicle status successfully changed to ${newStatus}.`);
-        this.closeModals();
-        this.loadVehicles();
-        if (this.currentVehicleDetailId === id) {
-          this.viewVehicleDetails(id);
-        }
-      } catch (err) {
-        alert(err.message);
+      if ((cur === 'Sold' || cur === 'Decommissioned') && newStatus === 'Active' && !allowOwnerOverride) {
+        this.showToast('Check the Owner Override confirmation box and provide audit justification to reactivate.', 'warning');
+        return;
       }
+
+      if (!effectiveDate) {
+        this.showToast('Please specify an effective date.', 'warning');
+        return;
+      }
+
+      const btn = document.getElementById('btn-save-veh-status');
+      await this.withIdempotentSubmit(btn, async (idempKey) => {
+        try {
+          const res = await fetch(`/api/vehicles/${id}/status`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Idempotency-Key': idempKey
+            },
+            body: JSON.stringify({
+              vehicleId: id,
+              newStatus,
+              effectiveDate,
+              reason,
+              unassignDriver,
+              linkedDowntimeId,
+              allowOwnerOverride
+            })
+          });
+
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.success) {
+            throw new Error(data.message || 'Failed to update vehicle status');
+          }
+
+          this.showToast(`Vehicle status updated to ${this.getVehicleStatusDisplay(newStatus).label}.`, 'success');
+          this.closeModals();
+          if (typeof this.loadVehicles === 'function') this.loadVehicles();
+          if (this.currentVehicleDetailId === id) {
+            this.viewVehicleDetails(id);
+          }
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      });
     },
 
     decommissionVehicle: function (id) {
-      document.getElementById('veh-status-id').value = id;
-      document.getElementById('veh-new-status').value = 'Decommissioned';
-      document.getElementById('veh-status-effective-date').value = new Date().toISOString().substring(0, 10);
-      document.getElementById('veh-status-reason').value = 'Decommissioned by fleet owner';
-      document.getElementById('veh-status-info').textContent = `Decommissioning Vehicle ID #${id}. Historical records will remain completely intact. Active driver assignments will end automatically on the prior day.`;
-      this.handleVehicleStatusSelectChange();
-      this.openModal('modal-vehicle-status');
+      this.openDisposeVehicleModal(id, 'Decommissioned');
     },
 
     recommissionVehicle: function (id) {

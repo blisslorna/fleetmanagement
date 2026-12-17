@@ -16,6 +16,8 @@ public interface IVehicleService
     Task<Result<VehicleDetailDto>> CreateVehicleAsync(CreateVehicleDto dto);
     Task<Result<VehicleDetailDto>> UpdateVehicleAsync(UpdateVehicleDto dto);
     Task<Result> ChangeVehicleStatusAsync(VehicleStatusChangeDto dto);
+    Task<Result<VehicleDisposalImpactDto>> GetVehicleDisposalImpactAsync(int vehicleId, DateOnly? saleDate = null);
+    Task<Result<DisposeVehicleResultDto>> DisposeVehicleAsync(int vehicleId, DisposeVehicleRequestDto dto, string actorUserId, string actorUserName);
     Task<Result> SoftDeleteVehicleAsync(int vehicleId);
     Task<Result> DeleteVehicleAsync(int vehicleId);
 }

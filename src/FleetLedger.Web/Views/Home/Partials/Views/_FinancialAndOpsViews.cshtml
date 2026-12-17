@@ -4,12 +4,11 @@
         <!-- 7 & 8. Unified Financial Hub: Remittances & Banking -->
         <section id="view-financial-hub" class="view-panel" style="display:none;">
           <!-- Hub Header & Synchronized Tabs Navigation -->
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2 class="card-title" style="margin: 0;">Remittances &amp; Banking</h2>
-              <div style="font-size: 0.84rem; color: var(--text-muted); margin-top: 3px;">
-                Fleet financial overview: vehicle operational obligations and incoming bank reconciliations
-              </div>
+              <div class="fl-page-crumb">Home / Financial Management / Remittances &amp; Banking</div>
+              <h2 class="fl-page-title">Remittances &amp; Banking</h2>
+              <p class="fl-page-subtitle">Track daily vehicle collection targets (EAT) and match incoming bank or M-Pesa deposits to drivers.</p>
             </div>
             <div class="fl-segmented-group fl-segmented-lg">
               <button type="button" id="fin-tab-btn-vehicles" class="btn btn-primary" onclick="FleetLedger.switchFinancialHubTab('vehicle-targets')">
@@ -21,6 +20,16 @@
                 <span id="fin-tab-badge-unmatched" class="badge badge-warning" style="font-size:0.72rem; display:none;">0</span>
               </button>
             </div>
+          </div>
+
+          <div class="fl-step-strip">
+            <div class="fl-step-item"><span class="fl-step-num">1</span> <span><strong>Daily Targets</strong> generate automatically in EAT</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">2</span> <span><strong>Match or Record</strong> bank, M-Pesa &amp; cash deposits</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">3</span> <span><strong>FIFO Settlement</strong> clears oldest arrears first</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">4</span> <span><strong>Surplus</strong> reserves for tomorrow (GL 2120)</span></div>
           </div>
 
           <!-- Tab Pane 1: Vehicle Targets (Daily Remittances) -->
@@ -92,6 +101,10 @@
                   <option value="">All Vehicles</option>
                 </select>
                 <button type="button" class="btn btn-secondary" onclick="FleetLedger.clearRemittanceFilters()" style="font-size:0.78rem; padding:5px 10px;">Reset</button>
+              </div>
+
+              <div class="fl-filter-explainer">
+                <strong>Plain-English guide:</strong> Expected targets are set per active vehicle day in East Africa Time (EAT). Exempted holiday or off-road days show KES 0 target and never create arrears. Remittance shortfalls stay strictly separate from Driver Loans (GL 1130).
               </div>
 
               <div class="table-responsive">
@@ -184,6 +197,10 @@
                 </div>
               </div>
 
+              <div class="fl-filter-explainer">
+                <strong>How matching works:</strong> Deposit date is the day money hit your bank or M-Pesa. Deposits matching a driver's name or saved alias auto-credit their vehicle; unmatched deposits stay in <strong>Needs Review</strong> until you click <strong>Review &amp; Match</strong> (you can also save the depositor name as an alias for next time).
+              </div>
+
               <!-- Transaction Feed Table -->
               <div class="table-responsive">
                 <table class="data-table mobile-cards">
@@ -210,14 +227,29 @@
 
         <!-- 10. Expenses View -->
         <section id="view-expenses" class="view-panel" style="display:none;">
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Financial Management / Operating Expenses</div>
+              <h2 class="fl-page-title">Operating Expenses</h2>
+              <p class="fl-page-subtitle">Record direct vehicle costs (fuel, tyres, repairs) and fleet-wide overhead (SACCO levies, rent, salaries) with automatic GL posting.</p>
+            </div>
+            <div class="fl-page-actions">
+              <button class="btn btn-primary" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal({ scope: 'FleetGeneral', lockVehicle: false })">+ Record Expense</button>
+            </div>
+          </div>
+
+          <div class="fl-guide-callout">
+            <span class="fl-guide-icon">i</span>
+            <div class="fl-guide-body">
+              <strong>Vehicle-Specific vs. General Overhead:</strong> Tag fuel, tyres, and repairs to a <strong>specific vehicle</strong> so its individual P&amp;L is accurate. Tag office rent, SACCO levies, bank fees, and admin salaries as <strong>General Overhead</strong> so they appear in Company P&amp;L without distorting any single vehicle's cost-per-km.
+            </div>
+          </div>
+
           <div class="card-section">
             <div class="card-header" style="flex-wrap:wrap; gap:10px;">
               <div>
-                <h2 class="card-title" style="margin:0;">Operating Expenses</h2>
+                <h2 class="card-title" style="margin:0;">Expense Register</h2>
                 <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Direct vehicle expenses (GL 5010–5040) and general fleet-wide overhead (GL 5110–5120)</div>
-              </div>
-              <div class="card-actions" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                <button class="btn btn-primary" data-perm-any="financial.expense" onclick="FleetLedger.openExpenseModal({ scope: 'FleetGeneral', lockVehicle: false })">+ Record Expense</button>
               </div>
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; border-bottom:1px solid var(--border-color); background:var(--bg-body);">
@@ -260,18 +292,25 @@
 
         <!-- 11. Unified Maintenance & Vehicle Downtime View -->
         <section id="view-maintenance" class="view-panel" style="display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:12px;">
+          <div class="fl-page-intro">
             <div>
-              <h2 class="card-title" style="margin:0; font-size:1.4rem;">Maintenance &amp; Vehicle Downtime</h2>
-              <div style="font-size:0.85rem; color:var(--text-muted); margin-top:3px;">
-                Unified workshop repairs (GL 5020), off-road groundings &amp; driver shift target adjustments
-              </div>
+              <div class="fl-page-crumb">Home / Fleet / Maintenance &amp; Downtime</div>
+              <h2 class="fl-page-title">Maintenance &amp; Vehicle Downtime</h2>
+              <p class="fl-page-subtitle">One place to log workshop repairs (GL 5020), off-road groundings, and driver shift target exemptions.</p>
             </div>
-            <div>
+            <div class="fl-page-actions">
               <button type="button" class="btn btn-primary" data-perm-any="financial.maintenance,fleet.shifts,fleet.manage" onclick="FleetLedger.openServiceDowntimeModal({ mode: 'Maintenance', lockVehicle: false })">
                 + Log Service / Downtime
               </button>
             </div>
+          </div>
+
+          <div class="fl-step-strip">
+            <div class="fl-step-item"><span class="fl-step-num">1</span> <span><strong>Log Service or Off-Road Event</strong> (repair, breakdown, impound, inspection)</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">2</span> <span><strong>Choose Shift Impact</strong> (No Impact, Full Day Exempt KES 0, or Reduced Target)</span></div>
+            <span class="fl-step-arrow">&rarr;</span>
+            <div class="fl-step-item"><span class="fl-step-num">3</span> <span><strong>Mark Completed</strong> when back on road to resume daily targets automatically</span></div>
           </div>
 
           <div class="kpi-grid" style="margin:0 0 18px 0; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:14px;">
@@ -335,8 +374,95 @@
 
         <!-- 13. Reports View -->
         <section id="view-reports" class="view-panel" style="display:none;">
-          <div class="section-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-            <div><h2>Vehicle Operational Scorecard</h2><p class="subtitle">Per-matatu remittances vs direct fuel &amp; maintenance. For full company profit &amp; loss (including overhead, depreciation, and loan interest), view <a href="#" onclick="event.preventDefault();FleetLedger.navigateTo('accounting-pl')">Income Statement</a>.</p></div>
+          <div class="fl-page-intro">
+            <div>
+              <div class="fl-page-crumb">Home / Financial Management / Reports &amp; Scorecards</div>
+              <h2 class="fl-page-title">Financial Reports &amp; Vehicle Scorecard</h2>
+              <p class="fl-page-subtitle">Compare each vehicle's remittances against direct costs, or open any official company financial statement below.</p>
+            </div>
+          </div>
+
+          <!-- FinscoERP-Style "What you'll see:" Financial Reports Directory -->
+          <div class="fl-report-dir">
+            <div class="fl-report-card">
+              <div class="fl-report-card-head">
+                <span>Income Statement (P&amp;L)</span>
+                <span class="fl-rc-tag">Profitability</span>
+              </div>
+              <div class="fl-report-card-body">
+                <p>Full company profit and loss across all vehicles and general overhead for any date range.</p>
+                <div class="fl-report-preview-label">What you'll see:</div>
+                <ul>
+                  <li>Earned remittance revenue (GL 4010)</li>
+                  <li>Direct vehicle costs &amp; repairs (GL 5010–5040)</li>
+                  <li>General overhead, depreciation &amp; loan interest</li>
+                  <li>Net profit margin before &amp; after overhead</li>
+                </ul>
+              </div>
+              <div class="fl-report-card-foot">
+                <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.navigateTo('accounting-pl')">Open Income Statement &rarr;</button>
+              </div>
+            </div>
+
+            <div class="fl-report-card">
+              <div class="fl-report-card-head">
+                <span>Balance Sheet</span>
+                <span class="fl-rc-tag">Position</span>
+              </div>
+              <div class="fl-report-card-body">
+                <p>Snapshot of what your fleet business owns, owes, and retains as of any selected date.</p>
+                <div class="fl-report-preview-label">What you'll see:</div>
+                <ul>
+                  <li>Cash, Bank &amp; M-Pesa balances (1010–1030)</li>
+                  <li>Driver loans (1130) &amp; fixed vehicle assets</li>
+                  <li>Prepayments (2120), savings (2130) &amp; loans (2210)</li>
+                  <li>Live Assets = Liabilities + Equity check</li>
+                </ul>
+              </div>
+              <div class="fl-report-card-foot">
+                <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.navigateTo('accounting-bs')">Open Balance Sheet &rarr;</button>
+              </div>
+            </div>
+
+            <div class="fl-report-card">
+              <div class="fl-report-card-head">
+                <span>Cash Flow Statement</span>
+                <span class="fl-rc-tag">Liquidity</span>
+              </div>
+              <div class="fl-report-card-body">
+                <p>Tracks real cash moving in and out across operations, vehicle purchases, and loan repayments.</p>
+                <div class="fl-report-preview-label">What you'll see:</div>
+                <ul>
+                  <li>Operating cash inflows vs. expenses paid</li>
+                  <li>Investing cash spent on vehicle acquisitions</li>
+                  <li>Financing inflows/repayments &amp; owner equity</li>
+                  <li>Opening vs. closing liquid cash balance</li>
+                </ul>
+              </div>
+              <div class="fl-report-card-foot">
+                <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.navigateTo('accounting-cf')">Open Cash Flow &rarr;</button>
+              </div>
+            </div>
+
+            <div class="fl-report-card">
+              <div class="fl-report-card-head">
+                <span>Trial Balance &amp; Reconciliation</span>
+                <span class="fl-rc-tag">Audit</span>
+              </div>
+              <div class="fl-report-card-body">
+                <p>Confirms every debit equals every credit and verifies all 12 subledgers match the General Ledger.</p>
+                <div class="fl-report-preview-label">What you'll see:</div>
+                <ul>
+                  <li>Every active GL account's Debit &amp; Credit total</li>
+                  <li>Instant Balanced / Out-of-Balance badge</li>
+                  <li>Excel, CSV, and print-ready formatting</li>
+                </ul>
+              </div>
+              <div class="fl-report-card-foot" style="display:flex; gap:6px;">
+                <button type="button" class="btn btn-primary btn-sm" onclick="FleetLedger.navigateTo('accounting-tb')">Trial Balance</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.navigateTo('accounting-recon')">12-Area Recon</button>
+              </div>
+            </div>
           </div>
           <div class="kpi-grid kpi-grid-4">
             <div class="kpi-card">

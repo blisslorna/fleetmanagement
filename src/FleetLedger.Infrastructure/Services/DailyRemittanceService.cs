@@ -74,6 +74,14 @@ public class DailyRemittanceService(
 
         foreach (var vehicle in allVehicles)
         {
+            // Never generate new daily targets for Sold/Decommissioned vehicles on or after their exit date
+            if ((vehicle.Status == VehicleStatus.Sold || vehicle.Status == VehicleStatus.Decommissioned)
+                && !existingMap.ContainsKey(vehicle.Id)
+                && (!vehicle.SaleDate.HasValue || targetDate >= vehicle.SaleDate.Value.ToDateTime(TimeOnly.MinValue)))
+            {
+                continue;
+            }
+
             var nextDay = targetDate.AddDays(1);
             var activeAssignments = await _dbContext.DriverVehicleAssignments
                 .Include(a => a.Driver)
@@ -90,6 +98,7 @@ public class DailyRemittanceService(
 
             bool isVehicleOffRoad = vehicle.Status == VehicleStatus.Inactive
                          || vehicle.Status == VehicleStatus.UnderMaintenance
+                         || vehicle.Status == VehicleStatus.Impounded
                          || vehicle.Status == VehicleStatus.Suspended
                          || vehicle.Status == VehicleStatus.Decommissioned
                          || vehicle.Status == VehicleStatus.Sold;

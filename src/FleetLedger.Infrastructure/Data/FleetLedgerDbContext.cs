@@ -160,6 +160,10 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
             entity.Property(e => e.ExpectedDailyRemittance).HasPrecision(18, 2);
             entity.Property(e => e.ExpectedWeeklyRemittance).HasPrecision(18, 2);
             entity.Property(e => e.PurchasePrice).HasPrecision(18, 2);
+            entity.Property(e => e.SalePriceKes).HasPrecision(18, 2);
+            entity.Property(e => e.BuyerName).HasMaxLength(150);
+            entity.Property(e => e.DisposalReference).HasMaxLength(200);
+            entity.Property(e => e.DisposedByUserId).HasMaxLength(100);
             entity.Property(e => e.Status).HasConversion<string>().HasMaxLength(30);
 
             entity.HasOne(e => e.Route)
