@@ -131,30 +131,47 @@ public class BankStatementReconciliationTests
         await db.SaveChangesAsync();
 
         string csv =
-            "Transaction Date,Description,Reference,Credit,Debit,Running Balance\n" +
-            $"{today:yyyy-MM-dd},PAYBILL FROM LORNA NJOKI,TX-101,5000,,105000\n" +
-            $"{today:yyyy-MM-dd},MONTHLY BANK CHARGE,TX-102,,500,104500\n";
+            "TransactionDate,Reference,CounterpartyName,Description,CreditKes,DebitKes,RunningBalanceKes\n" +
+            $"{today:yyyy-MM-dd},TX-101,Lorna Njoki,PAYBILL FROM LORNA NJOKI,5000,,105000\n" +
+            $"{today:yyyy-MM-dd},TX-102,Equity Bank,MONTHLY BANK CHARGE,,500,104500\n";
 
         using var ms = new MemoryStream(Encoding.UTF8.GetBytes(csv));
         var commit = await svc.CommitStatementImportAsync(ms, "monthly.csv", bankId, null, 100000m, 104500m, autoMatchHighConfidence: true, "owner-1", "Owner");
         Assert.True(commit.IsSuccess, commit.ErrorMessage);
         Assert.Equal(2, commit.Value!.ImportedRows);
-        Assert.Equal(1, commit.Value.AutoMatchedCount);
-        Assert.Equal(1, commit.Value.UnmatchedCount);
+        // Must NEVER auto-settle remittances or post financial entries during import commit
+        Assert.Equal(0, commit.Value.AutoMatchedCount);
+        Assert.Equal(2, commit.Value.UnmatchedCount);
+        Assert.Empty(db.Payments);
+        Assert.Empty(db.PaymentAllocations);
+        Assert.Empty(db.Expenses);
 
-        // Verify monthly summary blocks confirmation while debit is still unmatched
+        // Verify monthly summary blocks confirmation while lines are PendingMatch
         var sumBefore = await svc.GetReconciliationSummaryAsync(bankId, "monthly", null, $"{today.Year:0000}-{today.Month:00}", null, null);
         Assert.True(sumBefore.IsSuccess, sumBefore.ErrorMessage);
         Assert.False(sumBefore.Value!.MonthlySummary!.CanConfirm);
+        Assert.Equal(1, sumBefore.Value.MonthlySummary.UnmatchedCreditsCount);
         Assert.Equal(1, sumBefore.Value.MonthlySummary.UnmatchedDebitsCount);
 
-        // Verify credit allocation preserved PaidOn (today) vs SettledForDate (arrearsDay)
+        // Verify imported credit landed as PendingMatch with suggested driver hint
         var creditLine = sumBefore.Value.Lines.Single(l => l.Direction == "Credit");
-        Assert.Equal("AutoMatched", creditLine.MatchStatus);
-        Assert.Contains(creditLine.Allocations, a => a.PaidOn == today && a.SettledForDate == arrearsDateOnly && a.AmountKes == 5000m);
+        Assert.Equal("PendingMatch", creditLine.MatchStatus);
+        Assert.Equal(driver.Id, creditLine.MatchedDriverId);
+        Assert.Contains("Suggested: Lorna Njoki", creditLine.AppliedToSummary);
+
+        // Explicitly match & allocate the PendingMatch credit via FIFO -> creates PaymentAllocation (PaidOn vs SettledForDate)
+        var allocRes = await svc.AllocateLineFifoAsync(
+            creditLine.Id,
+            new AllocateStatementLineFifoRequestDto(driver.Id, vehicle.Id, "Matched explicitly"),
+            "Owner");
+        Assert.True(allocRes.IsSuccess, allocRes.ErrorMessage);
+        Assert.Equal("ManuallyAllocated", allocRes.Value!.MatchStatus);
+        Assert.Contains(allocRes.Value.Allocations, a => a.PaidOn == today && a.SettledForDate == arrearsDateOnly && a.AmountKes == 5000m);
+        Assert.True(await db.AuditLogs.AnyAsync(a => a.Action == "BankLineReconciled"));
 
         // Book the debit line as Bank & Mobile Money Fees (General Overhead)
         var debitLine = sumBefore.Value.Lines.Single(l => l.Direction == "Debit");
+        Assert.Equal("PendingMatch", debitLine.MatchStatus);
         var expRes = await svc.RecordDebitAsExpenseAsync(debitLine.Id, new RecordStatementDebitExpenseRequestDto("General", null, ExpenseCategory.BankAndMobileMoneyFees, "Monthly bank charge"), "Owner");
         Assert.True(expRes.IsSuccess, expRes.ErrorMessage);
 

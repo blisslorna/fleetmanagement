@@ -3721,10 +3721,15 @@
             <input type="file" id="imp-stmt-file" class="form-control" accept=".csv,.xlsx,.xlsm" onchange="FleetLedger.previewBankStatementImport()">
           </div>
           <div class="form-group" style="margin:0; display:flex; align-items:flex-end;">
-            <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer; padding-bottom:6px;">
-              <input type="checkbox" id="imp-stmt-automatch" checked>
-              <span>Auto-allocate high-confidence driver credits (FIFO)</span>
-            </label>
+            <a href="/api/reconciliation/template?format=csv" class="btn btn-secondary btn-sm" style="text-decoration:none; width:100%; justify-content:center;" download>
+              ⬇ Download CSV Template
+            </a>
+          </div>
+        </div>
+        <div class="fl-guide-callout" style="margin-bottom:0;">
+          <span class="fl-guide-icon">i</span>
+          <div class="fl-guide-body">
+            <strong>Safe Staging:</strong> Imported rows land in <strong>Pending Match</strong> status. No remittances, arrears, loans (1130), prepayments (2120), or expenses are posted until you explicitly match and reconcile each line.
           </div>
         </div>
 

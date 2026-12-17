@@ -16,7 +16,9 @@ public enum StatementLineMatchStatus
     AutoMatched = 1,
     ManuallyAllocated = 2,
     Ignored = 3,
-    Reversed = 4
+    Reversed = 4,
+    PendingMatch = 5,
+    UnallocatedInflow = 6
 }
 
 public class BankStatementImport : BaseEntity

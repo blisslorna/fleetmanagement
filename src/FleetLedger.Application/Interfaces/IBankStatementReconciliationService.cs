@@ -50,6 +50,11 @@ public interface IBankStatementReconciliationService
         IgnoreStatementLineRequestDto request,
         string actorUserName);
 
+    Task<Result<BankStatementLineDto>> MarkLineUnallocatedAsync(
+        int lineId,
+        string? notes,
+        string actorUserName);
+
     Task<Result<MonthlyReconciliationSummaryDto>> ConfirmMonthlyReconciliationAsync(
         ConfirmMonthlyReconciliationRequestDto request,
         string actorUserId,

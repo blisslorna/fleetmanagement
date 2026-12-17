@@ -23,6 +23,7 @@ public class ReconciliationController(
     private readonly IFleetPushService? _pushService = pushService;
 
     private static readonly string[] AllowedExtensions = [".csv", ".xlsx", ".xlsm"];
+    private static readonly JsonSerializerOptions MappingJsonOptions = new() { PropertyNameCaseInsensitive = true };
     private const long MaxFileSizeBytes = 10 * 1024 * 1024; // 10 MB
 
     private static StatementColumnMappingDto? ParseMappingJson(string? json)
@@ -30,7 +31,7 @@ public class ReconciliationController(
         if (string.IsNullOrWhiteSpace(json)) return null;
         try
         {
-            return JsonSerializer.Deserialize<StatementColumnMappingDto>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            return JsonSerializer.Deserialize<StatementColumnMappingDto>(json, MappingJsonOptions);
         }
         catch
         {
@@ -38,7 +39,7 @@ public class ReconciliationController(
         }
     }
 
-    private IActionResult? ValidateUpload(IFormFile? file)
+    private BadRequestObjectResult? ValidateUpload(IFormFile? file)
     {
         if (file == null || file.Length == 0)
             return BadRequest(new { success = false, message = "Please select a non-empty CSV or Excel (.xlsx) statement file." });
@@ -48,6 +49,28 @@ public class ReconciliationController(
         if (Array.IndexOf(AllowedExtensions, ext) < 0)
             return BadRequest(new { success = false, message = "Unsupported file format. Upload a .csv or .xlsx bank statement." });
         return null;
+    }
+
+    [HttpGet("template")]
+    [RequirePermission("financial.reconcile", "financial.view")]
+    public IActionResult DownloadTemplate([FromQuery] string format = "csv")
+    {
+        if (!string.IsNullOrWhiteSpace(format) && !string.Equals(format.Trim(), "csv", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { success = false, message = "Only 'csv' template format is currently supported." });
+
+        var todayEat = FleetLedger.Application.Common.BusinessTime.GetCurrentBusinessDateEat();
+        var d1 = todayEat.AddDays(-2).ToString("yyyy-MM-dd");
+        var d2 = todayEat.AddDays(-1).ToString("yyyy-MM-dd");
+        var d3 = todayEat.ToString("yyyy-MM-dd");
+
+        var csv = new System.Text.StringBuilder();
+        csv.AppendLine("TransactionDate,Reference,CounterpartyName,Description,CreditKes,DebitKes,RunningBalanceKes");
+        csv.AppendLine($"{d1},MPESA-Q12345,Lorna Njoki,MPESA Paybill Remittance KCB 456B,18000.00,,118000.00");
+        csv.AppendLine($"{d2},BNK-CHG-01,Equity Bank,Monthly Account Maintenance Fee,,500.00,117500.00");
+        csv.AppendLine($"{d3},MPESA-Q12349,Moses Kiogora,MPESA Deposit Daily Target KAE 245E,18000.00,,135500.00");
+
+        var bytes = System.Text.Encoding.UTF8.GetBytes(csv.ToString());
+        return File(bytes, "text/csv; charset=utf-8", "FleetLedger_BankStatement_Template.csv");
     }
 
     [HttpPost("import/preview")]
@@ -162,6 +185,16 @@ public class ReconciliationController(
     {
         string actor = User?.Identity?.Name ?? "Owner";
         var result = await _reconService.IgnoreLineAsync(lineId, request, actor);
+        if (!result.IsSuccess) return BadRequest(new { success = false, message = result.ErrorMessage });
+        return Ok(result.Value);
+    }
+
+    [HttpPost("lines/{lineId:int}/mark-unallocated")]
+    [RequirePermission("financial.reconcile")]
+    public async Task<IActionResult> MarkUnallocated(int lineId, [FromBody] IgnoreStatementLineRequestDto? request = null)
+    {
+        string actor = User?.Identity?.Name ?? "Owner";
+        var result = await _reconService.MarkLineUnallocatedAsync(lineId, request?.Reason, actor);
         if (!result.IsSuccess) return BadRequest(new { success = false, message = result.ErrorMessage });
         return Ok(result.Value);
     }

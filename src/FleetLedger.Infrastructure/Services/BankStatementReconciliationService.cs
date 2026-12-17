@@ -19,24 +19,33 @@ using FleetLedger.Infrastructure.Data;
 
 namespace FleetLedger.Infrastructure.Services;
 
-public class BankStatementReconciliationService(
+public partial class BankStatementReconciliationService(
     FleetLedgerDbContext dbContext,
     IPaymentAllocationService allocationService,
     IExpenseService expenseService,
     IAuditService auditService) : IBankStatementReconciliationService
 {
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhitespaceRegex();
+
+    [GeneratedRegex(@"^(MPESA|M-PESA|PAYBILL|TILL|EFT|RTGS|PESALINK|AGENT|DEPOSIT|FUNDS\s+RECEIVED\s+FROM|RECEIVED\s+FROM|TRANSFER\s+FROM|FROM)\s*[-:/]?\s*", RegexOptions.IgnoreCase)]
+    private static partial Regex CounterpartyPrefixRegex();
+
+    [GeneratedRegex(@"\D")]
+    private static partial Regex NonDigitsRegex();
     private readonly FleetLedgerDbContext _dbContext = dbContext;
     private readonly IPaymentAllocationService _allocationService = allocationService;
     private readonly IExpenseService _expenseService = expenseService;
     private readonly IAuditService _auditService = auditService;
 
-    private static readonly string[] DateHeaderHints = ["transaction date", "txn date", "trans date", "posting date", "date", "completion time", "value date"];
+    private static readonly string[] DateHeaderHints = ["transactiondate", "transaction date", "txn date", "trans date", "posting date", "date", "completion time", "value date"];
     private static readonly string[] DescHeaderHints = ["description", "narrative", "narratives", "details", "particulars", "memo", "remarks", "other party info"];
+    private static readonly string[] CounterpartyHeaderHints = ["counterpartyname", "counterparty", "depositor", "payer", "customer name", "party"];
     private static readonly string[] RefHeaderHints = ["reference", "ref", "receipt no", "receipt", "transaction id", "trans id", "cheque", "doc no"];
-    private static readonly string[] CreditHeaderHints = ["credit", "deposit", "paid in", "money in", "cr", "inflow"];
-    private static readonly string[] DebitHeaderHints = ["debit", "withdrawal", "withdrawn", "paid out", "money out", "dr", "outflow"];
-    private static readonly string[] AmountHeaderHints = ["amount", "transaction amount", "value"];
-    private static readonly string[] BalanceHeaderHints = ["running balance", "balance", "closing balance", "bal"];
+    private static readonly string[] CreditHeaderHints = ["creditkes", "credit", "deposit", "paid in", "money in", "cr", "inflow"];
+    private static readonly string[] DebitHeaderHints = ["debitkes", "debit", "withdrawal", "withdrawn", "paid out", "money out", "dr", "outflow"];
+    private static readonly string[] AmountHeaderHints = ["amountkes", "amount", "transaction amount", "value"];
+    private static readonly string[] BalanceHeaderHints = ["runningbalancekes", "running balance", "balance", "closing balance", "bal"];
 
     private async Task<(int Id, string Code, string Name, List<BankAccountOptionDto> AllOptions)> ResolveBankAccountAsync(int? bankAccountId)
     {
@@ -287,7 +296,7 @@ public class BankStatementReconciliationService(
         decimal? runningBalanceKes,
         int fallbackSequence)
     {
-        string normRef = Regex.Replace((reference ?? string.Empty).Trim().ToUpperInvariant(), @"\s+", " ");
+        string normRef = WhitespaceRegex().Replace((reference ?? string.Empty).Trim().ToUpperInvariant(), " ");
         string balOrSeq = runningBalanceKes.HasValue
             ? runningBalanceKes.Value.ToString("F2", CultureInfo.InvariantCulture)
             : $"SEQ:{fallbackSequence}";
@@ -300,7 +309,7 @@ public class BankStatementReconciliationService(
     {
         if (string.IsNullOrWhiteSpace(description)) return null;
         // Strip common M-Pesa / Kenyan bank narrative prefixes
-        var cleaned = Regex.Replace(description, @"(?i)^(MPESA|M-PESA|PAYBILL|TILL|EFT|RTGS|PESALINK|AGENT|DEPOSIT|FUNDS\s+RECEIVED\s+FROM|RECEIVED\s+FROM|TRANSFER\s+FROM|FROM)\s*[-:/]?\s*", "").Trim();
+        var cleaned = CounterpartyPrefixRegex().Replace(description, "").Trim();
         return cleaned.Length > 180 ? cleaned[..180] : cleaned;
     }
 
@@ -407,7 +416,11 @@ public class BankStatementReconciliationService(
             seqCounter[seqKey] = seq;
 
             string fp = ComputeFingerprintHash(acctId, txDate, dir, amount, reference, runningBal, seq);
-            string? counterparty = ExtractCounterparty(desc);
+            var counterpartyCol = DetectHeader(headers, null, CounterpartyHeaderHints);
+            string explicitCounterparty = GetVal(counterpartyCol);
+            string? counterparty = !string.IsNullOrWhiteSpace(explicitCounterparty)
+                ? explicitCounterparty.Trim()
+                : ExtractCounterparty(desc);
 
             string rowStatus = "New";
             string? statusNote = null;
@@ -452,7 +465,7 @@ public class BankStatementReconciliationService(
                     {
                         best = Math.Max(best, 92m);
                     }
-                    var phoneDigits = Regex.Replace(drv.PhoneNumber ?? string.Empty, @"\D", "");
+                    var phoneDigits = NonDigitsRegex().Replace(drv.PhoneNumber ?? string.Empty, "");
                     if (phoneDigits.Length >= 9)
                     {
                         var last9 = phoneDigits[^9..];
@@ -617,7 +630,8 @@ public class BankStatementReconciliationService(
                     AmountKes = row.AmountKes,
                     RunningBalanceKes = row.RunningBalanceKes,
                     FingerprintHash = row.FingerprintHash,
-                    MatchStatus = StatementLineMatchStatus.Unmatched,
+                    // Always stage imported lines as PendingMatch; never auto-settle remittances or post GL entries on import.
+                    MatchStatus = StatementLineMatchStatus.PendingMatch,
                     MatchedDriverId = row.SuggestedDriverId,
                     MatchedVehicleId = row.SuggestedVehicleId,
                     MatchConfidence = row.MatchConfidence
@@ -630,37 +644,15 @@ public class BankStatementReconciliationService(
             await _dbContext.SaveChangesAsync();
 
             int autoMatchedCount = 0;
-            if (autoMatchHighConfidence)
-            {
-                foreach (var (line, row) in insertedLines)
-                {
-                    if (line.Direction == StatementLineDirection.Credit
-                        && row.SuggestedDriverId.HasValue
-                        && row.SuggestedVehicleId.HasValue
-                        && (row.MatchConfidence ?? 0m) >= 90m)
-                    {
-                        var allocRes = await AllocateLineCoreAsync(
-                            line,
-                            row.SuggestedDriverId.Value,
-                            row.SuggestedVehicleId.Value,
-                            StatementLineMatchStatus.AutoMatched,
-                            $"Auto-matched ({row.MatchConfidence:0}% confidence) during statement import #{import.Id}",
-                            saveAlias: false,
-                            actor);
-                        if (allocRes.IsSuccess) autoMatchedCount++;
-                    }
-                }
-            }
-
-            int unmatchedCount = insertedLines.Count - autoMatchedCount;
+            int unmatchedCount = insertedLines.Count;
 
             await _auditService.LogAsync(
                 action: "BankStatementImported",
                 entity: "BankStatementImport",
                 entityId: import.Id.ToString(),
                 oldValue: null,
-                newValue: $"File={import.FileName} ({import.FileFormat}), Imported={import.ImportedRows}, DuplicatesSkipped={import.DuplicateRowsSkipped}, ClosedSkipped={import.ClosedPeriodRowsSkipped}, AutoMatched={autoMatchedCount}, Unmatched={unmatchedCount}",
-                description: $"[Financial & Accounting] Imported {import.FileFormat} bank statement '{import.FileName}' into {import.BankAccountName} by {actor} at {nowEat:yyyy-MM-dd HH:mm} EAT ({import.ImportedRows} new, {import.DuplicateRowsSkipped} duplicates skipped).",
+                newValue: $"ImportId={import.Id}, File={import.FileName} ({import.FileFormat}), Imported={import.ImportedRows}, DuplicatesSkipped={import.DuplicateRowsSkipped}, ClosedSkipped={import.ClosedPeriodRowsSkipped}, StagedStatus=PendingMatch",
+                description: $"[Financial & Accounting] Imported {import.FileFormat} bank statement '{import.FileName}' into {import.BankAccountName} by {actor} at {nowEat:yyyy-MM-dd HH:mm} EAT ({import.ImportedRows} staged as Pending Match, {import.DuplicateRowsSkipped} duplicates skipped).",
                 performedBy: actor);
 
             if (tx != null) await tx.CommitAsync();
@@ -796,12 +788,12 @@ public class BankStatementReconciliationService(
         if (!res.IsSuccess) return Result<BankStatementLineDto>.Failure(res.ErrorMessage ?? "Allocation failed.");
 
         await _auditService.LogAsync(
-            action: "BankLineMatched",
+            action: "BankLineReconciled",
             entity: "BankStatementLine",
             entityId: line.Id.ToString(),
             oldValue: $"MatchStatus={prevStatus}",
             newValue: $"MatchStatus={line.MatchStatus}, DriverId={line.MatchedDriverId}, VehicleId={line.MatchedVehicleId}, PaymentId={line.LinkedPaymentId}, Applied={line.AppliedSummary}",
-            description: $"[Financial & Accounting] Bank statement line #{line.Id} (KES {line.AmountKes:N2} on {line.TransactionDate:yyyy-MM-dd}) allocated FIFO by {actor}: {line.AppliedSummary}.",
+            description: $"[Financial & Accounting] Bank statement line #{line.Id} (KES {line.AmountKes:N2} on {line.TransactionDate:yyyy-MM-dd}) matched & allocated FIFO by {actor}: {line.AppliedSummary}.",
             performedBy: actor);
 
         var dto = await MapSingleLineDtoAsync(line.Id);
@@ -900,6 +892,39 @@ public class BankStatementReconciliationService(
         return Result<BankStatementLineDto>.Success(dto!);
     }
 
+    public async Task<Result<BankStatementLineDto>> MarkLineUnallocatedAsync(
+        int lineId,
+        string? notes,
+        string actorUserName)
+    {
+        var line = await _dbContext.BankStatementLines.FirstOrDefaultAsync(l => l.Id == lineId);
+        if (line == null) return Result<BankStatementLineDto>.Failure($"Statement line #{lineId} not found.");
+        if (line.Direction != StatementLineDirection.Credit)
+            return Result<BankStatementLineDto>.Failure("Only Credit (inflow) statement lines can be marked as Unallocated Inflow.");
+        if (line.MatchStatus is StatementLineMatchStatus.AutoMatched or StatementLineMatchStatus.ManuallyAllocated)
+            return Result<BankStatementLineDto>.Failure("Statement line is already matched/allocated.");
+
+        string actor = string.IsNullOrWhiteSpace(actorUserName) ? "Owner" : actorUserName.Trim();
+        var prevStatus = line.MatchStatus;
+        line.MatchStatus = StatementLineMatchStatus.UnallocatedInflow;
+        line.AppliedSummary = string.IsNullOrWhiteSpace(notes) ? "Unallocated Inflow (awaiting driver identification)" : $"Unallocated Inflow: {notes.Trim()}";
+        line.Notes = notes?.Trim();
+        line.UpdatedAt = DateTime.UtcNow;
+        await _dbContext.SaveChangesAsync();
+
+        await _auditService.LogAsync(
+            action: "BankLineMatched",
+            entity: "BankStatementLine",
+            entityId: line.Id.ToString(),
+            oldValue: $"MatchStatus={prevStatus}",
+            newValue: $"MatchStatus=UnallocatedInflow, Notes={line.Notes ?? "None"}",
+            description: $"[Financial & Accounting] Bank statement credit #{line.Id} (KES {line.AmountKes:N2}) marked as Unallocated Inflow by {actor}.",
+            performedBy: actor);
+
+        var dto = await MapSingleLineDtoAsync(line.Id);
+        return Result<BankStatementLineDto>.Success(dto!);
+    }
+
     private async Task<List<BankStatementLineDto>> MapLineDtosAsync(List<BankStatementLine> lines)
     {
         var paymentIds = lines.Where(l => l.LinkedPaymentId.HasValue).Select(l => l.LinkedPaymentId!.Value).Distinct().ToList();
@@ -940,13 +965,19 @@ public class BankStatementReconciliationService(
 
         return [.. lines.Select(l =>
         {
-            var chips = l.LinkedPaymentId.HasValue && allocsByPay.TryGetValue(l.LinkedPaymentId.Value, out var ch)
+            List<StatementLineAllocationChipDto> chips = l.LinkedPaymentId.HasValue && allocsByPay.TryGetValue(l.LinkedPaymentId.Value, out var ch)
                 ? ch
-                : new List<StatementLineAllocationChipDto>();
+                : [];
 
             DateOnly? paidOn = chips.Count > 0 ? chips[0].PaidOn : (l.LinkedPaymentId.HasValue ? l.TransactionDate : null);
             string appliedToSummary;
-            if (l.MatchStatus == StatementLineMatchStatus.Unmatched)
+            if (l.MatchStatus == StatementLineMatchStatus.PendingMatch)
+            {
+                appliedToSummary = l.MatchedDriver != null
+                    ? $"Pending Match · Suggested: {l.MatchedDriver.FullName}"
+                    : "Pending Match";
+            }
+            else if (l.MatchStatus == StatementLineMatchStatus.UnallocatedInflow || l.MatchStatus == StatementLineMatchStatus.Unmatched)
             {
                 appliedToSummary = l.Direction == StatementLineDirection.Credit ? "Unallocated Inflow" : "Unmatched Debit";
             }
@@ -1053,15 +1084,16 @@ public class BankStatementReconciliationService(
             ?? lines.LastOrDefault(l => l.RunningBalanceKes.HasValue)?.RunningBalanceKes
             ?? openingBal;
 
-        bool IsAccounted(BankStatementLine l) => l.MatchStatus is StatementLineMatchStatus.AutoMatched or StatementLineMatchStatus.ManuallyAllocated or StatementLineMatchStatus.Ignored;
+        static bool IsAccounted(BankStatementLine l) => l.MatchStatus is StatementLineMatchStatus.AutoMatched or StatementLineMatchStatus.ManuallyAllocated or StatementLineMatchStatus.Ignored;
 
         decimal matchedCredits = lines.Where(l => l.Direction == StatementLineDirection.Credit && IsAccounted(l)).Sum(l => l.AmountKes);
         decimal matchedDebits = lines.Where(l => l.Direction == StatementLineDirection.Debit && IsAccounted(l)).Sum(l => l.AmountKes);
         decimal expectedClosing = Math.Round(openingBal + matchedCredits - matchedDebits, 2, MidpointRounding.AwayFromZero);
         decimal difference = Math.Round(expectedClosing - closingBal, 2, MidpointRounding.AwayFromZero);
 
-        var unmatchedCredits = lines.Where(l => l.Direction == StatementLineDirection.Credit && l.MatchStatus == StatementLineMatchStatus.Unmatched).ToList();
-        var unmatchedDebits = lines.Where(l => l.Direction == StatementLineDirection.Debit && l.MatchStatus == StatementLineMatchStatus.Unmatched).ToList();
+        static bool IsUnresolved(BankStatementLine l) => l.MatchStatus is StatementLineMatchStatus.Unmatched or StatementLineMatchStatus.PendingMatch or StatementLineMatchStatus.UnallocatedInflow;
+        var unmatchedCredits = lines.Where(l => l.Direction == StatementLineDirection.Credit && IsUnresolved(l)).ToList();
+        var unmatchedDebits = lines.Where(l => l.Direction == StatementLineDirection.Debit && IsUnresolved(l)).ToList();
         decimal bankCharges = lines
             .Where(l => l.Direction == StatementLineDirection.Debit && l.LinkedExpense?.Category == ExpenseCategory.BankAndMobileMoneyFees)
             .Sum(l => l.AmountKes);
@@ -1120,7 +1152,7 @@ public class BankStatementReconciliationService(
         {
             int yr = todayEat.Year;
             int mo = todayEat.Month;
-            if (!string.IsNullOrWhiteSpace(month) && month.Length >= 7 && int.TryParse(month[..4], out var py) && int.TryParse(month.Substring(5, 2), out var pm) && pm >= 1 && pm <= 12)
+            if (!string.IsNullOrWhiteSpace(month) && month.Length >= 7 && int.TryParse(month.AsSpan(0, 4), out var py) && int.TryParse(month.AsSpan(5, 2), out var pm) && pm >= 1 && pm <= 12)
             {
                 yr = py;
                 mo = pm;
@@ -1152,9 +1184,116 @@ public class BankStatementReconciliationService(
             .ToListAsync();
 
         var mapped = await MapLineDtosAsync(lines);
-        int unmatchedCount = lines.Count(l => l.MatchStatus == StatementLineMatchStatus.Unmatched);
-        decimal unallocInflows = lines
-            .Where(l => l.Direction == StatementLineDirection.Credit && l.MatchStatus == StatementLineMatchStatus.Unmatched)
+
+        // Also include live BankTransactions (webhooks / manual Cash & M-Pesa receipts / bank feed)
+        // in the same date range so reconciled payments and unmatched deposits appear in the unified table.
+        var rangeStartDt = rangeStart.ToDateTime(TimeOnly.MinValue);
+        var rangeEndDtExclusive = rangeEnd.AddDays(1).ToDateTime(TimeOnly.MinValue);
+        var linkedPaymentIds = new HashSet<int>(lines.Where(l => l.LinkedPaymentId.HasValue).Select(l => l.LinkedPaymentId!.Value));
+        var linkedRefs = new HashSet<string>(lines.Where(l => !string.IsNullOrWhiteSpace(l.Reference)).Select(l => l.Reference!.Trim()), StringComparer.OrdinalIgnoreCase);
+
+        var bankTxs = await _dbContext.BankTransactions
+            .AsNoTracking()
+            .Include(b => b.Payment)
+                .ThenInclude(p => p!.Driver)
+            .Include(b => b.Payment)
+                .ThenInclude(p => p!.Vehicle)
+            .Where(b => b.TransactionDate >= rangeStartDt && b.TransactionDate < rangeEndDtExclusive)
+            .OrderByDescending(b => b.TransactionDate)
+            .ThenByDescending(b => b.Id)
+            .ToListAsync();
+
+        var extraBankTxs = bankTxs.Where(b =>
+            (!b.PaymentId.HasValue || !linkedPaymentIds.Contains(b.PaymentId.Value)) &&
+            (string.IsNullOrWhiteSpace(b.ExternalTransactionReference) || !linkedRefs.Contains(b.ExternalTransactionReference.Trim()))
+        ).ToList();
+
+        if (extraBankTxs.Count > 0)
+        {
+            var txPayIds = extraBankTxs.Where(b => b.PaymentId.HasValue).Select(b => b.PaymentId!.Value).Distinct().ToList();
+            var txAllocsByPay = new Dictionary<int, List<StatementLineAllocationChipDto>>();
+            if (txPayIds.Count > 0)
+            {
+                var txAllocs = await _dbContext.PaymentAllocations
+                    .AsNoTracking()
+                    .Include(a => a.Payment)
+                    .Include(a => a.DailyRemittance)
+                    .Where(a => txPayIds.Contains(a.PaymentId))
+                    .OrderBy(a => a.DailyRemittance.RemittanceDate)
+                    .ToListAsync();
+
+                foreach (var a in txAllocs)
+                {
+                    if (!txAllocsByPay.TryGetValue(a.PaymentId, out var list))
+                    {
+                        list = [];
+                        txAllocsByPay[a.PaymentId] = list;
+                    }
+                    var paidOnDate = DateOnly.FromDateTime(a.Payment.PaymentDate);
+                    var settledDate = DateOnly.FromDateTime(a.DailyRemittance.RemittanceDate);
+                    string allocType = a.VehiclePrepaymentId.HasValue
+                        ? "2120 Prepayment"
+                        : (settledDate < paidOnDate ? "Arrears (FIFO)" : "Daily Remittance");
+                    list.Add(new StatementLineAllocationChipDto(a.Id, paidOnDate, settledDate, a.AllocatedAmount, a.Status.ToString(), allocType));
+                }
+            }
+
+            foreach (var bt in extraBankTxs)
+            {
+                var txDateOnly = DateOnly.FromDateTime(bt.TransactionDate);
+                List<StatementLineAllocationChipDto> chips = bt.PaymentId.HasValue && txAllocsByPay.TryGetValue(bt.PaymentId.Value, out var cList)
+                    ? cList
+                    : [];
+
+                string matchStatus = bt.Status switch
+                {
+                    BankTransactionStatus.Reversed => "Reversed",
+                    BankTransactionStatus.Ignored => "Ignored",
+                    BankTransactionStatus.AutoReconciled => "AutoMatched",
+                    BankTransactionStatus.Confirmed or BankTransactionStatus.ManuallyReconciled => "ManuallyAllocated",
+                    _ => bt.PaymentId.HasValue ? "ManuallyAllocated" : "Unmatched"
+                };
+
+                string appliedTo;
+                if (matchStatus == "Reversed") appliedTo = "Reversed";
+                else if (matchStatus == "Ignored") appliedTo = "Ignored";
+                else if (matchStatus == "Unmatched") appliedTo = "Unallocated Inflow";
+                else if (chips.Count > 1) appliedTo = $"{chips.Min(c => c.SettledForDate):MMM d}–{chips.Max(c => c.SettledForDate):MMM d} ({chips.Count} days)";
+                else if (chips.Count == 1) appliedTo = $"{chips[0].SettledForDate:MMM d, yyyy} ({chips[0].AllocationType})";
+                else appliedTo = bt.Payment?.Vehicle != null ? $"Credited to {bt.Payment.Vehicle.RegistrationNumber}" : "Reconciled";
+
+                mapped.Add(new BankStatementLineDto(
+                    Id: -bt.Id,
+                    ImportId: 0,
+                    BankAccountId: acctId,
+                    TransactionDate: txDateOnly,
+                    ValueDate: null,
+                    Reference: bt.ExternalTransactionReference,
+                    Description: $"{bt.BankName} • {bt.DepositorName}".Trim(' ', '•'),
+                    CounterpartyName: bt.DepositorName,
+                    Direction: "Credit",
+                    AmountKes: bt.Amount,
+                    RunningBalanceKes: null,
+                    MatchStatus: matchStatus,
+                    MatchedDriverId: bt.Payment?.DriverId,
+                    MatchedDriverName: bt.Payment?.Driver?.FullName,
+                    MatchedVehicleId: bt.Payment?.VehicleId,
+                    MatchedVehicleReg: bt.Payment?.Vehicle?.RegistrationNumber,
+                    LinkedPaymentId: bt.PaymentId,
+                    LinkedExpenseId: null,
+                    AppliedSummary: appliedTo,
+                    Allocations: chips,
+                    PaidOn: bt.PaymentId.HasValue ? txDateOnly : null,
+                    AppliedToSummary: appliedTo
+                ));
+            }
+
+            mapped = [.. mapped.OrderByDescending(x => x.TransactionDate).ThenByDescending(x => Math.Abs(x.Id))];
+        }
+
+        int unmatchedCount = mapped.Count(l => l.MatchStatus == "Unmatched");
+        decimal unallocInflows = mapped
+            .Where(l => l.Direction == "Credit" && l.MatchStatus == "Unmatched")
             .Sum(l => l.AmountKes);
 
         return Result<ReconciliationSummaryResponseDto>.Success(new ReconciliationSummaryResponseDto(

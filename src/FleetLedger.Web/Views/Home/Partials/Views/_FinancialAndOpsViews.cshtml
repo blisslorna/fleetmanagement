@@ -183,6 +183,9 @@
                   <button type="button" class="btn btn-primary btn-sm" data-perm-any="financial.reconcile" onclick="FleetLedger.openImportStatementModal()">
                     📤 Import Statement (CSV/Excel)
                   </button>
+                  <a href="/api/reconciliation/template?format=csv" class="btn btn-secondary btn-sm" style="text-decoration:none;" download>
+                    ⬇ Download Template
+                  </a>
                   <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.reconcile,financial.remittance" onclick="FleetLedger.openManualReceiptModal()">
                     + Record Cash / M-Pesa
                   </button>
@@ -219,6 +222,7 @@
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 18px; border-bottom:1px solid var(--border-color); background:var(--bg-body);">
                 <div class="fl-segmented-group">
                   <button type="button" class="btn btn-sm btn-primary" data-stmt-pill="all" onclick="FleetLedger.setStatementFilterPill('all')">All</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-stmt-pill="pending" onclick="FleetLedger.setStatementFilterPill('pending')">Pending Match</button>
                   <button type="button" class="btn btn-sm btn-secondary" data-stmt-pill="unmatched" onclick="FleetLedger.setStatementFilterPill('unmatched')">Unmatched / Unallocated</button>
                   <button type="button" class="btn btn-sm btn-secondary" data-stmt-pill="allocated" onclick="FleetLedger.setStatementFilterPill('allocated')">Allocated</button>
                   <button type="button" class="btn btn-sm btn-secondary" data-stmt-pill="debits" onclick="FleetLedger.setStatementFilterPill('debits')">Debits / Expenses</button>

@@ -129,7 +129,7 @@
         const allLines = data.lines || [];
         const credits = allLines.filter(l => l.direction === 'Credit');
         const matchedCredits = credits.filter(l => l.matchStatus === 'AutoMatched' || l.matchStatus === 'ManuallyAllocated');
-        const unmatchedAll = allLines.filter(l => l.matchStatus === 'Unmatched');
+        const unmatchedAll = allLines.filter(l => l.matchStatus === 'Unmatched' || l.matchStatus === 'PendingMatch' || l.matchStatus === 'UnallocatedInflow');
         const kpiTotalAmt = document.getElementById('bank-kpi-total-amount');
         const kpiTotalCnt = document.getElementById('bank-kpi-total-count');
         const kpiAuto = document.getElementById('bank-kpi-auto');
@@ -156,7 +156,8 @@
       const q = (document.getElementById('stmt-recon-search')?.value || '').trim().toLowerCase();
 
       const filtered = rawLines.filter(l => {
-        if (pill === 'unmatched' && l.matchStatus !== 'Unmatched') return false;
+        if (pill === 'pending' && l.matchStatus !== 'PendingMatch') return false;
+        if (pill === 'unmatched' && l.matchStatus !== 'Unmatched' && l.matchStatus !== 'PendingMatch' && l.matchStatus !== 'UnallocatedInflow') return false;
         if (pill === 'allocated' && l.matchStatus !== 'AutoMatched' && l.matchStatus !== 'ManuallyAllocated') return false;
         if (pill === 'debits' && l.direction !== 'Debit') return false;
         if (pill === 'reversed' && l.matchStatus !== 'Reversed') return false;
@@ -178,15 +179,20 @@
       tbody.innerHTML = filtered.map(l => {
         const isCredit = l.direction === 'Credit';
         const hasAllocs = Array.isArray(l.allocations) && l.allocations.length > 0;
-        const canExpand = hasAllocs || l.linkedPaymentId || l.linkedExpenseId || l.matchStatus === 'Unmatched';
+        const isPendingOrUnmatched = l.matchStatus === 'PendingMatch' || l.matchStatus === 'Unmatched' || l.matchStatus === 'UnallocatedInflow';
+        const canExpand = hasAllocs || l.linkedPaymentId || l.linkedExpenseId || isPendingOrUnmatched;
         const isExpanded = !!this._stmtExpandedIds[l.id];
 
         const stColor = (l.matchStatus === 'AutoMatched' || l.matchStatus === 'ManuallyAllocated')
           ? 'badge-success'
-          : (l.matchStatus === 'Unmatched' ? 'badge-warning' : 'badge-secondary');
-        const stLabel = l.matchStatus === 'AutoMatched'
-          ? 'Auto-Matched'
-          : (l.matchStatus === 'ManuallyAllocated' ? 'Allocated' : l.matchStatus);
+          : (isPendingOrUnmatched ? 'badge-warning' : 'badge-secondary');
+        const stLabel = l.matchStatus === 'PendingMatch'
+          ? 'Pending Match'
+          : l.matchStatus === 'UnallocatedInflow'
+            ? 'Unallocated Inflow'
+            : l.matchStatus === 'AutoMatched'
+              ? 'Auto-Matched'
+              : (l.matchStatus === 'ManuallyAllocated' ? 'Matched' : l.matchStatus);
         const appliedText = l.appliedToSummary || l.appliedSummary || (isCredit ? 'Unallocated Inflow' : 'Unmatched Debit');
 
         const expandBtn = canExpand
@@ -194,12 +200,17 @@
           : '';
 
         let actionsHtml = '';
-        if (l.matchStatus === 'Unmatched') {
-          actionsHtml = isCredit
-            ? `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 9px; font-size:0.74rem;" onclick="FleetLedger.openStatementAllocateModal(${l.id})">Allocate</button>
-               <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.ignoreStatementLine(${l.id})">Ignore</button>`
-            : `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 9px; font-size:0.74rem;" onclick="FleetLedger.openStatementExpenseModal(${l.id})">Record Expense</button>
-               <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.ignoreStatementLine(${l.id})">Ignore</button>`;
+        if (isPendingOrUnmatched) {
+          if (l.id < 0) {
+            actionsHtml = `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 9px; font-size:0.74rem;" onclick="FleetLedger.openReconModal(${Math.abs(l.id)})">Review &amp; Match</button>`;
+          } else {
+            actionsHtml = isCredit
+              ? `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 9px; font-size:0.74rem;" onclick="FleetLedger.openStatementAllocateModal(${l.id})">Match &amp; Allocate</button>
+                 ${l.matchStatus !== 'UnallocatedInflow' ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.markStatementLineUnallocated(${l.id})">Mark Unallocated</button>` : ''}
+                 <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.ignoreStatementLine(${l.id})">Ignore</button>`
+              : `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 9px; font-size:0.74rem;" onclick="FleetLedger.openStatementExpenseModal(${l.id})">Record Expense</button>
+                 <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.ignoreStatementLine(${l.id})">Ignore</button>`;
+          }
         } else if (isOwner && l.linkedPaymentId && l.matchStatus !== 'Reversed') {
           actionsHtml = `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem; color:#D97706; border-color:rgba(217,119,6,0.45);" onclick="FleetLedger.openReverseEntryModal('Payment', ${l.linkedPaymentId}, 'Payment #${l.linkedPaymentId} (${this.escapeHtml(l.reference || l.transactionDate)})')">↺ Reverse</button>`;
         } else if (isOwner && l.linkedExpenseId && l.matchStatus !== 'Reversed') {
@@ -376,7 +387,7 @@
       const cb = document.getElementById('imp-stmt-close-bal')?.value;
       if (ob !== '' && ob != null) fd.append('openingBalanceKes', ob);
       if (cb !== '' && cb != null) fd.append('closingBalanceKes', cb);
-      fd.append('autoMatchHighConfidence', document.getElementById('imp-stmt-automatch')?.checked ? 'true' : 'false');
+      fd.append('autoMatchHighConfidence', 'false');
 
       try {
         const res = await fetch('/api/reconciliation/import/commit', { method: 'POST', body: fd });
@@ -384,7 +395,8 @@
         if (!res.ok) throw new Error(data.message || 'Statement import failed.');
 
         this.closeModal('modal-import-statement');
-        this.showToast(`Imported ${data.importedRows} line(s) (${data.duplicateRowsSkipped} duplicate(s) skipped, ${data.autoMatchedCount} auto-matched).`, 'success');
+        this.showToast(`Staged ${data.importedRows} line(s) as Pending Match (${data.duplicateRowsSkipped} duplicate(s) skipped). Review and match each line below.`, 'success');
+        this.setStatementFilterPill('pending');
         await this.loadStatementReconciliation();
         if (typeof this.loadDashboard === 'function') this.loadDashboard();
       } catch (err) {
@@ -464,6 +476,20 @@
       if (!res.ok) { this.showToast(data.message || 'Failed to record expense.', 'error'); return; }
       this.closeModal('modal-stmt-expense');
       this.showToast(`Debit booked as ${data.appliedSummary || 'Expense'}.`, 'success');
+      await this.loadStatementReconciliation();
+    },
+
+    markStatementLineUnallocated: async function (lineId) {
+      const notes = prompt('Optional note for marking this credit as Unallocated Inflow (tracked without settling arrears):', 'Awaiting driver confirmation');
+      if (notes === null) return;
+      const res = await fetch(`/api/reconciliation/lines/${lineId}/mark-unallocated`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: notes.trim() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { this.showToast(data.message || 'Failed to mark unallocated.', 'error'); return; }
+      this.showToast('Credit line marked as Unallocated Inflow.', 'success');
       await this.loadStatementReconciliation();
     },
 
