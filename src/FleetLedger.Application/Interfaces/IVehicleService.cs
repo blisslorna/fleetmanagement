@@ -18,6 +18,8 @@ public interface IVehicleService
     Task<Result> ChangeVehicleStatusAsync(VehicleStatusChangeDto dto);
     Task<Result<VehicleDisposalImpactDto>> GetVehicleDisposalImpactAsync(int vehicleId, DateOnly? saleDate = null);
     Task<Result<DisposeVehicleResultDto>> DisposeVehicleAsync(int vehicleId, DisposeVehicleRequestDto dto, string actorUserId, string actorUserName);
+    Task<Result<ReverseVehicleDisposalResultDto>> ReverseVehicleDisposalAsync(int vehicleId, ReverseVehicleDisposalRequestDto dto, string actorUserId, string actorUserName);
+    Task<Result<ReverseVehicleDowntimeResultDto>> ReverseVehicleDowntimeAsync(int downtimeId, ReverseVehicleDowntimeRequestDto dto, string actorUserName);
     Task<Result> SoftDeleteVehicleAsync(int vehicleId);
     Task<Result> DeleteVehicleAsync(int vehicleId);
 }

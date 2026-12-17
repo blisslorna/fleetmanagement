@@ -1504,4 +1504,341 @@ public class VehicleService(
 
         return Result.Success();
     }
+
+    public async Task<Result<ReverseVehicleDisposalResultDto>> ReverseVehicleDisposalAsync(
+        int vehicleId,
+        ReverseVehicleDisposalRequestDto dto,
+        string actorUserId,
+        string actorUserName)
+    {
+        if (dto == null || string.IsNullOrWhiteSpace(dto.Reason))
+            return Result<ReverseVehicleDisposalResultDto>.Failure("A plain-English reason is required to reverse a vehicle disposal.");
+
+        var vehicle = await _dbContext.Vehicles
+            .Include(v => v.Assignments)
+            .FirstOrDefaultAsync(v => v.Id == vehicleId);
+
+        if (vehicle == null)
+            return Result<ReverseVehicleDisposalResultDto>.Failure($"Vehicle with ID {vehicleId} not found.");
+
+        if (vehicle.Status != VehicleStatus.Sold && vehicle.Status != VehicleStatus.Decommissioned)
+            return Result<ReverseVehicleDisposalResultDto>.Failure(
+                $"Vehicle '{vehicle.RegistrationNumber}' is currently '{vehicle.Status}'. Only Sold or Decommissioned vehicles can have their disposal reversed.");
+
+        var effDate = dto.EffectiveDate == default
+            ? BusinessTime.GetCurrentBusinessDateEat()
+            : dto.EffectiveDate.ToDateTime(TimeOnly.MinValue);
+
+        bool isClosedPeriod = await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed
+                        && p.StartDate <= effDate
+                        && p.EndDate >= effDate);
+        if (isClosedPeriod)
+        {
+            return Result<ReverseVehicleDisposalResultDto>.Failure(
+                $"Cannot reverse disposal on {effDate:yyyy-MM-dd} because that date falls inside a closed accounting period. Choose an effective date in an open period.");
+        }
+
+        var previousStatus = vehicle.Status;
+        var priorSaleDate = vehicle.SaleDate;
+        var priorSalePrice = vehicle.SalePriceKes;
+        var priorBuyer = vehicle.BuyerName;
+        var priorDisposedAtUtc = vehicle.DisposedAtUtc;
+        var priorDisposedBy = vehicle.DisposedByUserId;
+        var actor = string.IsNullOrWhiteSpace(actorUserName) ? "Owner" : actorUserName.Trim();
+        var reason = dto.Reason.Trim();
+        var todayEat = BusinessTime.GetCurrentBusinessDateEat();
+        var nowEat = DateTime.UtcNow.AddHours(3);
+
+        var isRelational = _dbContext.Database.IsRelational();
+        using var transaction = isRelational ? await _dbContext.Database.BeginTransactionAsync() : null;
+
+        try
+        {
+            var warnings = new List<string>();
+
+            // 1. Restore vehicle to Active & clear active disposal fields (disposal event stays in audit history)
+            vehicle.Status = VehicleStatus.Active;
+            vehicle.SaleDate = null;
+            vehicle.SalePriceKes = null;
+            vehicle.BuyerName = null;
+            vehicle.DisposalReference = null;
+            vehicle.DisposedAtUtc = null;
+            vehicle.DisposedByUserId = null;
+            vehicle.UpdatedAt = DateTime.UtcNow;
+
+            // 2. Keep driver unassigned by default so we never silently pull a driver off another vehicle
+            bool hasActiveDriver = vehicle.Assignments.Any(a => a.Status == AssignmentStatus.Active);
+            if (!hasActiveDriver)
+            {
+                warnings.Add("Driver assignment remains unassigned. Assign a driver from Vehicle Details or Drivers before shifts begin.");
+            }
+
+            // 3. Warn about 2120 prepayment handling performed during disposal
+            var disposalWindowStart = priorSaleDate.HasValue
+                ? priorSaleDate.Value.ToDateTime(TimeOnly.MinValue).AddDays(-1)
+                : (priorDisposedAtUtc?.Date.AddDays(-1) ?? todayEat.AddDays(-30));
+
+            var prepaymentAdjustments = await _dbContext.VehiclePrepayments
+                .AsNoTracking()
+                .Where(vp => vp.VehicleId == vehicleId
+                          && vp.UpdatedAt >= disposalWindowStart
+                          && (vp.RefundedAmount > 0m || vp.AppliedAmount > 0m || vp.ReversedAmount > 0m))
+                .CountAsync();
+
+            if (prepaymentAdjustments > 0)
+            {
+                warnings.Add($"{prepaymentAdjustments} prepayment (GL 2120) movement(s) occurred around disposal (applied to arrears, transferred, or refunded). Review the Prepayments ledger separately if any adjustment is needed.");
+            }
+
+            // 4. Warn about cancelled future maintenance items
+            var cancelledMaint = await _dbContext.MaintenanceRecords
+                .AsNoTracking()
+                .Where(m => m.VehicleId == vehicleId && m.Status == MaintenanceStatus.Cancelled && m.ServiceDate >= disposalWindowStart)
+                .CountAsync();
+
+            if (cancelledMaint > 0)
+            {
+                warnings.Add($"{cancelledMaint} maintenance record(s) were cancelled during disposal and were not automatically re-scheduled. Re-schedule any still-needed workshop jobs manually.");
+            }
+
+            // 5. Resume daily remittance target generation from EffectiveDate onward (up to today EAT)
+            int resumedTargets = 0;
+            if (effDate <= todayEat && vehicle.ExpectedDailyRemittance > 0m)
+            {
+                var closedPeriods = await _dbContext.AccountingPeriods
+                    .AsNoTracking()
+                    .Where(p => p.Status == AccountingPeriodStatus.Closed)
+                    .Select(p => new { p.StartDate, p.EndDate })
+                    .ToListAsync();
+
+                var existingDates = await _dbContext.DailyRemittances
+                    .Where(r => r.VehicleId == vehicleId && r.RemittanceDate >= effDate && r.RemittanceDate <= todayEat)
+                    .Select(r => r.RemittanceDate.Date)
+                    .ToListAsync();
+                var existingSet = new HashSet<DateTime>(existingDates);
+
+                // Cap retroactive daily-row backfill to 31 days to avoid unintended bulk creation
+                var startGen = (todayEat - effDate).TotalDays > 31 ? todayEat.AddDays(-31) : effDate;
+                for (var d = startGen; d <= todayEat; d = d.AddDays(1))
+                {
+                    if (existingSet.Contains(d)) continue;
+                    if (closedPeriods.Any(p => p.StartDate <= d && p.EndDate >= d)) continue;
+
+                    _dbContext.DailyRemittances.Add(new DailyRemittance
+                    {
+                        VehicleId = vehicleId,
+                        DriverId = null,
+                        RemittanceDate = d,
+                        OriginalTarget = vehicle.ExpectedDailyRemittance,
+                        ExpectedAmount = vehicle.ExpectedDailyRemittance,
+                        Status = DailyRemittanceStatus.Pending,
+                        DayStatus = DailyRemittanceDayStatus.Open
+                    });
+                    resumedTargets++;
+                }
+            }
+
+            await _dbContext.SaveChangesAsync();
+
+            string beforeVal = $"Status={previousStatus}, SaleDate={priorSaleDate?.ToString("yyyy-MM-dd") ?? "None"}, SalePriceKES={priorSalePrice?.ToString("N2") ?? "0"}, Buyer={priorBuyer ?? "None"}, DisposedBy={priorDisposedBy ?? "Unknown"}";
+            string afterVal = $"Status=Active, EffectiveDate={effDate:yyyy-MM-dd}, DriverUnassigned={!hasActiveDriver}, ResumedTargets={resumedTargets}";
+
+            await _auditService.LogAsync(
+                action: "VehicleDisposalReversed",
+                entity: "Vehicle",
+                entityId: vehicle.Id.ToString(),
+                oldValue: beforeVal,
+                newValue: afterVal,
+                description: $"[Fleet & Vehicles] Disposal reversed for {vehicle.RegistrationNumber} by {actor} at {nowEat:yyyy-MM-dd HH:mm} EAT. Effective: {effDate:yyyy-MM-dd}. Reason: {reason}",
+                performedBy: actor);
+
+            if (transaction != null)
+                await transaction.CommitAsync();
+
+            return Result<ReverseVehicleDisposalResultDto>.Success(new ReverseVehicleDisposalResultDto(
+                VehicleId: vehicle.Id,
+                RegistrationNumber: vehicle.RegistrationNumber,
+                PreviousStatus: previousStatus.ToString(),
+                NewStatus: vehicle.Status.ToString(),
+                EffectiveDate: DateOnly.FromDateTime(effDate),
+                DriverUnassigned: !hasActiveDriver,
+                ResumedRemittanceTargetsCount: resumedTargets,
+                Warnings: warnings
+            ));
+        }
+        catch (Exception ex)
+        {
+            if (transaction != null)
+                await transaction.RollbackAsync();
+            return Result<ReverseVehicleDisposalResultDto>.Failure($"Failed to reverse vehicle disposal: {ex.Message}");
+        }
+    }
+
+    public async Task<Result<ReverseVehicleDowntimeResultDto>> ReverseVehicleDowntimeAsync(
+        int downtimeId,
+        ReverseVehicleDowntimeRequestDto dto,
+        string actorUserName)
+    {
+        if (dto == null || string.IsNullOrWhiteSpace(dto.Reason))
+            return Result<ReverseVehicleDowntimeResultDto>.Failure("A plain-English reason is required to reverse a grounding record.");
+
+        var downtime = await _dbContext.VehicleDowntimes
+            .Include(d => d.Vehicle)
+            .FirstOrDefaultAsync(d => d.Id == downtimeId);
+
+        if (downtime == null)
+            return Result<ReverseVehicleDowntimeResultDto>.Failure($"Vehicle downtime record #{downtimeId} not found.");
+
+        if (string.Equals(downtime.Status, "Reversed", StringComparison.OrdinalIgnoreCase))
+            return Result<ReverseVehicleDowntimeResultDto>.Failure($"Vehicle downtime record #{downtimeId} has already been reversed.");
+
+        var vehicle = downtime.Vehicle;
+        var actor = string.IsNullOrWhiteSpace(actorUserName) ? "Owner" : actorUserName.Trim();
+        var reason = dto.Reason.Trim();
+        var todayEat = BusinessTime.GetCurrentBusinessDateEat();
+        var nowUtc = DateTime.UtcNow;
+        var nowEat = nowUtc.AddHours(3);
+
+        var rangeStart = downtime.StartDate.Date;
+        var rangeEnd = (downtime.EndDate?.Date ?? todayEat);
+        if (rangeEnd < rangeStart) rangeEnd = rangeStart;
+
+        var isRelational = _dbContext.Database.IsRelational();
+        using var transaction = isRelational ? await _dbContext.Database.BeginTransactionAsync() : null;
+
+        try
+        {
+            string prevDowntimeStatus = downtime.Status;
+            var prevVehicleStatus = vehicle.Status;
+            var warnings = new List<string>();
+
+            // 1. Mark erroneous downtime record as Reversed (never hard-delete)
+            downtime.Status = "Reversed";
+            downtime.ReversedAtUtc = nowUtc;
+            downtime.ReversedBy = actor;
+            downtime.ReversalReason = reason;
+            downtime.UpdatedAt = nowUtc;
+
+            // 2. Restore affected DailyRemittance & DailyRemittanceDriverShift rows unless closed/settled
+            var closedPeriods = await _dbContext.AccountingPeriods
+                .AsNoTracking()
+                .Where(p => p.Status == AccountingPeriodStatus.Closed)
+                .Select(p => new { p.StartDate, p.EndDate })
+                .ToListAsync();
+
+            var affectedRemittances = await _dbContext.DailyRemittances
+                .Include(r => r.DriverShifts)
+                .Where(r => r.VehicleId == downtime.VehicleId
+                         && r.RemittanceDate >= rangeStart
+                         && r.RemittanceDate <= rangeEnd)
+                .ToListAsync();
+
+            int restoredRemittances = 0;
+            int restoredShifts = 0;
+            int skippedClosedOrSettled = 0;
+
+            foreach (var rem in affectedRemittances)
+            {
+                bool inClosedPeriod = closedPeriods.Any(p => p.StartDate <= rem.RemittanceDate && p.EndDate >= rem.RemittanceDate);
+                bool alreadySettled = rem.CachedAllocatedAmount > 0m
+                                   || rem.ActualRemittedAmount > 0m
+                                   || rem.DayStatus == DailyRemittanceDayStatus.Closed;
+
+                if (inClosedPeriod || alreadySettled)
+                {
+                    skippedClosedOrSettled++;
+                    continue;
+                }
+
+                decimal baseTarget = rem.OriginalTarget > 0m ? rem.OriginalTarget : vehicle.ExpectedDailyRemittance;
+                bool remModified = false;
+
+                if (rem.Status == DailyRemittanceStatus.Exempted || rem.ExpectedAmount != baseTarget)
+                {
+                    rem.ExpectedAmount = baseTarget;
+                    rem.Status = DailyRemittanceStatus.Pending;
+                    rem.UpdatedAt = nowUtc;
+                    restoredRemittances++;
+                    remModified = true;
+                }
+
+                var offRoadShifts = rem.DriverShifts
+                    .Where(s => s.ScheduleStatus == ScheduleStatus.VehicleOffRoad)
+                    .ToList();
+
+                if (offRoadShifts.Count > 0)
+                {
+                    decimal perShift = Math.Round(baseTarget / offRoadShifts.Count, 2, MidpointRounding.AwayFromZero);
+                    for (int i = 0; i < offRoadShifts.Count; i++)
+                    {
+                        offRoadShifts[i].ScheduleStatus = ScheduleStatus.Scheduled;
+                        offRoadShifts[i].OccurrenceReason = null;
+                        offRoadShifts[i].IndicativeTarget = i == offRoadShifts.Count - 1
+                            ? baseTarget - (perShift * (offRoadShifts.Count - 1))
+                            : perShift;
+                        restoredShifts++;
+                    }
+                    if (!remModified)
+                    {
+                        rem.UpdatedAt = nowUtc;
+                    }
+                }
+            }
+
+            if (skippedClosedOrSettled > 0)
+            {
+                warnings.Add($"{skippedClosedOrSettled} affected date(s) were skipped because they are already settled or inside a closed accounting period.");
+            }
+
+            // 3. Restore Vehicle.Status to Active if no other active grounding remains
+            bool otherActiveGrounding = await _dbContext.VehicleDowntimes
+                .AnyAsync(d => d.VehicleId == downtime.VehicleId
+                            && d.Id != downtime.Id
+                            && (d.Status == "Active" || d.Status == "Scheduled"));
+
+            if (!otherActiveGrounding && vehicle.Status is VehicleStatus.UnderMaintenance or VehicleStatus.Impounded)
+            {
+                vehicle.Status = VehicleStatus.Active;
+                vehicle.UpdatedAt = nowUtc;
+            }
+            else if (otherActiveGrounding)
+            {
+                warnings.Add($"Vehicle {vehicle.RegistrationNumber} remains '{vehicle.Status}' because another active grounding record still exists.");
+            }
+
+            await _dbContext.SaveChangesAsync();
+
+            await _auditService.LogAsync(
+                action: "GroundingReversed",
+                entity: "VehicleDowntime",
+                entityId: downtime.Id.ToString(),
+                oldValue: $"DowntimeStatus={prevDowntimeStatus}, VehicleStatus={prevVehicleStatus}, Type={downtime.DowntimeType}, Range={rangeStart:yyyy-MM-dd}..{rangeEnd:yyyy-MM-dd}",
+                newValue: $"DowntimeStatus=Reversed, VehicleStatus={vehicle.Status}, RestoredRemittances={restoredRemittances}, RestoredShifts={restoredShifts}, Skipped={skippedClosedOrSettled}",
+                description: $"[Fleet & Vehicles] Erroneous grounding #{downtime.Id} ({downtime.DowntimeType}) reversed for {vehicle.RegistrationNumber} by {actor} at {nowEat:yyyy-MM-dd HH:mm} EAT. Reason: {reason}",
+                performedBy: actor);
+
+            if (transaction != null)
+                await transaction.CommitAsync();
+
+            return Result<ReverseVehicleDowntimeResultDto>.Success(new ReverseVehicleDowntimeResultDto(
+                DowntimeId: downtime.Id,
+                VehicleId: vehicle.Id,
+                RegistrationNumber: vehicle.RegistrationNumber,
+                DowntimeStatus: downtime.Status,
+                VehicleStatus: vehicle.Status.ToString(),
+                RestoredShiftsCount: restoredShifts,
+                RestoredRemittancesCount: restoredRemittances,
+                SkippedClosedOrSettledCount: skippedClosedOrSettled,
+                Warnings: warnings
+            ));
+        }
+        catch (Exception ex)
+        {
+            if (transaction != null)
+                await transaction.RollbackAsync();
+            return Result<ReverseVehicleDowntimeResultDto>.Failure($"Failed to reverse grounding record: {ex.Message}");
+        }
+    }
 }

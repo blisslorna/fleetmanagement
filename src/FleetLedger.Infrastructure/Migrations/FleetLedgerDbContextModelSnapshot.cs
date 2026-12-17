@@ -2867,6 +2867,15 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)");
 
+                    b.Property<string>("ReversalReason")
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime?>("ReversedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("ReversedBy")
+                        .HasColumnType("longtext");
+
                     b.Property<DateTime>("StartDate")
                         .HasColumnType("datetime(6)");
 

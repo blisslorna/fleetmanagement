@@ -3653,3 +3653,85 @@
       </form>
     </div>
   </div>
+
+  <!-- Owner-Only Reverse Vehicle Disposal Modal -->
+  <div id="modal-reverse-disposal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:560px; width:96%;">
+      <div class="modal-header">
+        <div>
+          <h2 class="card-title" id="rev-disp-title" style="margin:0;">Reverse Vehicle Disposal</h2>
+          <div id="rev-disp-subtitle" style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Owner-controlled restoration back to Active fleet status</div>
+        </div>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-reverse-disposal')">✕</button>
+      </div>
+      <form id="form-reverse-disposal" onsubmit="FleetLedger.submitReverseDisposal(event)">
+        <input type="hidden" id="rev-disp-vehicle-id" value="">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:14px;">
+          <div class="fl-guide-callout fl-guide-callout--amber" style="margin-bottom:0;">
+            <span class="fl-guide-icon">!</span>
+            <div class="fl-guide-body">
+              <strong>Important linked-item notices:</strong>
+              <ul style="margin:4px 0 0; padding-left:16px; display:flex; flex-direction:column; gap:3px;">
+                <li>The original disposal event stays permanently recorded in the <strong>Audit Log</strong>.</li>
+                <li><strong>Driver Assignment:</strong> Remains <strong>Unassigned</strong> so no driver is pulled off another vehicle automatically.</li>
+                <li><strong>GL 2120 Prepayments &amp; Cancelled Schedules:</strong> Any prepayment transfers/refunds or cancelled maintenance from disposal are <em>not</em> blindly undone — review them separately if needed.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="rev-disp-effective-date">Effective Date (EAT) *</label>
+            <input type="date" id="rev-disp-effective-date" class="form-control" required>
+            <small style="color:var(--text-muted); font-size:0.76rem;">Daily remittance targets will resume from this date onward (must be in an open accounting period).</small>
+          </div>
+
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="rev-disp-reason">Plain-English Reason *</label>
+            <textarea id="rev-disp-reason" class="form-control" rows="3" required minlength="5" placeholder="e.g. Sale fell through before transfer; buyer cancelled agreement and vehicle is returning to service."></textarea>
+          </div>
+
+          <div id="rev-disp-error" style="display:none; padding:8px 10px; border-radius:var(--radius-sm); background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.82rem;"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-reverse-disposal')">Cancel</button>
+          <button type="submit" id="btn-confirm-reverse-disposal" class="btn btn-primary" style="background:#D97706; border-color:#D97706;">Confirm Reverse Disposal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Owner-Only Auditable Reversal Modal (Downtime / Financial / Remittance / Journal) -->
+  <div id="modal-reverse-entry" class="modal-backdrop">
+    <div class="modal-card" style="max-width:540px; width:96%;">
+      <div class="modal-header">
+        <div>
+          <h2 class="card-title" id="rev-entry-title" style="margin:0;">Reverse Record</h2>
+          <div id="rev-entry-subtitle" style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Auditable reversal — original history is preserved</div>
+        </div>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-reverse-entry')">✕</button>
+      </div>
+      <form id="form-reverse-entry" onsubmit="FleetLedger.submitReverseEntry(event)">
+        <input type="hidden" id="rev-entry-type" value="">
+        <input type="hidden" id="rev-entry-id" value="">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="rev-entry-posting-banner" class="fl-guide-callout" style="margin-bottom:0;">
+            <span class="fl-guide-icon">i</span>
+            <div class="fl-guide-body" id="rev-entry-posting-text">Checking accounting period status...</div>
+          </div>
+
+          <div id="rev-entry-warnings-box" style="display:none; padding:10px 12px; border-radius:8px; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.35); font-size:0.8rem; color:var(--text-primary);"></div>
+
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="rev-entry-reason">Plain-English Reason *</label>
+            <textarea id="rev-entry-reason" class="form-control" rows="3" required minlength="5" placeholder="Explain why this record is being reversed (recorded permanently in Audit Log)..."></textarea>
+          </div>
+
+          <div id="rev-entry-error" style="display:none; padding:8px 10px; border-radius:var(--radius-sm); background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.82rem;"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-reverse-entry')">Cancel</button>
+          <button type="submit" id="btn-confirm-reverse-entry" class="btn btn-primary" style="background:#EF4444; border-color:#EF4444;">Confirm Reversal</button>
+        </div>
+      </form>
+    </div>
+  </div>

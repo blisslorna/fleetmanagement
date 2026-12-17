@@ -3472,19 +3472,23 @@
           : '<span style="color:var(--text-muted);">-</span>';
 
         const canEditRow = isMaint ? canEditMaint : canEditDowntime;
-        const isEditable = st !== 'Cancelled';
+        const isOwner = (this.currentUser?.role || '').toLowerCase() === 'owner';
+        const isEditable = st !== 'Cancelled' && st !== 'Reversed';
         const canStart = isMaint && st === 'Scheduled';
         const canComplete = isMaint && (st === 'Scheduled' || st === 'InProgress');
         const canResolve = !isMaint && st === 'Active';
         const canCancel = isMaint ? (st === 'Scheduled' || st === 'InProgress') : (st === 'Active');
+        const canReverseDowntime = !isMaint && isOwner && st !== 'Reversed' && st !== 'Cancelled';
+        const safeLabel = (item.categoryLabel || 'Downtime').replace(/'/g, "\\'");
 
-        const actionBtns = canEditRow
+        const actionBtns = (canEditRow || canReverseDowntime)
           ? `<div style="display:inline-flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
-              ${isEditable ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.openUnifiedServiceModal(${item.vehicleId}, ${item.id}, '${item.recordType}')">Edit</button>` : ''}
-              ${canStart ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, 'Maintenance', 'InProgress')">Start</button>` : ''}
-              ${canComplete ? `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, 'Maintenance', 'Completed')">Complete</button>` : ''}
-              ${canResolve ? `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, 'Downtime', 'Resolved')">Resolve</button>` : ''}
-              ${canCancel ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem; color:#EF4444;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, '${item.recordType}', 'Cancelled')">Cancel</button>` : ''}
+              ${canEditRow && isEditable ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.openUnifiedServiceModal(${item.vehicleId}, ${item.id}, '${item.recordType}')">Edit</button>` : ''}
+              ${canEditRow && canStart ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, 'Maintenance', 'InProgress')">Start</button>` : ''}
+              ${canEditRow && canComplete ? `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, 'Maintenance', 'Completed')">Complete</button>` : ''}
+              ${canEditRow && canResolve ? `<button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, 'Downtime', 'Resolved')">Resolve</button>` : ''}
+              ${canReverseDowntime ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem; color:#D97706; border-color:rgba(217,119,6,0.45);" onclick="FleetLedger.openReverseEntryModal('VehicleDowntime', ${item.id}, '${safeLabel} (${this.escapeHtml(item.vehicleRegistration || '')})')">↺ Reverse</button>` : ''}
+              ${canEditRow && canCancel ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem; color:#EF4444;" onclick="FleetLedger.transitionUnifiedStatus(${item.id}, '${item.recordType}', 'Cancelled')">Cancel</button>` : ''}
             </div>`
           : '<span style="color:var(--text-muted); font-size:0.78rem;">View Only</span>';
 
@@ -10153,15 +10157,24 @@
         document.getElementById('vd-subtitle').textContent = `${v.make} ${v.model} (${v.year}) • ${v.sacco || 'Independent'} • Route: ${v.routeName || 'Unassigned'}` +
           (isSold && v.buyerName ? ` • Buyer: ${v.buyerName}` : '');
 
-        // Owner-only Mark as Sold button & Sold/Decommissioned operational guards
+        // Owner-only Mark as Sold vs Reverse Disposal buttons & Sold/Decommissioned operational guards
+        const isOwner = (this.currentUser?.role || '').toLowerCase() === 'owner';
         const disposeBtn = document.getElementById('btn-vd-dispose');
         if (disposeBtn) {
-          const isOwner = (this.currentUser?.role || '').toLowerCase() === 'owner';
-          disposeBtn.style.display = (isOwner && !isSold) ? 'inline-flex' : 'none';
+          disposeBtn.style.display = (isOwner && !isExited) ? 'inline-flex' : 'none';
+        }
+        const reverseDispBtn = document.getElementById('btn-vd-reverse-disposal');
+        if (reverseDispBtn) {
+          reverseDispBtn.style.display = (isOwner && isExited) ? 'inline-flex' : 'none';
+        }
+        const mileageBtn = document.getElementById('btn-vd-mileage');
+        if (mileageBtn) {
+          mileageBtn.style.display = isExited ? 'none' : 'inline-flex';
         }
         const logMaintBtn = document.getElementById('btn-vd-log-maint');
         if (logMaintBtn) {
           logMaintBtn.disabled = isExited;
+          logMaintBtn.style.display = isExited ? 'none' : '';
           logMaintBtn.title = isExited ? `Disabled for ${v.status} vehicles` : '';
           logMaintBtn.style.opacity = isExited ? '0.5' : '';
         }
@@ -11288,6 +11301,166 @@
 
       this.handleVehicleStatusSelectChange();
       this.openModal('modal-vehicle-status');
+    },
+
+    openReverseDisposalModal: function (vehicleId = null) {
+      const id = vehicleId || this.currentVehicleId;
+      if (!id) return;
+      const v = this._currentVehicleDetail || (this._cachedVehicles || []).find(x => x.id === id);
+      const reg = v?.registrationNumber || `Vehicle #${id}`;
+      const st = v?.status || 'Sold';
+
+      document.getElementById('rev-disp-vehicle-id').value = id;
+      document.getElementById('rev-disp-title').textContent = `Reverse ${st} Disposal — ${reg}`;
+      document.getElementById('rev-disp-subtitle').textContent = `Restore ${reg} from ${st} back to Active fleet status (Owner-only)`;
+      const nowEat = new Date(Date.now() + 3 * 3600 * 1000);
+      document.getElementById('rev-disp-effective-date').value = nowEat.toISOString().slice(0, 10);
+      document.getElementById('rev-disp-reason').value = '';
+      const errEl = document.getElementById('rev-disp-error');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+      this.openModal('modal-reverse-disposal');
+    },
+
+    submitReverseDisposal: async function (e) {
+      e.preventDefault();
+      const id = parseInt(document.getElementById('rev-disp-vehicle-id').value, 10);
+      const effectiveDate = document.getElementById('rev-disp-effective-date').value;
+      const reason = (document.getElementById('rev-disp-reason').value || '').trim();
+      const errEl = document.getElementById('rev-disp-error');
+      const btn = document.getElementById('btn-confirm-reverse-disposal');
+
+      if (!reason || reason.length < 5) {
+        if (errEl) { errEl.textContent = 'Please provide a clear plain-English reason (at least 5 characters).'; errEl.style.display = 'block'; }
+        return;
+      }
+
+      if (btn) { btn.disabled = true; btn.textContent = 'Reversing...'; }
+      if (errEl) errEl.style.display = 'none';
+
+      try {
+        const res = await fetch(`/api/vehicles/${id}/reverse-disposal`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ effectiveDate, reason })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || 'Failed to reverse disposal.');
+
+        this.closeModal('modal-reverse-disposal');
+        const warnText = Array.isArray(data.warnings) && data.warnings.length > 0
+          ? ' Note: ' + data.warnings[0]
+          : '';
+        this.showToast(`${data.registrationNumber || 'Vehicle'} restored to Active.${warnText}`, 'success');
+
+        await this.loadVehicles();
+        if (this.currentVehicleId === id) {
+          await this.viewVehicleDetails(id);
+        }
+        if (typeof this.loadDashboard === 'function') this.loadDashboard();
+      } catch (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.style.display = 'block'; }
+        else this.showToast(err.message, 'error');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Confirm Reverse Disposal'; }
+      }
+    },
+
+    openReverseEntryModal: async function (entryType, entryId, label = '') {
+      document.getElementById('rev-entry-type').value = entryType;
+      document.getElementById('rev-entry-id').value = entryId;
+      document.getElementById('rev-entry-title').textContent = `Reverse ${entryType === 'VehicleDowntime' ? 'Erroneous Grounding' : entryType}`;
+      document.getElementById('rev-entry-subtitle').textContent = label || `Record #${entryId}`;
+      document.getElementById('rev-entry-reason').value = '';
+
+      const banner = document.getElementById('rev-entry-posting-banner');
+      const bannerText = document.getElementById('rev-entry-posting-text');
+      const warnBox = document.getElementById('rev-entry-warnings-box');
+      const errEl = document.getElementById('rev-entry-error');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+      if (warnBox) { warnBox.style.display = 'none'; warnBox.innerHTML = ''; }
+
+      if (entryType === 'VehicleDowntime') {
+        if (banner) banner.className = 'fl-guide-callout fl-guide-callout--amber';
+        if (bannerText) {
+          bannerText.innerHTML = '<strong>Grounding Reversal:</strong> Marks this downtime record as <strong>Reversed</strong> (never deleted), restores affected shifts from <em>VehicleOffRoad</em> back to <em>Active</em> with normal daily targets (skipping any closed/settled dates), and restores vehicle status to <strong>Active</strong> if no other grounding remains.';
+        }
+      } else {
+        if (banner) banner.className = 'fl-guide-callout';
+        if (bannerText) bannerText.textContent = 'Checking accounting period status...';
+        try {
+          const prevRes = await fetch(`/api/ledger/${encodeURIComponent(entryId)}/reverse-preview?entryType=${encodeURIComponent(entryType)}`);
+          const prev = await prevRes.json().catch(() => ({}));
+          if (prevRes.ok && prev) {
+            if (banner) banner.className = prev.originalPeriodClosed ? 'fl-guide-callout fl-guide-callout--amber' : 'fl-guide-callout fl-guide-callout--emerald';
+            if (bannerText) {
+              bannerText.innerHTML = `<strong>${this.escapeHtml(prev.reference || `#${entryId}`)} (${this.fmtMoney(prev.amount || 0)}):</strong> ${this.escapeHtml(prev.postingDateNote || '')}`;
+            }
+            if (Array.isArray(prev.warnings) && prev.warnings.length > 0 && warnBox) {
+              warnBox.innerHTML = '<strong>Impact:</strong><ul style="margin:4px 0 0; padding-left:16px;">' +
+                prev.warnings.map(w => `<li>${this.escapeHtml(w)}</li>`).join('') + '</ul>';
+              warnBox.style.display = 'block';
+            }
+          } else if (errEl) {
+            errEl.textContent = prev.message || 'Unable to preview reversal.';
+            errEl.style.display = 'block';
+          }
+        } catch (err) {
+          if (bannerText) bannerText.textContent = 'Could not load preview; reversal will post in the current open period.';
+        }
+      }
+
+      this.openModal('modal-reverse-entry');
+    },
+
+    submitReverseEntry: async function (e) {
+      e.preventDefault();
+      const entryType = document.getElementById('rev-entry-type').value;
+      const entryId = parseInt(document.getElementById('rev-entry-id').value, 10);
+      const reason = (document.getElementById('rev-entry-reason').value || '').trim();
+      const errEl = document.getElementById('rev-entry-error');
+      const btn = document.getElementById('btn-confirm-reverse-entry');
+
+      if (!reason || reason.length < 5) {
+        if (errEl) { errEl.textContent = 'Please provide a clear plain-English reason (at least 5 characters).'; errEl.style.display = 'block'; }
+        return;
+      }
+
+      if (btn) { btn.disabled = true; btn.textContent = 'Reversing...'; }
+      if (errEl) errEl.style.display = 'none';
+
+      try {
+        const url = entryType === 'VehicleDowntime'
+          ? `/api/vehicles/downtime/${entryId}/reverse`
+          : `/api/ledger/${entryId}/reverse`;
+        const payload = entryType === 'VehicleDowntime'
+          ? { reason }
+          : { entryType, reason };
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || 'Reversal failed.');
+
+        this.closeModal('modal-reverse-entry');
+        const msg = entryType === 'VehicleDowntime'
+          ? `Grounding reversed for ${data.registrationNumber || 'vehicle'} (${data.restoredRemittancesCount || 0} target(s) restored).`
+          : (data.summary || 'Ledger entry reversed successfully.');
+        this.showToast(msg, 'success');
+
+        if (entryType === 'VehicleDowntime' && typeof this.loadMaintenance === 'function') await this.loadMaintenance();
+        if (entryType === 'Expense' && typeof this.loadExpenses === 'function') await this.loadExpenses();
+        if ((entryType === 'Payment' || entryType === 'BankTransaction') && typeof this.loadBankRecon === 'function') await this.loadBankRecon();
+        if (entryType === 'JournalEntry' && typeof this.loadAccountingPage === 'function') await this.loadAccountingPage('accounting-journals', 1);
+        if (typeof this.loadDashboard === 'function') this.loadDashboard();
+      } catch (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.style.display = 'block'; }
+        else this.showToast(err.message, 'error');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Confirm Reversal'; }
+      }
     },
 
     handleVehicleStatusSelectChange: function () {

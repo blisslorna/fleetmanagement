@@ -183,6 +183,57 @@ public class VehiclesController(
         return Ok(result.Value);
     }
 
+    [HttpPost("{id:int}/reverse-disposal")]
+    [Authorize(Roles = "Owner")]
+    public async Task<IActionResult> ReverseDisposal(int id, [FromBody] ReverseVehicleDisposalRequestDto dto)
+    {
+        string actorUserId = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? User?.Identity?.Name
+            ?? "Owner";
+        string actorUserName = User?.Identity?.Name ?? "Owner";
+
+        var result = await _vehicleService.ReverseVehicleDisposalAsync(id, dto, actorUserId, actorUserName);
+        if (!result.IsSuccess)
+        {
+            if (result.ErrorMessage?.Contains("closed accounting period", StringComparison.OrdinalIgnoreCase) == true)
+                return Conflict(new { success = false, message = result.ErrorMessage });
+            return BadRequest(new { success = false, message = result.ErrorMessage });
+        }
+
+        if (_pushService != null)
+        {
+            await _pushService.PushDashboardUpdateAsync();
+            await _pushService.PushRemittanceUpdateAsync();
+            await _pushService.PushMaintenanceUpdateAsync();
+        }
+
+        return Ok(result.Value);
+    }
+
+    [HttpPost("downtime/{downtimeId:int}/reverse")]
+    [Authorize(Roles = "Owner")]
+    public async Task<IActionResult> ReverseDowntime(int downtimeId, [FromBody] ReverseVehicleDowntimeRequestDto dto)
+    {
+        string actorUserName = User?.Identity?.Name ?? "Owner";
+
+        var result = await _vehicleService.ReverseVehicleDowntimeAsync(downtimeId, dto, actorUserName);
+        if (!result.IsSuccess)
+        {
+            if (result.ErrorMessage?.Contains("not found", StringComparison.OrdinalIgnoreCase) == true)
+                return NotFound(new { success = false, message = result.ErrorMessage });
+            return BadRequest(new { success = false, message = result.ErrorMessage });
+        }
+
+        if (_pushService != null)
+        {
+            await _pushService.PushDashboardUpdateAsync();
+            await _pushService.PushRemittanceUpdateAsync();
+            await _pushService.PushMaintenanceUpdateAsync();
+        }
+
+        return Ok(result.Value);
+    }
+
     [HttpDelete("{id}")]
     [RequirePermission("fleet.manage")]
     public async Task<IActionResult> DeleteVehicle(int id)

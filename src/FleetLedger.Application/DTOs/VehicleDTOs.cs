@@ -243,3 +243,35 @@ public record DisposeVehicleResultDto(
     int VoidedFutureRemittancesCount
 );
 
+public record ReverseVehicleDisposalRequestDto(
+    DateOnly EffectiveDate,
+    string Reason
+);
+
+public record ReverseVehicleDisposalResultDto(
+    int VehicleId,
+    string RegistrationNumber,
+    string PreviousStatus,
+    string NewStatus,
+    DateOnly EffectiveDate,
+    bool DriverUnassigned,
+    int ResumedRemittanceTargetsCount,
+    IReadOnlyList<string> Warnings
+);
+
+public record ReverseVehicleDowntimeRequestDto(
+    string Reason
+);
+
+public record ReverseVehicleDowntimeResultDto(
+    int DowntimeId,
+    int VehicleId,
+    string RegistrationNumber,
+    string DowntimeStatus,
+    string VehicleStatus,
+    int RestoredShiftsCount,
+    int RestoredRemittancesCount,
+    int SkippedClosedOrSettledCount,
+    IReadOnlyList<string> Warnings
+);
+

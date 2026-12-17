@@ -42,13 +42,17 @@ public class VehicleDowntime : BaseEntity
     public MaintenanceRecord? MaintenanceRecord { get; set; }
 
     /// <summary>
-    /// "Active" while vehicle is grounded; "Resolved" once restored to road service.
+    /// "Active" while vehicle is grounded; "Resolved" once restored to road service; "Reversed" if voided as erroneous.
     /// </summary>
     public string Status { get; set; } = "Active";
 
     public DateTime? ResolvedAt { get; set; }
     public string? ResolvedBy { get; set; }
     public string? ResolutionNotes { get; set; }
+
+    public DateTime? ReversedAtUtc { get; set; }
+    public string? ReversedBy { get; set; }
+    public string? ReversalReason { get; set; }
 
     public string? Notes { get; set; }
 }

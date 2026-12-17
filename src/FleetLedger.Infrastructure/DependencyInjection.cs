@@ -53,6 +53,7 @@ public static class DependencyInjection
         services.AddScoped<IMaintenanceService, MaintenanceService>();
         services.AddScoped<IReportService, ReportService>();
         services.AddScoped<IReversalService, ReversalService>();
+        services.AddScoped<ILedgerReversalService, LedgerReversalService>();
         services.AddScoped<IFleetLookupService, FleetLookupService>();
         services.AddScoped<IVehiclePrepaymentService, VehiclePrepaymentService>();
         services.AddScoped<IJournalService, JournalService>();
