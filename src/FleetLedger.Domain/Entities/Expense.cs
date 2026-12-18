@@ -28,4 +28,10 @@ public class Expense : BaseEntity
     public int? OdometerReading { get; set; }
     public decimal? FuelLitres { get; set; }
     public decimal? PricePerLitre { get; set; }
+
+    // Bank statement 1-to-Many reference matching (never unique)
+    public string? BankReference { get; set; }
+    public string? NormalizedBankReference { get; set; }
+    public int? BankAccountId { get; set; }
+    public int? LinkedBankStatementLineId { get; set; }
 }

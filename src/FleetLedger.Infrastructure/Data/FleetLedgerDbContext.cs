@@ -1103,7 +1103,11 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
             entity.Property(e => e.OpeningBalanceKes).HasPrecision(18, 2);
             entity.Property(e => e.ClosingBalanceKes).HasPrecision(18, 2);
             entity.Property(e => e.UploadedByUserId).HasMaxLength(100).IsRequired();
+            entity.Property(e => e.Status).HasMaxLength(24).IsRequired();
+            entity.Property(e => e.FinalizedByUserId).HasMaxLength(100);
+            entity.Property(e => e.FinalizedByUserName).HasMaxLength(120);
             entity.HasIndex(e => new { e.BankAccountId, e.UploadedAtUtc });
+            entity.HasIndex(e => new { e.BankAccountId, e.StatementYear, e.StatementMonth });
         });
 
         modelBuilder.Entity<BankStatementLine>(entity =>
@@ -1113,6 +1117,8 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
             entity.Property(e => e.TransactionDate).HasColumnType("date").IsRequired();
             entity.Property(e => e.ValueDate).HasColumnType("date");
             entity.Property(e => e.Reference).HasMaxLength(120);
+            entity.Property(e => e.NormalizedReference).HasMaxLength(120);
+            entity.Property(e => e.TransactionType).HasMaxLength(120);
             entity.Property(e => e.Description).HasMaxLength(500).IsRequired();
             entity.Property(e => e.CounterpartyName).HasMaxLength(200);
             entity.Property(e => e.Direction).HasConversion<string>().HasMaxLength(16).IsRequired();
@@ -1121,11 +1127,16 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
             entity.Property(e => e.FingerprintHash).HasMaxLength(64).IsRequired();
             entity.Property(e => e.MatchStatus).HasConversion<string>().HasMaxLength(24).IsRequired();
             entity.Property(e => e.MatchConfidence).HasPrecision(5, 2);
+            entity.Property(e => e.HintVehicleReg).HasMaxLength(32);
+            entity.Property(e => e.HintCategory).HasMaxLength(40);
+            entity.Property(e => e.MatchWarning).HasMaxLength(500);
+            entity.Property(e => e.ExclusionReason).HasMaxLength(500);
             entity.Property(e => e.AppliedSummary).HasMaxLength(500);
             entity.Property(e => e.Notes).HasMaxLength(500);
 
             entity.HasIndex(e => new { e.BankAccountId, e.FingerprintHash }).IsUnique();
             entity.HasIndex(e => new { e.BankAccountId, e.TransactionDate, e.MatchStatus });
+            entity.HasIndex(e => new { e.BankAccountId, e.NormalizedReference }); // Non-unique: supports 1-to-Many
 
             entity.HasOne(e => e.Import)
                   .WithMany(i => i.Lines)
@@ -1151,6 +1162,32 @@ public class FleetLedgerDbContext(DbContextOptions<FleetLedgerDbContext> options
                   .WithMany()
                   .HasForeignKey(e => e.LinkedExpenseId)
                   .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(e => e.LinkedMaintenanceRecord)
+                  .WithMany()
+                  .HasForeignKey(e => e.LinkedMaintenanceRecordId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(e => e.LinkedJournalEntry)
+                  .WithMany()
+                  .HasForeignKey(e => e.LinkedJournalEntryId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<Expense>(entity =>
+        {
+            entity.Property(e => e.BankReference).HasMaxLength(120);
+            entity.Property(e => e.NormalizedBankReference).HasMaxLength(120);
+            entity.HasIndex(e => e.NormalizedBankReference); // Non-unique: supports 1-to-Many
+            entity.HasIndex(e => e.LinkedBankStatementLineId);
+        });
+
+        modelBuilder.Entity<MaintenanceRecord>(entity =>
+        {
+            entity.Property(e => e.BankReference).HasMaxLength(120);
+            entity.Property(e => e.NormalizedBankReference).HasMaxLength(120);
+            entity.HasIndex(e => e.NormalizedBankReference); // Non-unique: supports 1-to-Many
+            entity.HasIndex(e => e.LinkedBankStatementLineId);
         });
 
         modelBuilder.Entity<MonthlyBankReconciliation>(entity =>

@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using FleetLedger.Application.Common;
 using FleetLedger.Application.DTOs;
@@ -2530,5 +2531,507 @@ public partial class BankReconciliationService(
 
         // Non-exact / reordered fuzzy matches cap at 90% so AutoConfirmConfidenceThreshold >= 95 routes to manual review
         return Math.Min(90, (int)Math.Round(jaccard * 100.0));
+    }
+
+    // =========================================================================
+    // Option A: Direct CSV / Excel Statement Import into BankTransactions
+    // Stages deposits as Unmatched (never auto-settles remittances or loans).
+    // =========================================================================
+
+    private sealed record EvaluatedStatementUploadRow(
+        int RowNumber,
+        DateTime? TransactionDate,
+        TimeSpan TransactionTime,
+        string DepositorName,
+        string RawNarration,
+        string Reference,
+        decimal Amount,
+        decimal? RunningBalance,
+        string Direction,
+        string Status,
+        string StatusReason,
+        string Fingerprint
+    );
+
+    public async Task<StatementUploadPreviewDto> PreviewStatementUploadAsync(
+        Stream stream,
+        string fileName,
+        string sourceChannel,
+        string bankName,
+        CancellationToken cancellationToken = default)
+    {
+        var channel = string.IsNullOrWhiteSpace(sourceChannel) ? "Bank" : sourceChannel.Trim();
+        var bank = string.IsNullOrWhiteSpace(bankName) ? channel : bankName.Trim();
+        var evaluated = await ParseAndEvaluateStatementUploadAsync(stream, fileName, channel, bank, cancellationToken);
+
+        return new StatementUploadPreviewDto(
+            FileName: fileName,
+            SourceChannel: channel,
+            BankName: bank,
+            TotalRows: evaluated.Count,
+            ReadyCount: evaluated.Count(r => r.Status == "Ready"),
+            DuplicateCount: evaluated.Count(r => r.Status == "Duplicate"),
+            SkippedDebitCount: evaluated.Count(r => r.Status == "SkippedDebit"),
+            ClosedPeriodCount: evaluated.Count(r => r.Status == "ClosedPeriod"),
+            InvalidCount: evaluated.Count(r => r.Status == "Invalid"),
+            ReadyTotalAmount: evaluated.Where(r => r.Status == "Ready").Sum(r => r.Amount),
+            Rows: [.. evaluated.Select(r => new StatementUploadRowPreviewDto(
+                r.RowNumber,
+                r.TransactionDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                r.DepositorName,
+                r.Reference,
+                r.Amount,
+                r.Direction,
+                r.Status,
+                r.StatusReason))]
+        );
+    }
+
+    public async Task<StatementUploadCommitResultDto> CommitStatementUploadAsync(
+        Stream stream,
+        string fileName,
+        string sourceChannel,
+        string bankName,
+        string importedBy,
+        CancellationToken cancellationToken = default)
+    {
+        var channel = string.IsNullOrWhiteSpace(sourceChannel) ? "Bank" : sourceChannel.Trim();
+        var bank = string.IsNullOrWhiteSpace(bankName) ? channel : bankName.Trim();
+        var actor = string.IsNullOrWhiteSpace(importedBy) ? "Owner" : importedBy.Trim();
+        var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "statement.csv" : fileName.Trim();
+
+        var evaluated = await ParseAndEvaluateStatementUploadAsync(stream, safeFileName, channel, bank, cancellationToken);
+        var readyRows = evaluated.Where(r => r.Status == "Ready" && r.TransactionDate.HasValue).ToList();
+
+        var batch = new BankImportBatch
+        {
+            BatchReference = $"STMT-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
+            SourceType = ImportSourceType.Csv,
+            BankName = bank,
+            ImportDate = DateTime.UtcNow,
+            FileName = safeFileName,
+            TotalRecords = evaluated.Count,
+            SuccessfulCount = readyRows.Count,
+            DuplicateCount = evaluated.Count(r => r.Status == "Duplicate"),
+            FailedCount = evaluated.Count(r => r.Status is "Invalid" or "ClosedPeriod"),
+            ImportedBy = actor,
+            Status = ImportBatchStatus.Completed,
+            ErrorSummary = evaluated.Any(r => r.Status == "ClosedPeriod")
+                ? $"{evaluated.Count(r => r.Status == "ClosedPeriod")} row(s) skipped due to closed accounting period."
+                : null
+        };
+
+        _dbContext.BankImportBatches.Add(batch);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        foreach (var row in readyRows)
+        {
+            var normalizedDepositor = DriverService.NormalizeAlias(row.DepositorName);
+            var tx = new BankTransaction
+            {
+                BatchId = batch.Id,
+                ExternalTransactionReference = row.Reference,
+                SourceChannel = channel,
+                TransactionFingerprint = row.Fingerprint,
+                TransactionDate = row.TransactionDate!.Value.Date,
+                TransactionTime = row.TransactionTime,
+                Amount = Math.Round(row.Amount, 2, MidpointRounding.AwayFromZero),
+                ExternalAccountBalance = row.RunningBalance.HasValue
+                    ? Math.Round(row.RunningBalance.Value, 2, MidpointRounding.AwayFromZero)
+                    : null,
+                Currency = "KES",
+                Direction = TransactionDirection.Credit,
+                TransactionType = BankTransactionType.Deposit,
+                SourceType = PaymentSourceType.BankStatement,
+                DepositorName = row.DepositorName,
+                OriginalDepositorName = row.DepositorName,
+                NormalizedDepositorName = normalizedDepositor,
+                RawNarration = row.RawNarration,
+                BankName = bank,
+                Status = BankTransactionStatus.Unmatched,
+                ReviewReason = ReconciliationReviewReason.ManualCorrectionRequired,
+                ReviewReasonExplanation = "Imported from bank statement — awaiting manual match & allocation",
+                PaymentId = null
+            };
+            _dbContext.BankTransactions.Add(tx);
+        }
+
+        _dbContext.AuditLogs.Add(new AuditLog
+        {
+            Entity = "BankImportBatch",
+            EntityId = batch.Id.ToString(CultureInfo.InvariantCulture),
+            Action = "BankStatementImported",
+            PerformedBy = actor,
+            Timestamp = DateTime.UtcNow,
+            Description = $"Imported {readyRows.Count} deposit(s) from {safeFileName} ({batch.DuplicateCount} duplicate(s) skipped).",
+            MetadataJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                batch.BatchReference,
+                FileName = safeFileName,
+                SourceChannel = channel,
+                BankName = bank,
+                TotalRows = evaluated.Count,
+                ImportedCount = readyRows.Count,
+                DuplicateCount = batch.DuplicateCount,
+                SkippedDebitCount = evaluated.Count(r => r.Status == "SkippedDebit"),
+                ClosedPeriodCount = evaluated.Count(r => r.Status == "ClosedPeriod"),
+                ImportedTotalAmount = readyRows.Sum(r => r.Amount),
+                EatTimestamp = DateTime.UtcNow.AddHours(3).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+            })
+        });
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        var minDate = readyRows.Count > 0 ? readyRows.Min(r => r.TransactionDate!.Value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+        var maxDate = readyRows.Count > 0 ? readyRows.Max(r => r.TransactionDate!.Value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+
+        return new StatementUploadCommitResultDto(
+            BatchId: batch.Id,
+            BatchReference: batch.BatchReference,
+            FileName: safeFileName,
+            TotalRows: evaluated.Count,
+            ImportedCount: readyRows.Count,
+            DuplicateCount: batch.DuplicateCount,
+            SkippedDebitCount: evaluated.Count(r => r.Status == "SkippedDebit"),
+            ClosedPeriodCount: evaluated.Count(r => r.Status == "ClosedPeriod"),
+            InvalidCount: evaluated.Count(r => r.Status == "Invalid"),
+            ImportedTotalAmount: readyRows.Sum(r => r.Amount),
+            DateRangeStart: minDate,
+            DateRangeEnd: maxDate
+        );
+    }
+
+    private async Task<List<EvaluatedStatementUploadRow>> ParseAndEvaluateStatementUploadAsync(
+        Stream stream,
+        string fileName,
+        string sourceChannel,
+        string bankName,
+        CancellationToken cancellationToken)
+    {
+        var rawTable = ReadStatementTabularRows(stream, fileName);
+        if (rawTable.Count < 2)
+        {
+            throw new InvalidOperationException("The uploaded statement file contains no data rows.");
+        }
+
+        // Auto-detect header row within the first 15 rows
+        int headerRowIdx = -1;
+        int colDate = -1, colDesc = -1, colRef = -1, colCredit = -1, colDebit = -1, colAmount = -1, colBalance = -1;
+
+        int maxHeaderScan = Math.Min(15, rawTable.Count);
+        for (int i = 0; i < maxHeaderScan; i++)
+        {
+            var row = rawTable[i];
+            int d = -1, desc = -1, rf = -1, cr = -1, dr = -1, amt = -1, bal = -1;
+            for (int c = 0; c < row.Count; c++)
+            {
+                var h = (row[c] ?? string.Empty).Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(h)) continue;
+
+                if (d < 0 && (h == "date" || h.Contains("transaction date") || h.Contains("trans date") || h.Contains("completion time") || h.Contains("posting date") || h.Contains("value date")))
+                    d = c;
+                else if (desc < 0 && (h.Contains("depositor") || h.Contains("description") || h.Contains("details") || h.Contains("narration") || h.Contains("particulars") || h.Contains("other party") || h.Contains("payer") || h.Contains("sender")))
+                    desc = c;
+                else if (rf < 0 && (h == "ref" || h.Contains("reference") || h.Contains("receipt") || h.Contains("trans id") || h.Contains("transaction id") || h.Contains("mpesa")))
+                    rf = c;
+                else if (cr < 0 && (h.Contains("credit") || h.Contains("paid in") || h.Contains("deposit") || h.Contains("money in") || h.Contains("amount in")))
+                    cr = c;
+                else if (dr < 0 && (h.Contains("debit") || h.Contains("withdrawn") || h.Contains("withdrawal") || h.Contains("money out") || h.Contains("amount out")))
+                    dr = c;
+                else if (amt < 0 && (h == "amount" || h == "amount (kes)" || h == "amount(kes)"))
+                    amt = c;
+                else if (bal < 0 && (h.Contains("balance")))
+                    bal = c;
+            }
+
+            if (d >= 0 && (cr >= 0 || amt >= 0 || dr >= 0))
+            {
+                headerRowIdx = i;
+                colDate = d;
+                colDesc = desc;
+                colRef = rf;
+                colCredit = cr;
+                colDebit = dr;
+                colAmount = amt;
+                colBalance = bal;
+                break;
+            }
+        }
+
+        if (headerRowIdx < 0)
+        {
+            throw new InvalidOperationException("Could not detect statement columns. Ensure the file has Date and Credit/Amount columns (or download the blank CSV template).");
+        }
+
+        // Load closed accounting periods and existing references/fingerprints once
+        var closedPeriods = await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .Where(p => p.Status == AccountingPeriodStatus.Closed)
+            .Select(p => new { Start = p.StartDate.Date, End = p.EndDate.Date })
+            .ToListAsync(cancellationToken);
+
+        var existingRefs = new HashSet<string>(
+            await _dbContext.BankTransactions
+                .AsNoTracking()
+                .Where(t => t.SourceChannel == sourceChannel && t.ExternalTransactionReference != "")
+                .Select(t => t.ExternalTransactionReference)
+                .ToListAsync(cancellationToken),
+            StringComparer.OrdinalIgnoreCase);
+
+        var existingFingerprints = new HashSet<string>(
+            await _dbContext.BankTransactions
+                .AsNoTracking()
+                .Where(t => t.TransactionFingerprint != "")
+                .Select(t => t.TransactionFingerprint)
+                .ToListAsync(cancellationToken),
+            StringComparer.OrdinalIgnoreCase);
+
+        var seenRefsInFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenFingerprintsInFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var occurrenceCounter = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var results = new List<EvaluatedStatementUploadRow>();
+
+        for (int i = headerRowIdx + 1; i < rawTable.Count; i++)
+        {
+            var row = rawTable[i];
+            if (row.All(string.IsNullOrWhiteSpace)) continue;
+
+            string GetCell(int idx) => idx >= 0 && idx < row.Count ? (row[idx] ?? string.Empty).Trim() : string.Empty;
+
+            var dateRaw = GetCell(colDate);
+            var descRaw = GetCell(colDesc);
+            var refRaw = GetCell(colRef);
+            var creditRaw = GetCell(colCredit);
+            var debitRaw = GetCell(colDebit);
+            var amountRaw = GetCell(colAmount);
+            var balRaw = GetCell(colBalance);
+
+            if (!TryParseStatementDate(dateRaw, out var parsedDate, out var parsedTime))
+            {
+                results.Add(new EvaluatedStatementUploadRow(
+                    i + 1, null, TimeSpan.Zero, descRaw, descRaw, refRaw, 0m, null, "Unknown",
+                    "Invalid", $"Unrecognized date '{dateRaw}'", string.Empty));
+                continue;
+            }
+
+            decimal credit = ParseStatementDecimal(creditRaw);
+            decimal debit = ParseStatementDecimal(debitRaw);
+            decimal? runningBal = string.IsNullOrWhiteSpace(balRaw) ? null : ParseStatementDecimal(balRaw);
+
+            if (credit <= 0m && debit <= 0m && colAmount >= 0 && !string.IsNullOrWhiteSpace(amountRaw))
+            {
+                var signedAmt = ParseStatementDecimal(amountRaw);
+                if (signedAmt > 0m) credit = signedAmt;
+                else if (signedAmt < 0m) debit = Math.Abs(signedAmt);
+            }
+
+            if (debit > 0m && credit <= 0m)
+            {
+                results.Add(new EvaluatedStatementUploadRow(
+                    i + 1, parsedDate, parsedTime, string.IsNullOrWhiteSpace(descRaw) ? "Bank Outflow" : descRaw,
+                    descRaw, refRaw, debit, runningBal, "Debit",
+                    "SkippedDebit", "Debit / withdrawal — record outflows in Operating Expenses", string.Empty));
+                continue;
+            }
+
+            if (credit <= 0m)
+            {
+                results.Add(new EvaluatedStatementUploadRow(
+                    i + 1, parsedDate, parsedTime, descRaw, descRaw, refRaw, 0m, runningBal, "Unknown",
+                    "Invalid", "Zero or missing credit amount", string.Empty));
+                continue;
+            }
+
+            var depositor = string.IsNullOrWhiteSpace(descRaw) ? "Unknown Depositor" : descRaw;
+            var normalizedDepositor = DriverService.NormalizeAlias(depositor);
+            var occKey = $"{sourceChannel}|{parsedDate:yyyy-MM-dd}|{credit:F2}|{normalizedDepositor}|{refRaw}";
+            occurrenceCounter[occKey] = occurrenceCounter.TryGetValue(occKey, out var cnt) ? cnt + 1 : 1;
+            int seq = occurrenceCounter[occKey];
+
+            string effectiveRef = !string.IsNullOrWhiteSpace(refRaw)
+                ? refRaw
+                : $"STMT-{ComputeShortSha256($"{occKey}|{seq}")}";
+
+            string fingerprint = ComputeShortSha256($"{bankName}|{sourceChannel}|{parsedDate:yyyy-MM-dd}|{credit:F2}|{effectiveRef}|{normalizedDepositor}");
+
+            bool inClosed = closedPeriods.Any(p => parsedDate.Date >= p.Start && parsedDate.Date <= p.End);
+            if (inClosed)
+            {
+                results.Add(new EvaluatedStatementUploadRow(
+                    i + 1, parsedDate, parsedTime, depositor, descRaw, effectiveRef, credit, runningBal, "Credit",
+                    "ClosedPeriod", $"Date {parsedDate:yyyy-MM-dd} falls in a closed accounting period", fingerprint));
+                continue;
+            }
+
+            bool isDup = existingRefs.Contains(effectiveRef)
+                || existingFingerprints.Contains(fingerprint)
+                || seenRefsInFile.Contains(effectiveRef)
+                || seenFingerprintsInFile.Contains(fingerprint);
+
+            if (isDup)
+            {
+                results.Add(new EvaluatedStatementUploadRow(
+                    i + 1, parsedDate, parsedTime, depositor, descRaw, effectiveRef, credit, runningBal, "Credit",
+                    "Duplicate", "Already imported (matching reference or fingerprint)", fingerprint));
+                continue;
+            }
+
+            seenRefsInFile.Add(effectiveRef);
+            seenFingerprintsInFile.Add(fingerprint);
+
+            results.Add(new EvaluatedStatementUploadRow(
+                i + 1, parsedDate, parsedTime, depositor, descRaw, effectiveRef, credit, runningBal, "Credit",
+                "Ready", "Will stage as Unmatched deposit", fingerprint));
+        }
+
+        return results;
+    }
+
+    private static List<List<string>> ReadStatementTabularRows(Stream stream, string fileName)
+    {
+        var ext = Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant();
+        if (ext is ".xlsx" or ".xlsm")
+        {
+            using var wb = new XLWorkbook(stream);
+            var ws = wb.Worksheets.FirstOrDefault()
+                ?? throw new InvalidOperationException("The Excel workbook contains no worksheets.");
+            var used = ws.RangeUsed();
+            if (used == null) return [];
+
+            var rows = new List<List<string>>();
+            int firstCol = used.FirstColumn().ColumnNumber();
+            int lastCol = used.LastColumn().ColumnNumber();
+            foreach (var r in used.Rows())
+            {
+                var line = new List<string>(lastCol - firstCol + 1);
+                for (int c = firstCol; c <= lastCol; c++)
+                {
+                    var cell = r.Cell(c - firstCol + 1);
+                    if (cell.DataType == XLDataType.DateTime)
+                        line.Add(cell.GetDateTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                    else
+                        line.Add(cell.GetFormattedString().Trim());
+                }
+                rows.Add(line);
+            }
+            return rows;
+        }
+
+        // Default: RFC-4180 CSV
+        var csvRows = new List<List<string>>();
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        string? rawLine;
+        while ((rawLine = reader.ReadLine()) != null)
+        {
+            csvRows.Add(ParseCsvLine(rawLine));
+        }
+        return csvRows;
+    }
+
+    private static List<string> ParseCsvLine(string line)
+    {
+        var cells = new List<string>();
+        var sb = new StringBuilder();
+        bool inQuotes = false;
+        for (int i = 0; i < line.Length; i++)
+        {
+            char ch = line[i];
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (i + 1 < line.Length && line[i + 1] == '"')
+                    {
+                        sb.Append('"');
+                        i++;
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    sb.Append(ch);
+                }
+            }
+            else if (ch == '"')
+            {
+                inQuotes = true;
+            }
+            else if (ch == ',')
+            {
+                cells.Add(sb.ToString().Trim());
+                sb.Clear();
+            }
+            else
+            {
+                sb.Append(ch);
+            }
+        }
+        cells.Add(sb.ToString().Trim());
+        return cells;
+    }
+
+    private static bool TryParseStatementDate(string raw, out DateTime date, out TimeSpan time)
+    {
+        date = default;
+        time = TimeSpan.Zero;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+
+        string[] formats =
+        [
+            "yyyy-MM-dd",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd HH:mm",
+            "dd/MM/yyyy",
+            "dd/MM/yyyy HH:mm:ss",
+            "dd/MM/yyyy HH:mm",
+            "d/M/yyyy",
+            "dd-MM-yyyy",
+            "dd-MM-yyyy HH:mm:ss",
+            "dd MMM yyyy",
+            "d MMM yyyy",
+            "MM/dd/yyyy",
+            "yyyy/MM/dd"
+        ];
+
+        if (DateTime.TryParseExact(raw.Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)
+            || DateTime.TryParse(raw.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
+        {
+            date = dt.Date;
+            time = dt.TimeOfDay;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static decimal ParseStatementDecimal(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return 0m;
+        var s = raw.Trim()
+            .Replace("KES", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("KSH", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace(",", string.Empty)
+            .Replace(" ", string.Empty);
+
+        bool neg = false;
+        if (s.StartsWith('(') && s.EndsWith(')'))
+        {
+            neg = true;
+            s = s[1..^1];
+        }
+
+        if (decimal.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var val))
+            return neg ? -Math.Abs(val) : val;
+
+        return 0m;
+    }
+
+    private static string ComputeShortSha256(string input)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(hash)[..16];
     }
 }

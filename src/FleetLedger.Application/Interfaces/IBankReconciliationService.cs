@@ -55,4 +55,19 @@ public interface IBankReconciliationService
     Task RecordReversalAsync(int originalTxId, decimal amount, string reason, CancellationToken cancellationToken = default);
 
     string ComputeFingerprint(string bankName, System.DateTime date, System.TimeSpan time, decimal amount, string normalizedDepositor, string? accountNumber);
+
+    Task<StatementUploadPreviewDto> PreviewStatementUploadAsync(
+        Stream stream,
+        string fileName,
+        string sourceChannel,
+        string bankName,
+        CancellationToken cancellationToken = default);
+
+    Task<StatementUploadCommitResultDto> CommitStatementUploadAsync(
+        Stream stream,
+        string fileName,
+        string sourceChannel,
+        string bankName,
+        string importedBy,
+        CancellationToken cancellationToken = default);
 }

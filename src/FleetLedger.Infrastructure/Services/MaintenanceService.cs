@@ -84,7 +84,10 @@ public class MaintenanceService(
                 ShiftImpactMode = dto.ShiftImpactMode,
                 ImpactStartDate = impactStart,
                 ImpactEndDate = impactEnd,
-                AdjustedExpectedAmount = adjustedExpected
+                AdjustedExpectedAmount = adjustedExpected,
+                BankReference = dto.BankReference?.Trim(),
+                NormalizedBankReference = BankStatementReconciliationService.NormalizeBankReference(dto.BankReference),
+                BankAccountId = dto.BankAccountId
             };
 
             // 3. Idempotent linked expense creation via ExpenseService (posts GL 5020 journal atomically)
@@ -102,7 +105,9 @@ public class MaintenanceService(
                     Reference: dto.InvoiceNumber?.Trim(),
                     ReceiptPath: null,
                     Notes: dto.Notes?.Trim(),
-                    OdometerReading: dto.Mileage));
+                    OdometerReading: dto.Mileage,
+                    BankReference: dto.BankReference,
+                    BankAccountId: dto.BankAccountId));
                 if (!expRes.IsSuccess)
                     throw new InvalidOperationException(expRes.ErrorMessage ?? "Failed to record linked maintenance expense.");
 
@@ -845,7 +850,10 @@ public class MaintenanceService(
                     ImpactStartDate = startDt,
                     ImpactEndDate = endDt,
                     AdjustedExpectedAmount = adjustedExpected,
-                    LinkedDowntimeId = dtEntity.Id
+                    LinkedDowntimeId = dtEntity.Id,
+                    BankReference = dto.BankReference?.Trim(),
+                    NormalizedBankReference = BankStatementReconciliationService.NormalizeBankReference(dto.BankReference),
+                    BankAccountId = dto.BankAccountId
                 };
 
                 _dbContext.MaintenanceRecords.Add(maintRecord);
@@ -871,7 +879,9 @@ public class MaintenanceService(
                         Supplier: maintRecord.Garage,
                         Reference: maintRecord.InvoiceNumber ?? $"MAINT-{maintRecord.ServiceDate:yyyyMMdd}",
                         Notes: maintRecord.Notes,
-                        OdometerReading: maintRecord.Mileage
+                        OdometerReading: maintRecord.Mileage,
+                        BankReference: maintRecord.BankReference,
+                        BankAccountId: maintRecord.BankAccountId
                     ));
 
                     if (!expResult.IsSuccess || expResult.Value == null)

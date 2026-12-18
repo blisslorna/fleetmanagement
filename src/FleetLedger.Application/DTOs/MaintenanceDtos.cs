@@ -26,7 +26,10 @@ public record MaintenanceRecordDto(
     DateTime? ImpactStartDate = null,
     DateTime? ImpactEndDate = null,
     decimal? AdjustedExpectedAmount = null,
-    int? LinkedDowntimeId = null
+    int? LinkedDowntimeId = null,
+    string? BankReference = null,
+    int? BankAccountId = null,
+    int? LinkedBankStatementLineId = null
 );
 
 public record CreateMaintenanceDto(
@@ -47,7 +50,9 @@ public record CreateMaintenanceDto(
     ShiftImpactMode ShiftImpactMode = ShiftImpactMode.NoShiftImpact,
     DateTime? ImpactStartDate = null,
     DateTime? ImpactEndDate = null,
-    decimal? AdjustedExpectedAmount = null
+    decimal? AdjustedExpectedAmount = null,
+    string? BankReference = null,
+    int? BankAccountId = null
 );
 
 public record UpdateMaintenanceDto(
@@ -68,7 +73,9 @@ public record UpdateMaintenanceDto(
     ShiftImpactMode ShiftImpactMode = ShiftImpactMode.NoShiftImpact,
     DateTime? ImpactStartDate = null,
     DateTime? ImpactEndDate = null,
-    decimal? AdjustedExpectedAmount = null
+    decimal? AdjustedExpectedAmount = null,
+    string? BankReference = null,
+    int? BankAccountId = null
 );
 
 public record TransitionMaintenanceStatusDto(
@@ -139,7 +146,9 @@ public record CreateDowntimeDto(
     int? Mileage = null,
     string? Garage = null,
     string? InvoiceNumber = null,
-    bool AlsoRecordExpense = true
+    bool AlsoRecordExpense = true,
+    string? BankReference = null,
+    int? BankAccountId = null
 );
 
 public record UpdateDowntimeDto(
@@ -158,7 +167,9 @@ public record UpdateDowntimeDto(
     int? Mileage = null,
     string? Garage = null,
     string? InvoiceNumber = null,
-    bool AlsoRecordExpense = true
+    bool AlsoRecordExpense = true,
+    string? BankReference = null,
+    int? BankAccountId = null
 );
 
 public record TransitionDowntimeStatusDto(

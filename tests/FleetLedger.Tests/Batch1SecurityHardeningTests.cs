@@ -273,5 +273,7 @@ public class Batch1SecurityHardeningTests
         public Task<int> RecordManualReceiptAsync(ManualCashMpesaReceiptDto dto, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task RecordReversalAsync(int originalTxId, decimal amount, string reason, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public string ComputeFingerprint(string bankName, DateTime date, TimeSpan time, decimal amount, string normalizedDepositor, string? accountNumber) => throw new NotImplementedException();
+        public Task<StatementUploadPreviewDto> PreviewStatementUploadAsync(Stream stream, string fileName, string sourceChannel, string bankName, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<StatementUploadCommitResultDto> CommitStatementUploadAsync(Stream stream, string fileName, string sourceChannel, string bankName, string importedBy, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 }

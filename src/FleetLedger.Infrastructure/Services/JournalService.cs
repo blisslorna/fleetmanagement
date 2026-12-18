@@ -752,6 +752,12 @@ public class JournalService(
         foreach (var journal in periodJournals)
         {
             var src = journal.SourceType;
+
+            // Explicitly exclude non-cash depreciation journals (1510/1590/5210) and pure cash-to-cash internal contra transfers (1010 <-> 1020 <-> 1030)
+            if (src == AccountingSourceType.Depreciation) continue;
+            if (journal.Lines.Count > 0 && journal.Lines.All(l => cashAccountIds.Contains(l.AccountId)))
+                continue;
+
             bool isFinancing = src == AccountingSourceType.BusinessLoan
                 || journal.Lines.Any(ol =>
                     ol.Account.Code == AccountingCodes.OwnerCapital ||
@@ -1036,16 +1042,26 @@ public class JournalService(
             expected2110 == gl2110 ? 0 : 1,
             "Confirmed payments net of allocations, prepayments & reversals vs GL 2110"));
 
-        // 11. Supplier Liabilities vs Account 2140
+        // 11. Supplier Liabilities & Carry-Forward Unapplied Cash vs Account 2140
+        var cutoffDateOnly = DateOnly.FromDateTime(cutoff);
+        decimal carryForward2140 = await _dbContext.BankStatementLines
+            .AsNoTracking()
+            .Where(l => l.Direction == StatementLineDirection.Credit
+                     && l.MatchStatus == StatementLineMatchStatus.CarryForward
+                     && l.LinkedJournalEntryId.HasValue
+                     && l.TransactionDate <= cutoffDateOnly)
+            .SumAsync(l => l.AmountKes);
+
         decimal expected2140 = allExpenses
             .Where(e => e.Status == ExpenseStatus.Active && AccountingCodes.IsUnpaidOrCreditMethod(e.PaymentMethod))
-            .Sum(e => e.Amount - (suppRefundByExpId.TryGetValue(e.Id, out var sr) ? sr : 0m));
+            .Sum(e => e.Amount - (suppRefundByExpId.TryGetValue(e.Id, out var sr) ? sr : 0m))
+            + carryForward2140;
         decimal gl2140 = GetGlBalance(AccountingCodes.AccountsPayable);
         items.Add(new SubledgerReconciliationItemDto(
-            "Supplier Liabilities (Account 2140)", AccountingCodes.AccountsPayable,
+            "Supplier Liabilities & Unapplied Cash (Account 2140)", AccountingCodes.AccountsPayable,
             expected2140, gl2140, expected2140 - gl2140, expected2140 == gl2140,
             expected2140 == gl2140 ? 0 : 1,
-            "Unpaid/credit active expenses vs GL 2140"));
+            "Unpaid/credit active expenses + Carry-Forward unapplied cash vs GL 2140"));
 
         // 12. Refunds & Reversals GL Completeness, Duplicate, Orphan & Over-Reversal Check
         var revJournals = await _dbContext.JournalEntries

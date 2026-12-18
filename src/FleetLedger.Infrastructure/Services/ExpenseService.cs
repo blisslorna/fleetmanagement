@@ -88,6 +88,13 @@ public class ExpenseService(
                 maintenanceRecordId = maintRecord.Id;
             }
 
+            var effectiveBankRef = !string.IsNullOrWhiteSpace(dto.BankReference)
+                ? dto.BankReference.Trim()
+                : (!string.IsNullOrWhiteSpace(dto.Reference) && !string.Equals(dto.PaymentMethod, "Cash", StringComparison.OrdinalIgnoreCase)
+                    ? dto.Reference.Trim()
+                    : null);
+            var normalizedBankRef = BankStatementReconciliationService.NormalizeBankReference(effectiveBankRef);
+
             var expense = new Expense
             {
                 ExpenseScope = dto.Scope,
@@ -104,7 +111,10 @@ public class ExpenseService(
                 Status = ExpenseStatus.Active,
                 OdometerReading = dto.OdometerReading,
                 FuelLitres = dto.FuelLitres,
-                PricePerLitre = dto.PricePerLitre
+                PricePerLitre = dto.PricePerLitre,
+                BankReference = effectiveBankRef,
+                NormalizedBankReference = normalizedBankRef,
+                BankAccountId = dto.BankAccountId
             };
 
             _dbContext.Expenses.Add(expense);

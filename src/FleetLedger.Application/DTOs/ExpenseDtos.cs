@@ -28,7 +28,10 @@ public record ExpenseDto(
     int? MaintenanceRecordId,
     DateTime CreatedAt,
     bool IsCreditSettled = false,
-    string? AllocationGroupId = null
+    string? AllocationGroupId = null,
+    string? BankReference = null,
+    int? BankAccountId = null,
+    int? LinkedBankStatementLineId = null
 );
 
 public record SettleCreditExpenseDto(
@@ -58,7 +61,9 @@ public record CreateExpenseDto(
     MaintenanceType? MaintenanceType = null,
     string? Garage = null,
     string? RenewsDocumentType = null,
-    DateOnly? NewExpiryDate = null
+    DateOnly? NewExpiryDate = null,
+    string? BankReference = null,
+    int? BankAccountId = null
 );
 
 public record UpdateExpenseDto(

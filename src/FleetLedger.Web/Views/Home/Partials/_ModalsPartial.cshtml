@@ -3700,155 +3700,396 @@
     </div>
   </div>
 
-  <!-- CSV / Excel Bank Statement Import Modal -->
-  <div id="modal-import-statement" class="modal-backdrop">
-    <div class="modal-card" style="max-width:920px; width:96%; max-height:92vh; display:flex; flex-direction:column;">
+  <!-- Import Bank / M-Pesa Statement (CSV or Excel) Modal -->
+  <div id="modal-import-bank-csv" class="modal-backdrop">
+    <div class="modal-card" style="max-width:860px; width:96%; max-height:90vh; display:flex; flex-direction:column;">
       <div class="modal-header">
         <div>
-          <h2 class="card-title" style="margin:0;">Import Bank / M-Pesa Statement (CSV or Excel)</h2>
-          <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Upload .csv or .xlsx &rarr; Preview duplicates &amp; driver matches &rarr; Confirm import safely</div>
+          <h2 class="card-title" style="margin:0;">Import Bank / M-Pesa Statement</h2>
+          <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Upload .csv or .xlsx &rarr; Preview deposits &amp; duplicates &rarr; Stage as Unmatched in Bank Inflows</div>
         </div>
-        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-import-statement')">✕</button>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-import-bank-csv')">✕</button>
       </div>
       <div class="modal-body" style="overflow-y:auto; display:flex; flex-direction:column; gap:14px;">
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px;">
           <div class="form-group" style="margin:0;">
-            <label class="form-label">Bank / Mobile Account *</label>
-            <select id="imp-stmt-account" class="form-control"></select>
+            <label class="form-label" for="imp-bank-channel">Channel *</label>
+            <select id="imp-bank-channel" class="form-control" onchange="FleetLedger.previewBankStatementUpload()">
+              <option value="Bank">Bank Account</option>
+              <option value="M-Pesa">M-Pesa Paybill / Till</option>
+            </select>
           </div>
           <div class="form-group" style="margin:0;">
-            <label class="form-label">Statement File (.csv or .xlsx) *</label>
-            <input type="file" id="imp-stmt-file" class="form-control" accept=".csv,.xlsx,.xlsm" onchange="FleetLedger.previewBankStatementImport()">
+            <label class="form-label" for="imp-bank-name">Bank / Account Name</label>
+            <input type="text" id="imp-bank-name" class="form-control" placeholder="e.g. Equity Bank, KCB, M-Pesa">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="imp-bank-file">Statement File (.csv or .xlsx) *</label>
+            <input type="file" id="imp-bank-file" class="form-control" accept=".csv,.xlsx,.xlsm" onchange="FleetLedger.previewBankStatementUpload()">
           </div>
           <div class="form-group" style="margin:0; display:flex; align-items:flex-end;">
-            <a href="/api/reconciliation/template?format=csv" class="btn btn-secondary btn-sm" style="text-decoration:none; width:100%; justify-content:center;" download>
-              ⬇ Download CSV Template
+            <a href="/api/bank-recon/import-template" class="btn btn-secondary btn-sm" style="text-decoration:none; width:100%; justify-content:center;" download>
+              ⬇ Blank CSV Template
             </a>
           </div>
         </div>
+
         <div class="fl-guide-callout" style="margin-bottom:0;">
           <span class="fl-guide-icon">i</span>
           <div class="fl-guide-body">
-            <strong>Safe Staging:</strong> Imported rows land in <strong>Pending Match</strong> status. No remittances, arrears, loans (1130), prepayments (2120), or expenses are posted until you explicitly match and reconcile each line.
+            <strong>Safe Staging:</strong> Imported deposits appear in your <strong>Bank Inflows &amp; Reconciliation</strong> table as <strong>Unmatched</strong>. Nothing is settled to daily remittances, arrears, loans (1130), or prepayments (2120) until you explicitly click <strong>Match / Allocate</strong>. Duplicates and closed accounting periods are skipped automatically.
           </div>
         </div>
 
-        <!-- Column Mapper (populated after first preview) -->
-        <div id="imp-stmt-mapper" style="display:none; padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-body);">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <strong style="font-size:0.82rem;">Column Mapping (Auto-Detected — adjust if needed)</strong>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.previewBankStatementImport(true)">Re-Preview Mapping</button>
-          </div>
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:8px;">
-            <div><label class="form-label" style="font-size:0.72rem;">Transaction Date</label><select id="imp-map-date" class="form-control"></select></div>
-            <div><label class="form-label" style="font-size:0.72rem;">Description</label><select id="imp-map-desc" class="form-control"></select></div>
-            <div><label class="form-label" style="font-size:0.72rem;">Reference</label><select id="imp-map-ref" class="form-control"></select></div>
-            <div><label class="form-label" style="font-size:0.72rem;">Credit / Deposit</label><select id="imp-map-credit" class="form-control"></select></div>
-            <div><label class="form-label" style="font-size:0.72rem;">Debit / Withdrawal</label><select id="imp-map-debit" class="form-control"></select></div>
-            <div><label class="form-label" style="font-size:0.72rem;">Running Balance</label><select id="imp-map-bal" class="form-control"></select></div>
-          </div>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
-            <div><label class="form-label" style="font-size:0.72rem;">Opening Balance (KES, optional override)</label><input type="number" id="imp-stmt-open-bal" class="form-control" step="0.01" placeholder="Auto-detected"></div>
-            <div><label class="form-label" style="font-size:0.72rem;">Closing Balance (KES, optional override)</label><input type="number" id="imp-stmt-close-bal" class="form-control" step="0.01" placeholder="Auto-detected"></div>
-          </div>
-        </div>
+        <div id="imp-bank-summary" style="display:none;" class="fl-guide-callout fl-guide-callout--emerald"></div>
+        <div id="imp-bank-error" style="display:none; padding:8px 10px; border-radius:var(--radius-sm); background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.82rem;"></div>
 
-        <div id="imp-stmt-summary" style="display:none;" class="fl-guide-callout fl-guide-callout--emerald"></div>
-
-        <div id="imp-stmt-preview-wrap" style="display:none; max-height:300px; overflow:auto; border:1px solid var(--border-color); border-radius:8px;">
+        <div id="imp-bank-preview-wrap" style="display:none; max-height:320px; overflow:auto; border:1px solid var(--border-color); border-radius:var(--radius-sm);">
           <table class="data-table" style="font-size:0.8rem; font-variant-numeric:tabular-nums;">
             <thead>
               <tr>
                 <th>#</th>
                 <th>Date</th>
-                <th>Description &amp; Ref</th>
-                <th>Type</th>
-                <th class="num" style="text-align:right;">Amount</th>
+                <th>Depositor / Description</th>
+                <th>Reference</th>
+                <th class="num" style="text-align:right;">Amount (KES)</th>
                 <th>Status</th>
-                <th>Suggested Match</th>
               </tr>
             </thead>
-            <tbody id="imp-stmt-preview-body"></tbody>
+            <tbody id="imp-bank-preview-body"></tbody>
           </table>
         </div>
-
-        <div id="imp-stmt-error" style="display:none; padding:8px 10px; border-radius:6px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.82rem;"></div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-import-statement')">Cancel</button>
-        <button type="button" id="btn-commit-stmt-import" class="btn btn-primary" onclick="FleetLedger.commitBankStatementImport()" disabled>Confirm Import</button>
+        <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-import-bank-csv')">Cancel</button>
+        <button type="button" id="btn-confirm-bank-import" class="btn btn-primary" onclick="FleetLedger.commitBankStatementUpload()" disabled>Import Deposits</button>
       </div>
     </div>
   </div>
 
-  <!-- Statement Line FIFO Allocation Modal -->
-  <div id="modal-stmt-allocate" class="modal-backdrop">
+  <!-- Statement Workspace: Import Kenyan XLSX/CSV Statement Modal -->
+  <div id="modal-ws-import" class="modal-backdrop">
+    <div class="modal-card" style="max-width:940px; width:96%; max-height:92vh; display:flex; flex-direction:column;">
+      <div class="modal-header">
+        <div>
+          <h2 class="card-title" style="margin:0;">Import Bank Statement into Reconciliation Workspace</h2>
+          <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Supports Kenyan bank XLSX/CSV exports with header rows above the table, DD/MM/YYYY dates, and separate Debit/Credit columns.</div>
+        </div>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-import')">✕</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto; display:flex; flex-direction:column; gap:12px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px;">
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="ws-imp-account">Bank / Mobile Account *</label>
+            <select id="ws-imp-account" class="form-control"></select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" for="ws-imp-file">Statement File (.xlsx or .csv) *</label>
+            <input type="file" id="ws-imp-file" class="form-control" accept=".csv,.xlsx,.xlsm" onchange="FleetLedger.wsPreviewImport()">
+          </div>
+          <div class="form-group" style="margin:0; display:flex; align-items:flex-end;">
+            <a href="/api/reconciliation/template?format=csv" class="btn btn-secondary btn-sm" style="text-decoration:none; width:100%; justify-content:center;" download>
+              ⬇ Download Kenyan Bank CSV Template
+            </a>
+          </div>
+        </div>
+
+        <div id="ws-imp-mapper" style="display:none; padding:10px 12px; border:1px solid var(--border-color); border-radius:var(--radius-sm); background:var(--bg-body);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="font-size:0.8rem;">Column Mapping (Auto-Detected — override if needed)</strong>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.wsPreviewImport(true)">Re-Preview</button>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(125px, 1fr)); gap:8px;">
+            <div><label class="form-label" style="font-size:0.7rem;">Posting Date</label><select id="ws-map-date" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.7rem;">Value Date</label><select id="ws-map-valdate" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.7rem;">Bank Ref</label><select id="ws-map-ref" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.7rem;">Txn Type</label><select id="ws-map-type" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.7rem;">Details</label><select id="ws-map-desc" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.7rem;">Debit</label><select id="ws-map-debit" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.7rem;">Credit</label><select id="ws-map-credit" class="form-control"></select></div>
+            <div><label class="form-label" style="font-size:0.7rem;">Running Bal</label><select id="ws-map-bal" class="form-control"></select></div>
+          </div>
+        </div>
+
+        <div id="ws-imp-summary" style="display:none;" class="fl-guide-callout fl-guide-callout--emerald"></div>
+        <div id="ws-imp-error" style="display:none; padding:8px 10px; border-radius:var(--radius-sm); background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.82rem;"></div>
+
+        <div id="ws-imp-preview-wrap" style="display:none; max-height:280px; overflow:auto; border:1px solid var(--border-color); border-radius:var(--radius-sm);">
+          <table class="data-table" style="font-size:0.78rem; font-variant-numeric:tabular-nums;">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Posting / Value</th>
+                <th>Ref &amp; Type</th>
+                <th>Details &amp; Hints</th>
+                <th class="num" style="text-align:right;">Amount</th>
+                <th>Row Status</th>
+              </tr>
+            </thead>
+            <tbody id="ws-imp-preview-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-import')">Cancel</button>
+        <button type="button" id="btn-ws-commit-import" class="btn btn-primary" onclick="FleetLedger.wsCommitImport()" disabled>Import &amp; Open Workspace</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Statement Workspace: Book Adjustment Modal -->
+  <div id="modal-ws-adjustment" class="modal-backdrop">
     <div class="modal-card" style="max-width:480px; width:95%;">
       <div class="modal-header">
-        <h2 class="card-title" style="margin:0;">Allocate Statement Deposit (FIFO)</h2>
-        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-stmt-allocate')">✕</button>
+        <h2 class="card-title" style="margin:0;">Book Statement Adjustment</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-adjustment')">✕</button>
       </div>
-      <form onsubmit="FleetLedger.submitStatementLineAllocate(event)">
-        <input type="hidden" id="stmt-alloc-line-id">
+      <form onsubmit="FleetLedger.wsSubmitAdjustment(event)">
+        <input type="hidden" id="ws-adj-line-id">
         <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
-          <div id="stmt-alloc-info" style="font-size:0.84rem; padding:10px 12px; background:var(--bg-body); border-radius:8px; border:1px solid var(--border-color);"></div>
-          <div><label class="form-label">Driver *</label><select id="stmt-alloc-driver" class="form-control" required></select></div>
-          <div><label class="form-label">Vehicle *</label><select id="stmt-alloc-vehicle" class="form-control" required></select></div>
-          <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer;">
-            <input type="checkbox" id="stmt-alloc-save-alias" checked>
-            <span>Save counterparty name as driver depositor alias for future imports</span>
-          </label>
-          <div><label class="form-label">Notes</label><input type="text" id="stmt-alloc-notes" class="form-control" placeholder="Optional allocation note"></div>
+          <div id="ws-adj-info" style="font-size:0.82rem; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color);"></div>
+          <div>
+            <label class="form-label" for="ws-adj-type">Adjustment Type *</label>
+            <select id="ws-adj-type" class="form-control" onchange="FleetLedger.wsToggleAdjVehicle()">
+              <option value="BankCharges">Mobile Payments Charges / Bank Fees</option>
+              <option value="ExciseDuty">KE Excise Duty</option>
+              <option value="OnlineAccessFee">Online Access / Ledger Fee</option>
+              <option value="GeneralOverhead">General Overhead Expense</option>
+              <option value="VehicleExpense">Direct Vehicle Expense (GL 5020)</option>
+              <option value="BankInterest">Bank Interest / Credit Adjustment</option>
+            </select>
+          </div>
+          <div id="ws-adj-veh-wrap" style="display:none;">
+            <label class="form-label" for="ws-adj-vehicle">Vehicle *</label>
+            <select id="ws-adj-vehicle" class="form-control"></select>
+          </div>
+          <div>
+            <label class="form-label" for="ws-adj-desc">Description</label>
+            <input type="text" id="ws-adj-desc" class="form-control" placeholder="Auto-filled from bank line">
+          </div>
+          <div>
+            <label class="form-label" for="ws-adj-notes">Notes</label>
+            <input type="text" id="ws-adj-notes" class="form-control" placeholder="Optional adjustment note">
+          </div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-stmt-allocate')">Cancel</button>
-          <button type="submit" class="btn btn-primary">Allocate (Oldest Arrears First)</button>
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-adjustment')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Book Adjustment</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Statement Debit -> Expense Modal -->
-  <div id="modal-stmt-expense" class="modal-backdrop">
-    <div class="modal-card" style="max-width:480px; width:95%;">
+  <!-- Statement Workspace: Exclude Line Modal (Plain-English Reason Required) -->
+  <div id="modal-ws-exclude" class="modal-backdrop">
+    <div class="modal-card" style="max-width:440px; width:95%;">
       <div class="modal-header">
-        <h2 class="card-title" style="margin:0;">Book Statement Debit as Expense</h2>
-        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-stmt-expense')">✕</button>
+        <h2 class="card-title" style="margin:0;">Exclude Bank Statement Line</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-exclude')">✕</button>
       </div>
-      <form onsubmit="FleetLedger.submitStatementDebitExpense(event)">
-        <input type="hidden" id="stmt-exp-line-id">
+      <form onsubmit="FleetLedger.wsSubmitExclude(event)">
+        <input type="hidden" id="ws-excl-line-id">
         <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
-          <div id="stmt-exp-info" style="font-size:0.84rem; padding:10px 12px; background:var(--bg-body); border-radius:8px; border:1px solid var(--border-color);"></div>
+          <div id="ws-excl-info" style="font-size:0.82rem; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color);"></div>
           <div>
-            <label class="form-label">Expense Scope *</label>
-            <select id="stmt-exp-scope" class="form-control" onchange="document.getElementById('stmt-exp-veh-wrap').style.display = this.value === 'Vehicle' ? 'block' : 'none';">
-              <option value="General">General Overhead / Bank Charges</option>
-              <option value="Vehicle">Vehicle-Specific (Direct Cost)</option>
+            <label class="form-label" for="ws-excl-reason">Plain-English Exclusion Reason *</label>
+            <textarea id="ws-excl-reason" class="form-control" rows="3" required minlength="4" placeholder="e.g. Internal transfer between company accounts, bank reversal offset..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-exclude')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Exclude Line</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Statement Workspace: Allocate Credit FIFO Modal -->
+  <div id="modal-ws-allocate-credit" class="modal-backdrop">
+    <div class="modal-card" style="max-width:460px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">Match &amp; Allocate Credit (FIFO)</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-allocate-credit')">✕</button>
+      </div>
+      <form onsubmit="FleetLedger.wsSubmitAllocateCredit(event)">
+        <input type="hidden" id="ws-alloc-line-id">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="ws-alloc-info" style="font-size:0.82rem; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color);"></div>
+          <div><label class="form-label" for="ws-alloc-driver">Driver *</label><select id="ws-alloc-driver" class="form-control" required></select></div>
+          <div><label class="form-label" for="ws-alloc-vehicle">Vehicle *</label><select id="ws-alloc-vehicle" class="form-control" required></select></div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div>
+              <label class="form-label" for="ws-alloc-split-loan" style="font-size:0.76rem;">Split to Driver Loan 1130 (KES)</label>
+              <input type="number" id="ws-alloc-split-loan" class="form-control" min="0" step="0.01" placeholder="0.00">
+            </div>
+            <div>
+              <label class="form-label" for="ws-alloc-split-prepay" style="font-size:0.76rem;">Split to Prepayment 2120 (KES)</label>
+              <input type="number" id="ws-alloc-split-prepay" class="form-control" min="0" step="0.01" placeholder="0.00">
+            </div>
+          </div>
+          <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.82rem; cursor:pointer;">
+            <input type="checkbox" id="ws-alloc-alias" checked>
+            <span>Save depositor name as driver alias</span>
+          </label>
+          <div><label class="form-label" for="ws-alloc-notes">Notes</label><input type="text" id="ws-alloc-notes" class="form-control"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-allocate-credit')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Allocate (Arrears First)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Statement Workspace: Carry-Forward Bucket Modal (Owner Note Required) -->
+  <div id="modal-ws-carry-forward" class="modal-backdrop">
+    <div class="modal-card" style="max-width:450px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">Flag as Carry-Forward</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-carry-forward')">✕</button>
+      </div>
+      <form onsubmit="FleetLedger.wsSubmitCarryForward(event)">
+        <input type="hidden" id="ws-cf-line-id">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="ws-cf-info" style="font-size:0.82rem; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color);"></div>
+          <div style="font-size:0.78rem; color:var(--text-muted);">Flags a prior-month or unidentified credit so it does <strong>not</strong> falsely settle daily remittance arrears while allowing this month's statement to close cleanly.</div>
+          <div>
+            <label class="form-label" for="ws-cf-note">Owner Note *</label>
+            <textarea id="ws-cf-note" class="form-control" rows="3" required minlength="4" placeholder="e.g. Prior-month transfer pending driver confirmation next period..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-carry-forward')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Carry-Forward</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Statement Workspace: Internal Contra Transfer Modal (1020 <-> 1030 <-> 1010) -->
+  <div id="modal-ws-internal-transfer" class="modal-backdrop">
+    <div class="modal-card" style="max-width:440px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">Post Internal Contra Transfer</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-internal-transfer')">✕</button>
+      </div>
+      <form onsubmit="FleetLedger.wsSubmitInternalTransfer(event)">
+        <input type="hidden" id="ws-trf-line-id">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="ws-trf-info" style="font-size:0.82rem; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color);"></div>
+          <div>
+            <label class="form-label" for="ws-trf-acct">Counterparty Cash/Bank Account *</label>
+            <select id="ws-trf-acct" class="form-control" required>
+              <option value="1030">M-Pesa Paybill / Till (1030)</option>
+              <option value="1010">Cash on Hand (1010)</option>
+              <option value="1020">Primary Bank Account (1020)</option>
             </select>
           </div>
-          <div id="stmt-exp-veh-wrap" style="display:none;">
-            <label class="form-label">Vehicle *</label>
-            <select id="stmt-exp-vehicle" class="form-control"></select>
-          </div>
           <div>
-            <label class="form-label">Category *</label>
-            <select id="stmt-exp-category" class="form-control">
-              <option value="BankAndMobileMoneyFees">Bank &amp; Mobile Money Fees</option>
-              <option value="Maintenance">Maintenance (GL 5020)</option>
-              <option value="Repairs">Repairs (GL 5020)</option>
-              <option value="Fuel">Fuel (GL 5010)</option>
-              <option value="Tyres">Tyres (GL 5020)</option>
+            <label class="form-label" for="ws-trf-notes">Notes</label>
+            <input type="text" id="ws-trf-notes" class="form-control" placeholder="e.g. Trf to M-pesa float replenishment">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-internal-transfer')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Post Contra Transfer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Statement Workspace: Create Entry Directly from Bank Debit Line -->
+  <div id="modal-ws-create-entry" class="modal-backdrop">
+    <div class="modal-card" style="max-width:480px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">Create Entry from Bank Line</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-create-entry')">✕</button>
+      </div>
+      <form onsubmit="FleetLedger.wsSubmitCreateEntry(event)">
+        <input type="hidden" id="ws-ce-line-id">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="ws-ce-info" style="font-size:0.82rem; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color);"></div>
+          <div>
+            <label class="form-label" for="ws-ce-type">Entry Type *</label>
+            <select id="ws-ce-type" class="form-control" onchange="FleetLedger.wsToggleCreateEntryFields()">
+              <option value="VehicleExpense">Direct Vehicle Expense (5010 / 5020)</option>
+              <option value="GeneralOverhead">General Overhead (5110–5190)</option>
+              <option value="DriverLoanPayout">Driver Loan Disbursement (1130)</option>
+              <option value="DriverSavingsPayout">Driver Savings Withdrawal Payout (2130)</option>
+            </select>
+          </div>
+          <div id="ws-ce-veh-wrap">
+            <label class="form-label" for="ws-ce-vehicle">Vehicle *</label>
+            <select id="ws-ce-vehicle" class="form-control"></select>
+          </div>
+          <div id="ws-ce-drv-wrap" style="display:none;">
+            <label class="form-label" for="ws-ce-driver">Driver *</label>
+            <select id="ws-ce-driver" class="form-control"></select>
+          </div>
+          <div id="ws-ce-cat-wrap">
+            <label class="form-label" for="ws-ce-cat">Expense Category</label>
+            <select id="ws-ce-cat" class="form-control">
+              <option value="Repairs">Repairs (5020)</option>
+              <option value="Maintenance">Maintenance (5020)</option>
+              <option value="Fuel">Fuel (5010)</option>
+              <option value="Tyres">Tyres (5020)</option>
+              <option value="Insurance">Insurance</option>
               <option value="SaccoLeviesAndFees">SACCO Levies &amp; Fees</option>
               <option value="RentAndUtilities">Rent &amp; Utilities</option>
               <option value="AdminAndDispatchPayroll">Admin &amp; Dispatch Payroll</option>
-              <option value="Other">Other Operating Expense</option>
+              <option value="Other">Other</option>
             </select>
           </div>
-          <div><label class="form-label">Description</label><input type="text" id="stmt-exp-desc" class="form-control"></div>
+          <div>
+            <label class="form-label" for="ws-ce-desc">Description</label>
+            <input type="text" id="ws-ce-desc" class="form-control">
+          </div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-stmt-expense')">Cancel</button>
-          <button type="submit" class="btn btn-primary">Record Expense</button>
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-create-entry')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create &amp; Match</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Statement Workspace: Split Business Loan Repayment Modal (Principal + Interest + Fee) -->
+  <div id="modal-ws-split-loan" class="modal-backdrop">
+    <div class="modal-card" style="max-width:480px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">Split Business Loan Repayment</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-split-loan')">✕</button>
+      </div>
+      <form onsubmit="FleetLedger.wsSubmitSplitLoan(event)">
+        <input type="hidden" id="ws-sl-line-id">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="ws-sl-info" style="font-size:0.82rem; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color);"></div>
+          <div>
+            <label class="form-label" for="ws-sl-loan">Business Loan (2210 / 2310) *</label>
+            <select id="ws-sl-loan" class="form-control" required></select>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
+            <div>
+              <label class="form-label" for="ws-sl-principal" style="font-size:0.75rem;">Principal (2210) *</label>
+              <input type="number" id="ws-sl-principal" class="form-control" min="0" step="0.01" required>
+            </div>
+            <div>
+              <label class="form-label" for="ws-sl-interest" style="font-size:0.75rem;">Interest (5140)</label>
+              <input type="number" id="ws-sl-interest" class="form-control" min="0" step="0.01" value="0">
+            </div>
+            <div>
+              <label class="form-label" for="ws-sl-fee" style="font-size:0.75rem;">Bank Fee (5130)</label>
+              <input type="number" id="ws-sl-fee" class="form-control" min="0" step="0.01" value="0">
+            </div>
+          </div>
+          <div>
+            <label class="form-label" for="ws-sl-notes">Notes</label>
+            <input type="text" id="ws-sl-notes" class="form-control" placeholder="Optional repayment note">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-split-loan')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Post Balanced Split</button>
         </div>
       </form>
     </div>

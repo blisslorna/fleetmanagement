@@ -257,12 +257,37 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("varchar(255)");
 
+                    b.Property<DateTime?>("FinalizedAtUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("FinalizedByUserId")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("FinalizedByUserName")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
                     b.Property<int>("ImportedRows")
                         .HasColumnType("int");
+
+                    b.Property<DateTime?>("LastSavedAtUtc")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<decimal?>("OpeningBalanceKes")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("StatementMonth")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("StatementYear")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("varchar(24)");
 
                     b.Property<int>("TotalRows")
                         .HasColumnType("int");
@@ -281,6 +306,8 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BankAccountId", "UploadedAtUtc");
+
+                    b.HasIndex("BankAccountId", "StatementYear", "StatementMonth");
 
                     b.ToTable("bank_statement_imports", (string)null);
                 });
@@ -321,15 +348,36 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("varchar(16)");
 
+                    b.Property<string>("ExclusionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
                     b.Property<string>("FingerprintHash")
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("varchar(64)");
 
+                    b.Property<string>("HintCategory")
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<string>("HintVehicleReg")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
                     b.Property<int>("ImportId")
                         .HasColumnType("int");
 
+                    b.Property<bool>("IsAdjustment")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<int?>("LinkedExpenseId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("LinkedJournalEntryId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("LinkedMaintenanceRecordId")
                         .HasColumnType("int");
 
                     b.Property<int?>("LinkedPaymentId")
@@ -344,11 +392,19 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasMaxLength(24)
                         .HasColumnType("varchar(24)");
 
+                    b.Property<string>("MatchWarning")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
                     b.Property<int?>("MatchedDriverId")
                         .HasColumnType("int");
 
                     b.Property<int?>("MatchedVehicleId")
                         .HasColumnType("int");
+
+                    b.Property<string>("NormalizedReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
 
                     b.Property<string>("Notes")
                         .HasMaxLength(500)
@@ -365,6 +421,10 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.Property<DateOnly>("TransactionDate")
                         .HasColumnType("date");
 
+                    b.Property<string>("TransactionType")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime(6)");
 
@@ -377,6 +437,10 @@ namespace FleetLedger.Infrastructure.Migrations
 
                     b.HasIndex("LinkedExpenseId");
 
+                    b.HasIndex("LinkedJournalEntryId");
+
+                    b.HasIndex("LinkedMaintenanceRecordId");
+
                     b.HasIndex("LinkedPaymentId");
 
                     b.HasIndex("MatchedDriverId");
@@ -385,6 +449,8 @@ namespace FleetLedger.Infrastructure.Migrations
 
                     b.HasIndex("BankAccountId", "FingerprintHash")
                         .IsUnique();
+
+                    b.HasIndex("BankAccountId", "NormalizedReference");
 
                     b.HasIndex("BankAccountId", "TransactionDate", "MatchStatus");
 
@@ -1543,6 +1609,13 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<int?>("BankAccountId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BankReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
                     b.Property<string>("Category")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -1567,6 +1640,13 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.Property<decimal?>("FuelLitres")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("LinkedBankStatementLineId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("NormalizedBankReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
 
                     b.Property<string>("Notes")
                         .HasColumnType("longtext");
@@ -1618,6 +1698,10 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasColumnType("varchar(50)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("LinkedBankStatementLineId");
+
+                    b.HasIndex("NormalizedBankReference");
 
                     b.HasIndex("ExpenseScope", "ExpenseDate");
 
@@ -2035,6 +2119,13 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<int?>("BankAccountId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BankReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
                     b.Property<DateTime?>("CompletedDate")
                         .HasColumnType("datetime(6)");
 
@@ -2066,6 +2157,9 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("varchar(50)");
 
+                    b.Property<int?>("LinkedBankStatementLineId")
+                        .HasColumnType("int");
+
                     b.Property<int?>("LinkedDowntimeId")
                         .HasColumnType("int");
 
@@ -2082,6 +2176,10 @@ namespace FleetLedger.Infrastructure.Migrations
 
                     b.Property<int?>("NextServiceMileage")
                         .HasColumnType("int");
+
+                    b.Property<string>("NormalizedBankReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
 
                     b.Property<string>("Notes")
                         .HasColumnType("longtext");
@@ -2115,6 +2213,10 @@ namespace FleetLedger.Infrastructure.Migrations
 
                     b.HasIndex("ExpenseId")
                         .IsUnique();
+
+                    b.HasIndex("LinkedBankStatementLineId");
+
+                    b.HasIndex("NormalizedBankReference");
 
                     b.HasIndex("VehicleId");
 
@@ -2172,6 +2274,9 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.Property<decimal>("StatementClosingBalanceKes")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("StatementImportId")
+                        .HasColumnType("int");
 
                     b.Property<decimal>("StatementOpeningBalanceKes")
                         .HasPrecision(18, 2)
@@ -3412,6 +3517,16 @@ namespace FleetLedger.Infrastructure.Migrations
                         .HasForeignKey("LinkedExpenseId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("FleetLedger.Domain.Entities.JournalEntry", "LinkedJournalEntry")
+                        .WithMany()
+                        .HasForeignKey("LinkedJournalEntryId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("FleetLedger.Domain.Entities.MaintenanceRecord", "LinkedMaintenanceRecord")
+                        .WithMany()
+                        .HasForeignKey("LinkedMaintenanceRecordId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("FleetLedger.Domain.Entities.Payment", "LinkedPayment")
                         .WithMany()
                         .HasForeignKey("LinkedPaymentId")
@@ -3430,6 +3545,10 @@ namespace FleetLedger.Infrastructure.Migrations
                     b.Navigation("Import");
 
                     b.Navigation("LinkedExpense");
+
+                    b.Navigation("LinkedJournalEntry");
+
+                    b.Navigation("LinkedMaintenanceRecord");
 
                     b.Navigation("LinkedPayment");
 

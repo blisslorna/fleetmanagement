@@ -11,7 +11,9 @@ public record StatementColumnMappingDto(
     string? CreditColumn = null,
     string? DebitColumn = null,
     string? AmountColumn = null,
-    string? RunningBalanceColumn = null
+    string? RunningBalanceColumn = null,
+    string? ValueDateColumn = null,
+    string? TransactionTypeColumn = null
 );
 
 public record StatementPreviewRowDto(
@@ -31,7 +33,10 @@ public record StatementPreviewRowDto(
     string? SuggestedDriverName,
     int? SuggestedVehicleId,
     string? SuggestedVehicleReg,
-    decimal? MatchConfidence
+    decimal? MatchConfidence,
+    string? TransactionType = null,
+    string? HintVehicleReg = null,
+    string? HintCategory = null
 );
 
 public record StatementPreviewResponseDto(
@@ -51,7 +56,8 @@ public record StatementPreviewResponseDto(
     int ClosedPeriodRowsCount,
     int InvalidRowsCount,
     int SuggestedMatchesCount,
-    IReadOnlyList<StatementPreviewRowDto> Rows
+    IReadOnlyList<StatementPreviewRowDto> Rows,
+    IReadOnlyList<string>? BalanceChainWarnings = null
 );
 
 public record StatementCommitResultDto(
@@ -79,6 +85,15 @@ public record StatementLineAllocationChipDto(
     string AllocationType = "Remittance"
 );
 
+public record LinkedLedgerItemDto(
+    string EntityType, // Expense | Maintenance | JournalEntry
+    int EntityId,
+    DateOnly Date,
+    decimal AmountKes,
+    string Description,
+    string? BankReference
+);
+
 public record BankStatementLineDto(
     int Id,
     int ImportId,
@@ -101,7 +116,17 @@ public record BankStatementLineDto(
     string? AppliedSummary,
     IReadOnlyList<StatementLineAllocationChipDto> Allocations,
     DateOnly? PaidOn = null,
-    string? AppliedToSummary = null
+    string? AppliedToSummary = null,
+    string? TransactionType = null,
+    string? NormalizedReference = null,
+    int? LinkedMaintenanceRecordId = null,
+    int? LinkedJournalEntryId = null,
+    string? HintVehicleReg = null,
+    string? HintCategory = null,
+    string? MatchWarning = null,
+    string? ExclusionReason = null,
+    bool IsAdjustment = false,
+    IReadOnlyList<LinkedLedgerItemDto>? LinkedItems = null
 );
 
 public record BankAccountOptionDto(int Id, string Code, string Name);
@@ -148,7 +173,10 @@ public record AllocateStatementLineFifoRequestDto(
     int DriverId,
     int VehicleId,
     string? Notes = null,
-    bool SaveAsDepositorAlias = false
+    bool SaveAsDepositorAlias = false,
+    decimal? SplitDriverLoanAmountKes = null,
+    int? DriverLoanId = null,
+    decimal? SplitPrepaymentAmountKes = null
 );
 
 public record RecordStatementDebitExpenseRequestDto(
@@ -167,5 +195,156 @@ public record ConfirmMonthlyReconciliationRequestDto(
     int Month,
     decimal? OpeningBalanceKes = null,
     decimal? ClosingBalanceKes = null,
+    string? Notes = null,
+    int? StatementId = null,
+    decimal? DepositsInTransitKes = null,
+    decimal? OutstandingWithdrawalsKes = null
+);
+
+public record StatementLedgerCandidateDto(
+    string CandidateType, // Expense | Maintenance | Payment | JournalEntry
+    int EntityId,
+    int? JournalEntryId,
+    string JournalReference,
+    DateOnly Date,
+    decimal NetAmountKes,
+    string Description,
+    string? BankReference,
+    string? NormalizedReference,
+    bool IsPriorUncleared,
+    string? ConflictHint = null
+);
+
+public record SelfReversingPairSuggestionDto(
+    int DebitLineId,
+    int CreditLineId,
+    string Reference,
+    decimal AmountKes,
+    DateOnly Date,
+    string Description
+);
+
+public record StatementWorkspaceResponseDto(
+    int StatementId,
+    int BankAccountId,
+    string BankAccountName,
+    string Currency,
+    string Period,
+    int Year,
+    int Month,
+    string FileName,
+    string Status, // InProgress | Finalized
+    bool IsReadOnly,
+    DateTime UploadedAtUtc,
+    DateTime? LastSavedAtUtc,
+    DateTime? FinalizedAtUtc,
+    string? FinalizedByUserName,
+    decimal StatementOpeningKes,
+    decimal StatementEndingKes,
+    decimal BookBalanceKes,
+    decimal OutstandingDepositsKes,
+    decimal OutstandingChecksKes,
+    decimal DifferenceKes,
+    decimal ProgressPct,
+    int TotalLinesCount,
+    int ResolvedLinesCount,
+    int PendingLinesCount,
+    bool CanFinalize,
+    IReadOnlyList<string> Blockers,
+    IReadOnlyList<BankStatementLineDto> BankLines,
+    IReadOnlyList<StatementLedgerCandidateDto> LedgerCandidates,
+    IReadOnlyList<BankAccountOptionDto> BankAccounts,
+    IReadOnlyList<string>? BalanceChainWarnings = null,
+    IReadOnlyList<SelfReversingPairSuggestionDto>? SelfReversingPairs = null
+);
+
+public record AutoMatchPassResultDto(
+    int StatementId,
+    int SingleMatchedCount,
+    int SplitMatchedCount,
+    int ConflictsFlaggedCount,
+    int RemainingPendingCount,
+    IReadOnlyList<string> Messages
+);
+
+public record LinkStatementLineToLedgerRequestDto(
+    IReadOnlyList<int>? ExpenseIds = null,
+    IReadOnlyList<int>? MaintenanceRecordIds = null,
+    int? JournalEntryId = null,
+    string? Notes = null,
+    int? BusinessLoanId = null,
+    int? DriverLoanId = null,
+    bool AllowPartialSettlement = false
+);
+
+public record CarryForwardStatementLineRequestDto(string Note);
+
+public record InternalTransferRequestDto(
+    string CounterpartyAccountCode, // 1010 | 1020 | 1030
     string? Notes = null
+);
+
+public record PairSelfReversingRequestDto(
+    int DebitLineId,
+    int CreditLineId,
+    string? Reason = null
+);
+
+public record CreateFromBankLineRequestDto(
+    string EntryType, // VehicleExpense | GeneralOverhead | DriverLoanPayout | DriverSavingsPayout
+    int? VehicleId = null,
+    int? DriverId = null,
+    ExpenseCategory? Category = null,
+    string? Description = null,
+    string? Notes = null
+);
+
+public record SplitLoanRepaymentFromBankDto(
+    int BusinessLoanId,
+    decimal PrincipalKes,
+    decimal InterestKes,
+    decimal FeeKes = 0m,
+    string? Notes = null
+);
+
+public record CreateStatementAdjustmentRequestDto(
+    string AdjustmentType, // BankCharges | ExciseDuty | OnlineAccessFee | BankInterest | VehicleExpense | GeneralOverhead
+    string Scope = "General",
+    int? VehicleId = null,
+    ExpenseCategory? Category = null,
+    string? Description = null,
+    string? Notes = null
+);
+
+public record ReconciliationHistoryItemDto(
+    int StatementId,
+    int BankAccountId,
+    string BankAccountName,
+    int Year,
+    int Month,
+    string Period,
+    string FileName,
+    string Status,
+    bool IsReconciled,
+    decimal StatementOpeningKes,
+    decimal StatementEndingKes,
+    decimal BookBalanceKes,
+    decimal DifferenceKes,
+    int TotalLinesCount,
+    int MatchedCount,
+    int AdjustedCount,
+    int ExcludedCount,
+    string? FinalizedByUserName,
+    DateTime? FinalizedAtUtc,
+    DateTime UploadedAtUtc
+);
+
+public record BankReferenceMatchHintDto(
+    int StatementLineId,
+    DateOnly TransactionDate,
+    decimal AmountKes,
+    string Reference,
+    string Description,
+    bool AmountMatches,
+    string HintMessage
 );

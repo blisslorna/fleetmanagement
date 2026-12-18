@@ -32,4 +32,10 @@ public class MaintenanceRecord : BaseEntity
     public DateTime? ImpactEndDate { get; set; }
     public decimal? AdjustedExpectedAmount { get; set; }
     public int? LinkedDowntimeId { get; set; }
+
+    // Bank statement 1-to-Many reference matching (never unique)
+    public string? BankReference { get; set; }
+    public string? NormalizedBankReference { get; set; }
+    public int? BankAccountId { get; set; }
+    public int? LinkedBankStatementLineId { get; set; }
 }

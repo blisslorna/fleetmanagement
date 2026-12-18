@@ -55,8 +55,68 @@ public interface IBankStatementReconciliationService
         string? notes,
         string actorUserName);
 
+    Task<Result<BankStatementLineDto>> MarkLineCarryForwardAsync(
+        int lineId,
+        CarryForwardStatementLineRequestDto request,
+        string actorUserName);
+
     Task<Result<MonthlyReconciliationSummaryDto>> ConfirmMonthlyReconciliationAsync(
         ConfirmMonthlyReconciliationRequestDto request,
         string actorUserId,
+        string actorUserName);
+
+    Task<Result<StatementWorkspaceResponseDto>> GetStatementWorkspaceAsync(
+        int statementId,
+        string ledgerFilter = "all");
+
+    Task<Result<AutoMatchPassResultDto>> RunAutoMatchPassAsync(
+        int statementId,
+        string actorUserName);
+
+    Task<Result<BankStatementLineDto>> LinkLineToLedgerAsync(
+        int lineId,
+        LinkStatementLineToLedgerRequestDto request,
+        string actorUserName);
+
+    Task<Result<BankStatementLineDto>> UnmatchLineAsync(
+        int lineId,
+        string? reason,
+        string actorUserName);
+
+    Task<Result<BankStatementLineDto>> CreateAdjustmentForLineAsync(
+        int lineId,
+        CreateStatementAdjustmentRequestDto request,
+        string actorUserName);
+
+    Task<Result<IReadOnlyList<ReconciliationHistoryItemDto>>> GetReconciliationHistoryAsync(
+        int? bankAccountId = null,
+        int? year = null);
+
+    Task<Result<StatementWorkspaceResponseDto>> GetStatementSnapshotAsync(int statementId);
+
+    Task<Result<(string FileName, byte[] Content)>> ExportStatementCsvAsync(int statementId);
+
+    Task<IReadOnlyList<BankReferenceMatchHintDto>> FindStagedDebitHintsByBankReferenceAsync(
+        string? bankReference,
+        decimal amountKes,
+        int? bankAccountId = null);
+
+    Task<Result<BankStatementLineDto>> PostInternalTransferAsync(
+        int lineId,
+        InternalTransferRequestDto request,
+        string actorUserName);
+
+    Task<Result<IReadOnlyList<BankStatementLineDto>>> PairSelfReversingLinesAsync(
+        PairSelfReversingRequestDto request,
+        string actorUserName);
+
+    Task<Result<BankStatementLineDto>> CreateEntryFromBankLineAsync(
+        int lineId,
+        CreateFromBankLineRequestDto request,
+        string actorUserName);
+
+    Task<Result<BankStatementLineDto>> PostSplitLoanRepaymentAsync(
+        int lineId,
+        SplitLoanRepaymentFromBankDto request,
         string actorUserName);
 }

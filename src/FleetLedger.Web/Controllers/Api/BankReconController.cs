@@ -381,6 +381,91 @@ public class BankReconController(
         return true;
     }
 
+    [HttpGet("import-template")]
+    public IActionResult DownloadImportTemplate()
+    {
+        // Blank CSV template with headers + 1 sample row only (never exports live DB data)
+        const string templateCsv =
+            "Date,Depositor / Description,Reference,Credit (KES),Debit (KES),Balance (KES)\r\n" +
+            "2026-12-18,MPESA DEPOSIT SAMPLE DRIVER,TKA982341,18000.00,,18000.00\r\n";
+        var bytes = Encoding.UTF8.GetBytes(templateCsv);
+        return File(bytes, "text/csv; charset=utf-8", "FleetLedger_BankStatement_Template.csv");
+    }
+
+    [HttpPost("import-statement/preview")]
+    [RequirePermission("financial.reconcile")]
+    [RequestSizeLimit(10_485_760)]
+    public async Task<IActionResult> PreviewStatementImport(
+        [FromForm] IFormFile? file,
+        [FromForm] string? sourceChannel = "Bank",
+        [FromForm] string? bankName = null)
+    {
+        var validationError = ValidateStatementFile(file);
+        if (validationError != null) return validationError;
+
+        try
+        {
+            await using var stream = file!.OpenReadStream();
+            var preview = await _reconService.PreviewStatementUploadAsync(
+                stream,
+                file.FileName,
+                string.IsNullOrWhiteSpace(sourceChannel) ? "Bank" : sourceChannel.Trim(),
+                string.IsNullOrWhiteSpace(bankName) ? (string.IsNullOrWhiteSpace(sourceChannel) ? "Bank" : sourceChannel.Trim()) : bankName.Trim(),
+                HttpContext.RequestAborted);
+            return Ok(preview);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { success = false, message = ex.Message });
+        }
+    }
+
+    [HttpPost("import-statement/commit")]
+    [RequirePermission("financial.reconcile")]
+    [RequestSizeLimit(10_485_760)]
+    public async Task<IActionResult> CommitStatementImport(
+        [FromForm] IFormFile? file,
+        [FromForm] string? sourceChannel = "Bank",
+        [FromForm] string? bankName = null)
+    {
+        var validationError = ValidateStatementFile(file);
+        if (validationError != null) return validationError;
+
+        try
+        {
+            var actor = User?.Identity?.Name ?? "Owner";
+            await using var stream = file!.OpenReadStream();
+            var result = await _reconService.CommitStatementUploadAsync(
+                stream,
+                file.FileName,
+                string.IsNullOrWhiteSpace(sourceChannel) ? "Bank" : sourceChannel.Trim(),
+                string.IsNullOrWhiteSpace(bankName) ? (string.IsNullOrWhiteSpace(sourceChannel) ? "Bank" : sourceChannel.Trim()) : bankName.Trim(),
+                actor,
+                HttpContext.RequestAborted);
+            await NotifyBankReconChangedAsync();
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { success = false, message = ex.Message });
+        }
+    }
+
+    private static BadRequestObjectResult? ValidateStatementFile(IFormFile? file)
+    {
+        if (file == null || file.Length == 0)
+            return new BadRequestObjectResult(new { success = false, message = "Please select a non-empty .csv or .xlsx bank statement file." });
+
+        if (file.Length > 10_485_760)
+            return new BadRequestObjectResult(new { success = false, message = "Statement file exceeds the 10 MB upload limit." });
+
+        var ext = Path.GetExtension(file.FileName ?? string.Empty).ToLowerInvariant();
+        if (ext is not (".csv" or ".xlsx" or ".xlsm"))
+            return new BadRequestObjectResult(new { success = false, message = "Only .csv and .xlsx/.xlsm bank statement files are supported." });
+
+        return null;
+    }
+
     private async Task LogWebhookAuditAsync(
         string channel,
         string endpoint,

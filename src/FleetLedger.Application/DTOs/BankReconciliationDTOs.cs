@@ -211,3 +211,43 @@ public record ManualCashMpesaReceiptDto(
     string? Reference = null,
     string? Notes = null
 );
+
+public record StatementUploadRowPreviewDto(
+    int RowNumber,
+    string? TransactionDate,
+    string DepositorName,
+    string Reference,
+    decimal Amount,
+    string Direction,
+    string Status,
+    string StatusReason
+);
+
+public record StatementUploadPreviewDto(
+    string FileName,
+    string SourceChannel,
+    string BankName,
+    int TotalRows,
+    int ReadyCount,
+    int DuplicateCount,
+    int SkippedDebitCount,
+    int ClosedPeriodCount,
+    int InvalidCount,
+    decimal ReadyTotalAmount,
+    IReadOnlyList<StatementUploadRowPreviewDto> Rows
+);
+
+public record StatementUploadCommitResultDto(
+    int BatchId,
+    string BatchReference,
+    string FileName,
+    int TotalRows,
+    int ImportedCount,
+    int DuplicateCount,
+    int SkippedDebitCount,
+    int ClosedPeriodCount,
+    int InvalidCount,
+    decimal ImportedTotalAmount,
+    string? DateRangeStart,
+    string? DateRangeEnd
+);
