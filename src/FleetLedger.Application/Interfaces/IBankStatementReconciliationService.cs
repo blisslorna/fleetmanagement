@@ -119,4 +119,14 @@ public interface IBankStatementReconciliationService
         int lineId,
         SplitLoanRepaymentFromBankDto request,
         string actorUserName);
+
+    Task<Result<ApplyStatementSurplusResultDto>> ApplySurplusAsync(
+        int lineId,
+        ApplyStatementSurplusRequestDto request,
+        string actorUserName);
+
+    Task<Result<ClearCarryForwardOpenPeriodResultDto>> ClearCarryForwardOpenPeriodAsync(
+        int lineId,
+        ClearCarryForwardOpenPeriodRequestDto request,
+        string actorUserName);
 }

@@ -25,7 +25,8 @@ public partial class BankStatementReconciliationService(
     IExpenseService expenseService,
     IAuditService auditService,
     IJournalService? journalService = null,
-    ISubledgerAccountingService? subledgerService = null) : IBankStatementReconciliationService
+    ISubledgerAccountingService? subledgerService = null,
+    IVehiclePrepaymentService? prepaymentService = null) : IBankStatementReconciliationService
 {
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
@@ -143,6 +144,7 @@ public partial class BankStatementReconciliationService(
     private readonly IAuditService _auditService = auditService;
     private readonly IJournalService _journalService = journalService ?? new JournalService(dbContext, auditService);
     private readonly ISubledgerAccountingService _subledgerService = subledgerService ?? new SubledgerAccountingService(dbContext, journalService ?? new JournalService(dbContext, auditService), auditService);
+    private readonly IVehiclePrepaymentService _prepaymentService = prepaymentService ?? new VehiclePrepaymentService(dbContext, auditService, journalService ?? new JournalService(dbContext, auditService));
 
     private static readonly string[] DateHeaderHints = ["posting date", "transactiondate", "transaction date", "txn date", "trans date", "date", "completion time"];
     private static readonly string[] ValueDateHeaderHints = ["value date", "valuedate", "val date"];
@@ -876,7 +878,7 @@ public partial class BankStatementReconciliationService(
             paymentId: payment.Id,
             targetDate: txDate,
             maxAmount: line.AmountKes,
-            holdSurplusForConfirmation: false,
+            holdSurplusForConfirmation: true,
             actor: actor);
 
         if (!fifoRes.IsSuccess)
@@ -3130,5 +3132,294 @@ public partial class BankStatementReconciliationService(
 
         var dto = await MapSingleLineDtoAsync(line.Id);
         return Result<BankStatementLineDto>.Success(dto!);
+    }
+
+    // =========================================================================
+    // Surplus Decision Posting (2120 Prepayment / 1130 Loan / 2130 Savings)
+    // =========================================================================
+
+    public async Task<Result<ApplyStatementSurplusResultDto>> ApplySurplusAsync(
+        int lineId,
+        ApplyStatementSurplusRequestDto request,
+        string actorUserName)
+    {
+        var line = await _dbContext.BankStatementLines.FirstOrDefaultAsync(l => l.Id == lineId);
+        if (line == null) return Result<ApplyStatementSurplusResultDto>.Failure($"Statement line #{lineId} not found.");
+        var lockErr = await EnsureLineMutableAsync(line, "apply surplus", actorUserName);
+        if (lockErr != null) return Result<ApplyStatementSurplusResultDto>.Failure(lockErr);
+
+        if (line.Direction != StatementLineDirection.Credit)
+            return Result<ApplyStatementSurplusResultDto>.Failure("Surplus allocation applies only to Credit (inflow) lines.");
+        if (!line.LinkedPaymentId.HasValue || !line.MatchedDriverId.HasValue)
+            return Result<ApplyStatementSurplusResultDto>.Failure("Allocate the credit line to a driver/vehicle via FIFO before applying remaining surplus.");
+
+        decimal amt = Math.Round(request.AmountKes, 2, MidpointRounding.AwayFromZero);
+        if (amt <= 0m) return Result<ApplyStatementSurplusResultDto>.Failure("Surplus amount must be greater than zero.");
+
+        int paymentId = line.LinkedPaymentId.Value;
+        int driverId = line.MatchedDriverId.Value;
+        string dest = (request.Destination ?? string.Empty).Trim();
+        string actor = string.IsNullOrWhiteSpace(actorUserName) ? "Owner" : actorUserName.Trim();
+        var postDate = await ResolveOpenPostingDateAsync(line.TransactionDate);
+        var nowEat = DateTime.UtcNow.AddHours(3);
+
+        // Compute remaining unallocated surplus on this payment (prevents duplicate/over-posting)
+        decimal activeAllocs = await _dbContext.PaymentAllocations
+            .AsNoTracking()
+            .Where(a => a.PaymentId == paymentId && a.Status == PaymentAllocationStatus.Active)
+            .SumAsync(a => a.AllocatedAmount);
+        decimal existingPreps = await _dbContext.VehiclePrepayments
+            .AsNoTracking()
+            .Where(p => p.SourcePaymentId == paymentId)
+            .SumAsync(p => p.OriginalAmount - p.ReversedAmount);
+        string surplusRefPrefix = $"STMT-SURPLUS-{line.Id}";
+        decimal priorLoanRepays = await _dbContext.DriverLoanRepayments
+            .AsNoTracking()
+            .Where(r => !r.IsReversed && r.Reference == surplusRefPrefix)
+            .SumAsync(r => r.PrincipalPaid + r.InterestPaid);
+        decimal priorSavings = await _dbContext.DriverSavingsTransactions
+            .AsNoTracking()
+            .Where(s => !s.IsReversed && s.Reference == surplusRefPrefix && s.MovementType == DriverSavingsMovementType.Contribution)
+            .SumAsync(s => s.Amount);
+
+        decimal remainingAvailable = Math.Max(0m, Math.Round(line.AmountKes - activeAllocs - existingPreps - priorLoanRepays - priorSavings, 2, MidpointRounding.AwayFromZero));
+        if (remainingAvailable <= 0m)
+            return Result<ApplyStatementSurplusResultDto>.Failure("No remaining unallocated surplus is available on this statement line (already applied).");
+        if (amt > remainingAvailable + 0.01m)
+            return Result<ApplyStatementSurplusResultDto>.Failure($"Requested surplus KES {amt:N2} exceeds remaining unallocated surplus KES {remainingAvailable:N2}.");
+
+        var isRelational = _dbContext.Database.IsRelational();
+        var manageTx = isRelational && _dbContext.Database.CurrentTransaction == null;
+        using var tx = manageTx ? await _dbContext.Database.BeginTransactionAsync() : null;
+
+        try
+        {
+            int? createdRecordId;
+            string summary;
+
+            if (string.Equals(dest, "Prepayment2120", StringComparison.OrdinalIgnoreCase))
+            {
+                var prepRes = await _prepaymentService.CreatePrepaymentFromPaymentAsync(new CreatePrepaymentRequestDto(
+                    PaymentId: paymentId,
+                    Amount: amt,
+                    Notes: request.Notes ?? $"Surplus from Bank Statement Line #{line.Id} ({line.Reference})",
+                    IdempotencyKey: $"STMT_SURPLUS_2120:{line.Id}"), actor);
+                if (!prepRes.IsSuccess || prepRes.Value == null)
+                {
+                    if (tx != null) await tx.RollbackAsync();
+                    return Result<ApplyStatementSurplusResultDto>.Failure(prepRes.ErrorMessage ?? "Failed to create Vehicle Prepayment (2120).");
+                }
+                createdRecordId = prepRes.Value.Id;
+                summary = $"Surplus KES {amt:N2} → Vehicle Prepayment 2120 (#{prepRes.Value.Id})";
+            }
+            else if (string.Equals(dest, "DriverLoan1130", StringComparison.OrdinalIgnoreCase))
+            {
+                var loan = request.DriverLoanId.HasValue
+                    ? await _dbContext.DriverLoans.FirstOrDefaultAsync(l => l.Id == request.DriverLoanId.Value && l.DriverId == driverId && l.Status == LoanStatus.Active)
+                    : await _dbContext.DriverLoans
+                        .Where(l => l.DriverId == driverId && l.Status == LoanStatus.Active && l.OutstandingPrincipal > 0m)
+                        .OrderBy(l => l.DisbursementDate)
+                        .FirstOrDefaultAsync();
+                if (loan == null)
+                {
+                    if (tx != null) await tx.RollbackAsync();
+                    return Result<ApplyStatementSurplusResultDto>.Failure("No active Driver Loan (1130) found for this driver.");
+                }
+                if (amt > loan.OutstandingPrincipal + 0.01m)
+                {
+                    if (tx != null) await tx.RollbackAsync();
+                    return Result<ApplyStatementSurplusResultDto>.Failure($"Surplus KES {amt:N2} exceeds active Driver Loan #{loan.Id} balance KES {loan.OutstandingPrincipal:N2}.");
+                }
+
+                var repRes = await _subledgerService.RecordDriverLoanRepaymentAsync(new DriverLoanRepaymentRequestDto(
+                    DriverLoanId: loan.Id,
+                    PrincipalPaid: amt,
+                    InterestPaid: 0m,
+                    PaymentDate: postDate,
+                    PaymentMethod: "Clearing",
+                    Reference: surplusRefPrefix,
+                    ExpectedDriverId: driverId), actor);
+                if (!repRes.IsSuccess || repRes.Value == null)
+                {
+                    if (tx != null) await tx.RollbackAsync();
+                    return Result<ApplyStatementSurplusResultDto>.Failure(repRes.ErrorMessage ?? "Failed to apply surplus to Driver Loan (1130).");
+                }
+                createdRecordId = loan.Id;
+                summary = $"Surplus KES {amt:N2} → Driver Loan 1130 (#{loan.Id})";
+            }
+            else if (string.Equals(dest, "DriverSavings2130", StringComparison.OrdinalIgnoreCase))
+            {
+                var savRes = await _subledgerService.RecordSavingsContributionAsync(new DriverSavingsRequestDto(
+                    DriverId: driverId,
+                    Amount: amt,
+                    TransactionDate: postDate,
+                    PaymentMethod: "Clearing",
+                    Reference: surplusRefPrefix,
+                    Notes: request.Notes ?? $"Surplus from Bank Statement Line #{line.Id} ({line.Reference})"), actor);
+                if (!savRes.IsSuccess || savRes.Value == null)
+                {
+                    if (tx != null) await tx.RollbackAsync();
+                    return Result<ApplyStatementSurplusResultDto>.Failure(savRes.ErrorMessage ?? "Failed to credit Driver Savings (2130).");
+                }
+                createdRecordId = savRes.Value.Id;
+                summary = $"Surplus KES {amt:N2} → Driver Savings 2130 (#{savRes.Value.Id})";
+            }
+            else
+            {
+                if (tx != null) await tx.RollbackAsync();
+                return Result<ApplyStatementSurplusResultDto>.Failure("Destination must be Prepayment2120, DriverLoan1130, or DriverSavings2130.");
+            }
+
+            line.AppliedSummary = string.IsNullOrWhiteSpace(line.AppliedSummary)
+                ? summary
+                : $"{line.AppliedSummary} | {summary}";
+            if (line.AppliedSummary.Length > 480) line.AppliedSummary = line.AppliedSummary[..480];
+            line.UpdatedAt = DateTime.UtcNow;
+            await TouchStatementSavedAsync(line.ImportId);
+            await _dbContext.SaveChangesAsync();
+
+            await _auditService.LogAsync(
+                action: "BankLineSurplusApplied",
+                entity: "BankStatementLine",
+                entityId: line.Id.ToString(),
+                oldValue: $"RemainingSurplus={remainingAvailable:N2}",
+                newValue: $"Destination={dest}, Amount={amt:N2}, RecordId={createdRecordId}",
+                description: $"[Financial & Accounting] Applied surplus KES {amt:N2} from bank line #{line.Id} to {dest} by {actor} at {nowEat:yyyy-MM-dd HH:mm} EAT.",
+                performedBy: actor);
+
+            if (tx != null) await tx.CommitAsync();
+
+            return Result<ApplyStatementSurplusResultDto>.Success(new ApplyStatementSurplusResultDto(
+                LineId: line.Id,
+                Destination: dest,
+                AmountAppliedKes: amt,
+                LinkedPaymentId: paymentId,
+                CreatedRecordId: createdRecordId,
+                Summary: summary));
+        }
+        catch (Exception ex)
+        {
+            if (tx != null) await tx.RollbackAsync();
+            return Result<ApplyStatementSurplusResultDto>.Failure($"Failed to apply surplus: {ex.Message}");
+        }
+    }
+
+    // =========================================================================
+    // Open-Period Clearing for Prior-Month Closed CarryForward (GL 2140) Credits
+    // Leaves the closed statement snapshot 100% untouched!
+    // =========================================================================
+
+    public async Task<Result<ClearCarryForwardOpenPeriodResultDto>> ClearCarryForwardOpenPeriodAsync(
+        int lineId,
+        ClearCarryForwardOpenPeriodRequestDto request,
+        string actorUserName)
+    {
+        var line = await _dbContext.BankStatementLines
+            .AsNoTracking()
+            .FirstOrDefaultAsync(l => l.Id == lineId);
+        if (line == null) return Result<ClearCarryForwardOpenPeriodResultDto>.Failure($"Statement line #{lineId} not found.");
+        if (line.Direction != StatementLineDirection.Credit || line.MatchStatus != StatementLineMatchStatus.CarryForward)
+            return Result<ClearCarryForwardOpenPeriodResultDto>.Failure("Only Credit lines flagged as CarryForward can be cleared via Open-Period Clearing.");
+        if (!line.LinkedJournalEntryId.HasValue)
+            return Result<ClearCarryForwardOpenPeriodResultDto>.Failure("CarryForward line has no linked GL 2140 journal entry to clear.");
+
+        string idempKey = $"STMT_CF_OPEN_CLR:{line.Id}";
+        bool alreadyCleared = await _dbContext.JournalEntries
+            .AsNoTracking()
+            .AnyAsync(j => j.IdempotencyKey == idempKey && (j.Status == JournalEntryStatus.Posted || j.Status == JournalEntryStatus.Reversed));
+        if (alreadyCleared)
+            return Result<ClearCarryForwardOpenPeriodResultDto>.Failure($"Carry-Forward line #{line.Id} has already been cleared in an open period.");
+
+        var todayEat = BusinessTime.GetCurrentBusinessDateEat().Date;
+        bool todayClosed = await _dbContext.AccountingPeriods
+            .AsNoTracking()
+            .AnyAsync(p => p.Status == AccountingPeriodStatus.Closed && p.StartDate <= todayEat && p.EndDate >= todayEat);
+        if (todayClosed)
+            return Result<ClearCarryForwardOpenPeriodResultDto>.Failure($"CONFLICT:Current EAT business date ({todayEat:yyyy-MM-dd}) falls in a closed accounting period.");
+
+        string actor = string.IsNullOrWhiteSpace(actorUserName) ? "Owner" : actorUserName.Trim();
+        var nowEat = DateTime.UtcNow.AddHours(3);
+
+        var isRelational = _dbContext.Database.IsRelational();
+        var manageTx = isRelational && _dbContext.Database.CurrentTransaction == null;
+        using var tx = manageTx ? await _dbContext.Database.BeginTransactionAsync() : null;
+
+        try
+        {
+            // 1. Post open-period clearing journal: DR 2140 (Unapplied Cash) / CR 2110 (Unallocated Payment Clearing)
+            var jeRes = await _journalService.PostJournalAsync(new PostJournalRequestDto(
+                AccountingDate: todayEat,
+                Description: $"Open-Period Carry-Forward Clear (GL 2140 → 2110) for Closed Statement #{line.ImportId} Line #{line.Id} (PaidOn {line.TransactionDate:yyyy-MM-dd})",
+                SourceType: AccountingSourceType.Manual,
+                SourceRecordId: line.Id.ToString(CultureInfo.InvariantCulture),
+                Lines:
+                [
+                    new JournalLineInputDto(AccountingCodes.AccountsPayable, line.AmountKes, 0m, Description: $"Clear Carry-Forward GL 2140 from closed line #{line.Id}"),
+                    new JournalLineInputDto(AccountingCodes.UnallocatedPaymentClearing, 0m, line.AmountKes, Description: $"Transfer cleared carry-forward to driver payment clearing", VehicleId: request.VehicleId, DriverId: request.DriverId)
+                ],
+                IdempotencyKey: idempKey), actor);
+
+            if (!jeRes.IsSuccess || jeRes.Value == null)
+            {
+                if (tx != null) await tx.RollbackAsync();
+                return Result<ClearCarryForwardOpenPeriodResultDto>.Failure(jeRes.ErrorMessage ?? "Failed to post open-period GL 2140 clearing journal.");
+            }
+
+            // 2. Create Payment in the current open EAT period and allocate FIFO (PaidOn vs SettledForDate)
+            //    Note: Do NOT touch BankStatementLine or BankStatementImport — closed snapshot stays byte/state-unchanged!
+            var payment = new Payment
+            {
+                VehicleId = request.VehicleId,
+                DriverId = request.DriverId,
+                Amount = line.AmountKes,
+                PaymentDate = todayEat,
+                MatchingMethod = PaymentMatchingMethod.ManualAssignment,
+                Status = PaymentStatus.Confirmed,
+                Notes = string.IsNullOrWhiteSpace(request.Notes)
+                    ? $"Cleared Carry-Forward from closed statement #{line.ImportId} line #{line.Id} (Original PaidOn: {line.TransactionDate:yyyy-MM-dd})"
+                    : $"{request.Notes.Trim()} | Cleared Carry-Forward Line #{line.Id} (PaidOn: {line.TransactionDate:yyyy-MM-dd})"
+            };
+            _dbContext.Payments.Add(payment);
+            await _dbContext.SaveChangesAsync();
+
+            var allocRes = await _allocationService.AllocateArrearsFirstAsync(
+                paymentId: payment.Id,
+                targetDate: todayEat,
+                maxAmount: line.AmountKes,
+                holdSurplusForConfirmation: false,
+                actor: actor);
+
+            if (!allocRes.IsSuccess)
+            {
+                if (tx != null) await tx.RollbackAsync();
+                return Result<ClearCarryForwardOpenPeriodResultDto>.Failure(allocRes.ErrorMessage ?? "FIFO allocation failed during Carry-Forward clearing.");
+            }
+
+            string summary = $"Cleared GL 2140 (JE #{jeRes.Value.Id}) on {todayEat:yyyy-MM-dd} EAT → Payment #{payment.Id} allocated FIFO";
+
+            await _auditService.LogAsync(
+                action: "CarryForwardClearedOpenPeriod",
+                entity: "BankStatementLine",
+                entityId: line.Id.ToString(),
+                oldValue: $"ClosedLineId={line.Id}, StatementId={line.ImportId}, PaidOn={line.TransactionDate:yyyy-MM-dd}, GL2140Held={line.AmountKes:N2}",
+                newValue: $"ClearingDateEat={todayEat:yyyy-MM-dd}, ClearingJournalId={jeRes.Value.Id}, PaymentId={payment.Id}, DriverId={request.DriverId}, VehicleId={request.VehicleId}",
+                description: $"[Financial & Accounting] Cleared closed-period Carry-Forward GL 2140 credit (Line #{line.Id}, KES {line.AmountKes:N2}) in open EAT period ({todayEat:yyyy-MM-dd}) by {actor} at {nowEat:yyyy-MM-dd HH:mm} EAT without mutating closed statement #{line.ImportId}.",
+                performedBy: actor);
+
+            if (tx != null) await tx.CommitAsync();
+
+            return Result<ClearCarryForwardOpenPeriodResultDto>.Success(new ClearCarryForwardOpenPeriodResultDto(
+                ClosedLineId: line.Id,
+                ClearingDateEat: DateOnly.FromDateTime(todayEat),
+                ClearingJournalEntryId: jeRes.Value.Id,
+                CreatedPaymentId: payment.Id,
+                ClearedAmountKes: line.AmountKes,
+                Summary: summary));
+        }
+        catch (Exception ex)
+        {
+            if (tx != null) await tx.RollbackAsync();
+            return Result<ClearCarryForwardOpenPeriodResultDto>.Failure($"Failed to clear Carry-Forward in open period: {ex.Message}");
+        }
     }
 }

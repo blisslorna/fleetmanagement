@@ -440,7 +440,9 @@
           ? (isCredit
               ? `<button type="button" class="btn btn-primary btn-sm" style="padding:2px 7px; font-size:0.72rem;" onclick="FleetLedger.wsOpenAllocateCreditModal(${l.id})">Allocate</button>`
               : `<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px; font-size:0.72rem;" onclick="FleetLedger.wsOpenAdjustmentModal(${l.id})">Adjust</button>`)
-          : (hasDetails ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px; font-size:0.72rem;" onclick="FleetLedger.wsToggleExpandLine(${l.id})">${isExp ? '▲' : '▼'}</button>` : '');
+          : (ws.isReadOnly && l.matchStatus === 'CarryForward' && isCredit
+              ? `<button type="button" class="btn btn-primary btn-sm" style="padding:2px 7px; font-size:0.7rem; white-space:nowrap;" onclick="FleetLedger.wsOpenClearCarryForwardModal(${l.id})">Clear 2140</button>`
+              : (hasDetails ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px; font-size:0.72rem;" onclick="FleetLedger.wsToggleExpandLine(${l.id})">${isExp ? '▲' : '▼'}</button>` : ''));
 
         let subRow = '';
         if (isExp && hasDetails) {
@@ -823,14 +825,72 @@
       await this.wsOpenStatement(this._wsCurrent.statementId);
     },
 
-    wsApplySurplusChoice: function (choice) {
-      this.closeModal('modal-ws-surplus');
-      if (choice === 'prepayment') {
-        this.showToast('Surplus directed to Vehicle Prepayments (GL 2120) for next operating shift.', 'success');
-      } else if (choice === 'loan') {
-        this.showToast('Open Driver Loans (1130) to apply surplus against active driver loan.', 'info');
-      } else if (choice === 'savings') {
-        this.showToast('Open Driver Savings (2130) to credit driver savings wallet.', 'info');
+    wsApplySurplusChoice: async function (destination) {
+      const s = this._wsLastSurplus;
+      if (!s || !s.lineId || !s.amount) {
+        this.closeModal('modal-ws-surplus');
+        return;
+      }
+      try {
+        const res = await fetch(`/api/reconciliation/lines/${s.lineId}/apply-surplus`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ destination, amountKes: s.amount })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          this.showToast(data.message || 'Could not post surplus allocation.', 'error');
+          return;
+        }
+        this.closeModal('modal-ws-surplus');
+        this._wsLastSurplus = null;
+        this.showToast(data.summary || 'Surplus posted cleanly.', 'success');
+        if (this._wsCurrent) await this.wsOpenStatement(this._wsCurrent.statementId);
+      } catch (err) {
+        this.showToast(err.message || 'Network error while posting surplus.', 'error');
+      }
+    },
+
+    wsOpenClearCarryForwardModal: async function (lineId) {
+      if (!this._wsCurrent) return;
+      const line = (this._wsCurrent.bankLines || []).find(l => l.id === lineId);
+      if (!line) return;
+      document.getElementById('ws-clrcf-line-id').value = lineId;
+      document.getElementById('ws-clrcf-info').innerHTML = `<strong>Closed Line #${line.id}</strong> (${this.escapeHtml(line.transactionDate)}) · ${this.escapeHtml(line.description)} · <strong style="color:#10B981;">${this.fmtMoney(line.amountKes)}</strong>`;
+      document.getElementById('ws-clrcf-notes').value = '';
+      try {
+        const [dr, vr] = await Promise.all([fetch('/api/drivers'), fetch('/api/vehicles')]);
+        const ds = dr.ok ? await dr.json() : [];
+        const vs = vr.ok ? await vr.json() : [];
+        document.getElementById('ws-clrcf-driver').innerHTML = '<option value="">-- Select Driver --</option>' +
+          ds.map(d => `<option value="${d.id}">${this.escapeHtml(d.fullName)}</option>`).join('');
+        document.getElementById('ws-clrcf-vehicle').innerHTML = '<option value="">-- Select Vehicle --</option>' +
+          vs.map(v => `<option value="${v.id}">${this.escapeHtml(v.registrationNumber)}</option>`).join('');
+      } catch (_) { }
+      this.openModal('modal-ws-clear-cf');
+    },
+
+    wsSubmitClearCarryForward: async function (e) {
+      e.preventDefault();
+      const id = document.getElementById('ws-clrcf-line-id').value;
+      const driverId = parseInt(document.getElementById('ws-clrcf-driver').value, 10);
+      const vehicleId = parseInt(document.getElementById('ws-clrcf-vehicle').value, 10);
+      const notes = document.getElementById('ws-clrcf-notes').value.trim();
+      try {
+        const res = await fetch(`/api/reconciliation/lines/${id}/clear-carry-forward`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ driverId, vehicleId, notes })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          this.showToast(data.message || 'Could not clear Carry-Forward.', 'error');
+          return;
+        }
+        this.closeModal('modal-ws-clear-cf');
+        this.showToast(data.summary || 'Carry-Forward GL 2140 cleared in current open EAT period.', 'success');
+      } catch (err) {
+        this.showToast(err.message || 'Network error while clearing Carry-Forward.', 'error');
       }
     },
 

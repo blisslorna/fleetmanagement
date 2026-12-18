@@ -491,6 +491,165 @@ public class BankRefAutoMatchAndWorkspaceTests
         Assert.True(acct2140Cleared.IsReconciled);
     }
 
+    [Fact]
+    public async Task ApplySurplus_PostsBalancedSubledgerAndGl_For2120_1130_And_2130_Idempotently()
+    {
+        await using var db = CreateDb();
+        var audit = new AuditService(db);
+        var journal = new JournalService(db, audit);
+        await journal.EnsureSystemAccountsSeededAsync();
+
+        var bankAcct = await db.ChartOfAccounts.FirstAsync(a => a.Code == "1020");
+        var veh = new Vehicle { Id = 1, RegistrationNumber = "KDX 905Y", Make = "Toyota", Model = "Hiace", Year = 2022, Status = VehicleStatus.Active };
+        var drv = new Driver { Id = 1, FullName = "Moses Kiogora", NationalId = "12345678", PhoneNumber = "0712345678", Status = DriverStatus.Active };
+        db.Vehicles.Add(veh);
+        db.Drivers.Add(drv);
+        db.DriverVehicleAssignments.Add(new DriverVehicleAssignment
+        {
+            DriverId = drv.Id,
+            VehicleId = veh.Id,
+            StartDate = new DateTime(2026, 7, 1),
+            Status = AssignmentStatus.Active
+        });
+        db.DailyRemittances.Add(new DailyRemittance
+        {
+            VehicleId = veh.Id,
+            DriverId = drv.Id,
+            RemittanceDate = new DateTime(2026, 7, 10),
+            ExpectedAmount = 18000m,
+            Status = DailyRemittanceStatus.Pending
+        });
+        await db.SaveChangesAsync();
+
+        var subSvc = new SubledgerAccountingService(db, journal, audit);
+        var prepSvc = new VehiclePrepaymentService(db, audit, journal);
+        var expSvc = new ExpenseService(db, audit, journal);
+        var allocSvc = new PaymentAllocationService(db, audit, prepSvc, journal);
+        var stmtSvc = new BankStatementReconciliationService(db, allocSvc, expSvc, audit, journal, subSvc, prepSvc);
+
+        // Seed an active Driver Loan (1130) of 5,000 via subledger service so GL 1130 is balanced
+        var loanDisb = await subSvc.DisburseDriverLoanAsync(new DisburseDriverLoanRequestDto(
+            DriverId: drv.Id, PrincipalAmount: 5000m, InterestRatePercent: 0m,
+            DisbursementDate: new DateTime(2026, 7, 5), PaymentMethod: "Cash", AllowOverdraft: true), "Owner");
+        Assert.True(loanDisb.IsSuccess, loanDisb.ErrorMessage);
+
+        // Import credit of 25,000 (18,000 target + 7,000 surplus)
+        const string csv = """
+            Posting Date,Value Date,Bank Reference,Transaction Type,Transaction Details,Debit Amount,Credit Amount,Running Balance
+            10/07/2026,10/07/2026,FT267001,Mobile Payments,MPESA MOSES KIOGORA,,25000.00,125000.00
+            """;
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+        var commit = await stmtSvc.CommitStatementImportAsync(ms, "july_surplus.csv", bankAcct.Id, null, 100000m, 125000m, true, "owner-1", "Owner");
+        Assert.True(commit.IsSuccess, commit.ErrorMessage);
+
+        var line = await db.BankStatementLines.FirstAsync(l => l.Reference == "FT267001");
+        var allocRes = await stmtSvc.AllocateLineFifoAsync(line.Id, new AllocateStatementLineFifoRequestDto(drv.Id, veh.Id), "Owner");
+        Assert.True(allocRes.IsSuccess, allocRes.ErrorMessage);
+        Assert.Equal(7000m, allocRes.Value!.RemainingSurplusKes);
+
+        // Apply surplus across all 3 destinations: 3,000 -> 2120, 2,000 -> 1130, 2,000 -> 2130
+        var s2120 = await stmtSvc.ApplySurplusAsync(line.Id, new ApplyStatementSurplusRequestDto("Prepayment2120", 3000m), "Owner");
+        Assert.True(s2120.IsSuccess, s2120.ErrorMessage);
+
+        var s1130 = await stmtSvc.ApplySurplusAsync(line.Id, new ApplyStatementSurplusRequestDto("DriverLoan1130", 2000m, DriverLoanId: loanDisb.Value!.Id), "Owner");
+        Assert.True(s1130.IsSuccess, s1130.ErrorMessage);
+
+        var s2130 = await stmtSvc.ApplySurplusAsync(line.Id, new ApplyStatementSurplusRequestDto("DriverSavings2130", 2000m), "Owner");
+        Assert.True(s2130.IsSuccess, s2130.ErrorMessage);
+
+        // Duplicate surplus attempt is blocked (idempotent — 0 remaining)
+        var dupAttempt = await stmtSvc.ApplySurplusAsync(line.Id, new ApplyStatementSurplusRequestDto("DriverSavings2130", 500m), "Owner");
+        Assert.False(dupAttempt.IsSuccess);
+
+        // Verify Subledger Reconciliation ties out 2120, 1130, and 2130 to the exact cent
+        var recon = await journal.ReconcileSubledgersAsync(DateTime.UtcNow.AddHours(3).Date);
+        var item2120 = recon.Items.Single(i => i.AccountCode == "2120");
+        var item1130 = recon.Items.Single(i => i.AccountCode == "1130");
+        var item2130 = recon.Items.Single(i => i.AccountCode == "2130");
+        Assert.True(item2120.IsReconciled && item2120.GeneralLedgerBalance == 3000m, $"2120 mismatch: sub={item2120.ExpectedSubledgerBalance}, gl={item2120.GeneralLedgerBalance}");
+        Assert.True(item1130.IsReconciled && item1130.GeneralLedgerBalance == 3000m, $"1130 mismatch: sub={item1130.ExpectedSubledgerBalance}, gl={item1130.GeneralLedgerBalance}");
+        Assert.True(item2130.IsReconciled && item2130.GeneralLedgerBalance == 2000m, $"2130 mismatch: sub={item2130.ExpectedSubledgerBalance}, gl={item2130.GeneralLedgerBalance}");
+    }
+
+    [Fact]
+    public async Task ClearCarryForwardOpenPeriod_ClearsClosedGl2140_WithoutMutatingFinalizedSnapshot()
+    {
+        await using var db = CreateDb();
+        var audit = new AuditService(db);
+        var journal = new JournalService(db, audit);
+        await journal.EnsureSystemAccountsSeededAsync();
+
+        var bankAcct = await db.ChartOfAccounts.FirstAsync(a => a.Code == "1020");
+        var veh = new Vehicle { Id = 1, RegistrationNumber = "KDX 905Y", Make = "Toyota", Model = "Hiace", Year = 2022, Status = VehicleStatus.Active };
+        var drv = new Driver { Id = 1, FullName = "Lorna Njoki", NationalId = "87654321", PhoneNumber = "0799887766", Status = DriverStatus.Active };
+        db.Vehicles.Add(veh);
+        db.Drivers.Add(drv);
+        db.DailyRemittances.Add(new DailyRemittance
+        {
+            VehicleId = veh.Id,
+            DriverId = drv.Id,
+            RemittanceDate = DateTime.UtcNow.AddHours(3).Date,
+            ExpectedAmount = 10000m,
+            Status = DailyRemittanceStatus.Pending
+        });
+        await db.SaveChangesAsync();
+
+        var expSvc = new ExpenseService(db, audit, journal);
+        var allocSvc = new PaymentAllocationService(db, audit, journalService: journal);
+        var stmtSvc = new BankStatementReconciliationService(db, allocSvc, expSvc, audit, journal);
+
+        // 1. Import August 2026 unidentified credit, flag CarryForward (DR 1020 / CR 2140), and Finalize August
+        const string csv = """
+            Posting Date,Value Date,Bank Reference,Transaction Type,Transaction Details,Debit Amount,Credit Amount,Running Balance
+            28/08/2026,28/08/2026,FT268001,Mobile Payments,UNIDENTIFIED CREDIT AUG,,10000.00,110000.00
+            """;
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+        var commit = await stmtSvc.CommitStatementImportAsync(ms, "aug_closed.csv", bankAcct.Id, null, 100000m, 110000m, true, "owner-1", "Owner");
+        Assert.True(commit.IsSuccess, commit.ErrorMessage);
+        int stmtId = commit.Value!.ImportId;
+
+        var closedLine = await db.BankStatementLines.FirstAsync(l => l.Reference == "FT268001");
+        var cfRes = await stmtSvc.MarkLineCarryForwardAsync(closedLine.Id, new CarryForwardStatementLineRequestDto("Unidentified August deposit"), "Owner");
+        Assert.True(cfRes.IsSuccess, cfRes.ErrorMessage);
+
+        var finRes = await stmtSvc.ConfirmMonthlyReconciliationAsync(
+            new ConfirmMonthlyReconciliationRequestDto(bankAcct.Id, 2026, 8, 100000m, 110000m, "Closed Aug", stmtId),
+            "owner-1", "Owner");
+        Assert.True(finRes.IsSuccess, finRes.ErrorMessage);
+
+        // Direct allocate-fifo on finalized statement MUST still return 409 Conflict
+        var ctrl = new ReconciliationController(stmtSvc);
+        var blocked = await ctrl.AllocateFifo(closedLine.Id, new AllocateStatementLineFifoRequestDto(drv.Id, veh.Id));
+        Assert.Equal(409, Assert.IsType<ConflictObjectResult>(blocked).StatusCode);
+
+        // 2. Owner clears Carry-Forward in current open EAT period
+        var clearRes = await stmtSvc.ClearCarryForwardOpenPeriodAsync(
+            closedLine.Id, new ClearCarryForwardOpenPeriodRequestDto(drv.Id, veh.Id, "Confirmed Lorna Njoki"), "Owner");
+        Assert.True(clearRes.IsSuccess, clearRes.ErrorMessage);
+
+        // Duplicate clear attempt rejected idempotently
+        var dupClear = await stmtSvc.ClearCarryForwardOpenPeriodAsync(
+            closedLine.Id, new ClearCarryForwardOpenPeriodRequestDto(drv.Id, veh.Id), "Owner");
+        Assert.False(dupClear.IsSuccess);
+
+        // Closed snapshot & line MUST remain completely unchanged!
+        var snap = (await stmtSvc.GetStatementSnapshotAsync(stmtId)).Value!;
+        Assert.True(snap.IsReadOnly);
+        Assert.Equal("Finalized", snap.Status);
+        var snapLine = Assert.Single(snap.BankLines);
+        Assert.Equal("CarryForward", snapLine.MatchStatus);
+        Assert.Null(snapLine.LinkedPaymentId);
+
+        // GL 2140 is now 0.00 and fully reconciled in Subledger Reconciliation as of today EAT
+        var reconToday = await journal.ReconcileSubledgersAsync(DateTime.UtcNow.AddHours(3).Date);
+        var acct2140 = reconToday.Items.Single(i => i.AccountCode == "2140");
+        Assert.Equal(0m, acct2140.GeneralLedgerBalance);
+        Assert.True(acct2140.IsReconciled, $"GL 2140 mismatch: sub={acct2140.ExpectedSubledgerBalance}, gl={acct2140.GeneralLedgerBalance}");
+
+        // Audit log recorded CarryForwardClearedOpenPeriod
+        Assert.Contains(await db.AuditLogs.ToListAsync(), a => a.Action == "CarryForwardClearedOpenPeriod");
+    }
+
     private sealed class TestNullLogger : FleetLedger.Application.Interfaces.IAppLogger
     {
         public void LogInfo(string message, string category = "General", string source = "System", string? user = null) { }

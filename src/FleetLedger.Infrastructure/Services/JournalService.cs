@@ -1044,13 +1044,34 @@ public class JournalService(
 
         // 11. Supplier Liabilities & Carry-Forward Unapplied Cash vs Account 2140
         var cutoffDateOnly = DateOnly.FromDateTime(cutoff);
-        decimal carryForward2140 = await _dbContext.BankStatementLines
+        var openCfLines = await _dbContext.BankStatementLines
             .AsNoTracking()
             .Where(l => l.Direction == StatementLineDirection.Credit
                      && l.MatchStatus == StatementLineMatchStatus.CarryForward
                      && l.LinkedJournalEntryId.HasValue
                      && l.TransactionDate <= cutoffDateOnly)
-            .SumAsync(l => l.AmountKes);
+            .Select(l => new { l.Id, l.AmountKes })
+            .ToListAsync();
+
+        decimal carryForward2140 = 0m;
+        if (openCfLines.Count > 0)
+        {
+            var clearKeys = openCfLines.Select(l => $"STMT_CF_OPEN_CLR:{l.Id}").ToList();
+            var clearedKeysAsOfCutoff = new HashSet<string>(
+                await _dbContext.JournalEntries
+                    .AsNoTracking()
+                    .Where(j => j.IdempotencyKey != null
+                             && clearKeys.Contains(j.IdempotencyKey)
+                             && j.AccountingDate <= cutoff
+                             && (j.Status == JournalEntryStatus.Posted || j.Status == JournalEntryStatus.Reversed))
+                    .Select(j => j.IdempotencyKey!)
+                    .ToListAsync(),
+                StringComparer.OrdinalIgnoreCase);
+
+            carryForward2140 = openCfLines
+                .Where(l => !clearedKeysAsOfCutoff.Contains($"STMT_CF_OPEN_CLR:{l.Id}"))
+                .Sum(l => l.AmountKes);
+        }
 
         decimal expected2140 = allExpenses
             .Where(e => e.Status == ExpenseStatus.Active && AccountingCodes.IsUnpaidOrCreditMethod(e.PaymentMethod))

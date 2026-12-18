@@ -308,6 +308,37 @@ public record SplitLoanRepaymentFromBankDto(
     string? Notes = null
 );
 
+public record ApplyStatementSurplusRequestDto(
+    string Destination, // Prepayment2120 | DriverLoan1130 | DriverSavings2130
+    decimal AmountKes,
+    int? DriverLoanId = null,
+    string? Notes = null
+);
+
+public record ApplyStatementSurplusResultDto(
+    int LineId,
+    string Destination,
+    decimal AmountAppliedKes,
+    int? LinkedPaymentId,
+    int? CreatedRecordId,
+    string Summary
+);
+
+public record ClearCarryForwardOpenPeriodRequestDto(
+    int DriverId,
+    int VehicleId,
+    string? Notes = null
+);
+
+public record ClearCarryForwardOpenPeriodResultDto(
+    int ClosedLineId,
+    DateOnly ClearingDateEat,
+    int ClearingJournalEntryId,
+    int CreatedPaymentId,
+    decimal ClearedAmountKes,
+    string Summary
+);
+
 public record CreateStatementAdjustmentRequestDto(
     string AdjustmentType, // BankCharges | ExciseDuty | OnlineAccessFee | BankInterest | VehicleExpense | GeneralOverhead
     string Scope = "General",

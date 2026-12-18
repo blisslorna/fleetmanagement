@@ -4073,13 +4073,37 @@
         <div id="ws-surplus-info" style="font-size:0.84rem; padding:10px 12px; border-radius:var(--radius-sm); background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.3);"></div>
         <div style="font-size:0.8rem; color:var(--text-muted);">FIFO arrears and today's shift target have been settled. Choose where to apply the remaining surplus:</div>
         <div style="display:flex; flex-direction:column; gap:8px;">
-          <button type="button" class="btn btn-primary" onclick="FleetLedger.wsApplySurplusChoice('prepayment')">2120 · Vehicle Prepayment (Tomorrow's Shift)</button>
-          <button type="button" class="btn btn-secondary" onclick="FleetLedger.wsApplySurplusChoice('loan')">1130 · Driver Loan Repayment</button>
-          <button type="button" class="btn btn-secondary" onclick="FleetLedger.wsApplySurplusChoice('savings')">2130 · Driver Savings Deposit</button>
+          <button type="button" class="btn btn-primary" onclick="FleetLedger.wsApplySurplusChoice('Prepayment2120')">2120 · Vehicle Prepayment (Tomorrow's Shift)</button>
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.wsApplySurplusChoice('DriverLoan1130')">1130 · Driver Loan Repayment</button>
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.wsApplySurplusChoice('DriverSavings2130')">2130 · Driver Savings Deposit</button>
         </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-surplus')">Keep as Unapplied</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Statement Workspace: Clear Closed-Period Carry-Forward (GL 2140) in Open EAT Period -->
+  <div id="modal-ws-clear-cf" class="modal-backdrop">
+    <div class="modal-card" style="max-width:460px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">Clear Carry-Forward in Open Period</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-clear-cf')">✕</button>
+      </div>
+      <form onsubmit="FleetLedger.wsSubmitClearCarryForward(event)">
+        <input type="hidden" id="ws-clrcf-line-id">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="ws-clrcf-info" style="font-size:0.82rem; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color);"></div>
+          <div style="font-size:0.78rem; color:var(--text-muted);">Leaves this finalized statement snapshot untouched. Posts <strong>DR 2140 / CR 2110</strong> in the current open EAT period and allocates FIFO to the identified driver &amp; vehicle.</div>
+          <div><label class="form-label" for="ws-clrcf-driver">Driver *</label><select id="ws-clrcf-driver" class="form-control" required></select></div>
+          <div><label class="form-label" for="ws-clrcf-vehicle">Vehicle *</label><select id="ws-clrcf-vehicle" class="form-control" required></select></div>
+          <div><label class="form-label" for="ws-clrcf-notes">Notes</label><input type="text" id="ws-clrcf-notes" class="form-control" placeholder="e.g. Identified driver after bank confirmation"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-clear-cf')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Clear GL 2140 &amp; Allocate FIFO</button>
+        </div>
+      </form>
     </div>
   </div>

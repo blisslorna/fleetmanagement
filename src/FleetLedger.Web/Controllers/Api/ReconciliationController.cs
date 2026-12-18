@@ -259,6 +259,28 @@ public class ReconciliationController(
         return Ok(result.Value);
     }
 
+    [HttpPost("lines/{lineId:int}/apply-surplus")]
+    [RequirePermission("financial.reconcile")]
+    public async Task<IActionResult> ApplySurplus(int lineId, [FromBody] ApplyStatementSurplusRequestDto request)
+    {
+        string actor = User?.Identity?.Name ?? "Owner";
+        var result = await _reconService.ApplySurplusAsync(lineId, request, actor);
+        if (!result.IsSuccess) return MapError(result.ErrorMessage);
+        await NotifyReconciliationChangedAsync();
+        return Ok(result.Value);
+    }
+
+    [HttpPost("lines/{lineId:int}/clear-carry-forward")]
+    [Authorize(Roles = "Owner")]
+    public async Task<IActionResult> ClearCarryForwardOpenPeriod(int lineId, [FromBody] ClearCarryForwardOpenPeriodRequestDto request)
+    {
+        string actor = User?.Identity?.Name ?? "Owner";
+        var result = await _reconService.ClearCarryForwardOpenPeriodAsync(lineId, request, actor);
+        if (!result.IsSuccess) return MapError(result.ErrorMessage);
+        await NotifyReconciliationChangedAsync();
+        return Ok(result.Value);
+    }
+
     [HttpGet("workspace/{statementId:int}")]
     [RequirePermission("financial.reconcile", "financial.view")]
     public async Task<IActionResult> GetWorkspace(int statementId, [FromQuery] string ledgerFilter = "all")
