@@ -1157,6 +1157,11 @@ public partial class BankReconciliationService(
                 allocationStatus = "Unallocated";
             }
 
+            string sourceBucket = item.SourceType is PaymentSourceType.DirectCash or PaymentSourceType.CounterDeposit
+                || string.Equals(item.SourceChannel, "Cash", StringComparison.OrdinalIgnoreCase)
+                ? "Manual"
+                : (item.SourceType == PaymentSourceType.BankStatement && item.BatchId.HasValue ? "Statement Import" : "Webhook / Live");
+
             result.Add(new ReconciliationQueueItemDto(
                 Id: item.Id,
                 ExternalTransactionReference: item.ExternalTransactionReference,
@@ -1189,11 +1194,118 @@ public partial class BankReconciliationService(
                 OverriddenBy: item.OverriddenBy,
                 OverriddenAt: item.OverriddenAt,
                 MatchingMethod: matchingMethod,
-                AllocationStatus: allocationStatus
+                AllocationStatus: allocationStatus,
+                SourceBucket: sourceBucket
             ));
         }
 
-        return result;
+        // Bridge imported BankStatementLines into the unified queue (deduplicated against live BankTransactions)
+        var stmtQuery = _dbContext.BankStatementLines
+            .AsNoTracking()
+            .Include(l => l.Import)
+            .Include(l => l.MatchedDriver)
+            .Include(l => l.MatchedVehicle)
+            .AsQueryable();
+
+        if (startDate.HasValue)
+        {
+            var sd = DateOnly.FromDateTime(startDate.Value);
+            stmtQuery = stmtQuery.Where(l => l.TransactionDate >= sd);
+        }
+        if (endDate.HasValue)
+        {
+            var ed = DateOnly.FromDateTime(endDate.Value);
+            stmtQuery = stmtQuery.Where(l => l.TransactionDate <= ed);
+        }
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var term = searchTerm.Trim();
+            stmtQuery = stmtQuery.Where(l =>
+                l.Description.Contains(term) ||
+                (l.Reference != null && l.Reference.Contains(term)) ||
+                (l.CounterpartyName != null && l.CounterpartyName.Contains(term)));
+        }
+
+        var stmtLines = await stmtQuery
+            .OrderByDescending(l => l.TransactionDate)
+            .ThenByDescending(l => l.Id)
+            .Take(250)
+            .ToListAsync(cancellationToken);
+
+        var livePaymentIds = new HashSet<int>(items.Where(i => i.PaymentId.HasValue).Select(i => i.PaymentId!.Value));
+
+        foreach (var sl in stmtLines)
+        {
+            // Deduplicate against already-loaded live BankTransactions by PaymentId or normalized Ref + Amount + ±2 days EAT
+            if (sl.LinkedPaymentId.HasValue && livePaymentIds.Contains(sl.LinkedPaymentId.Value))
+                continue;
+
+            var normSlRef = sl.NormalizedReference ?? BankStatementReconciliationService.NormalizeBankReference(sl.Reference);
+            var normSlDesc = BankStatementReconciliationService.NormalizeBankReference(sl.Description) ?? string.Empty;
+            bool dupWithLive = items.Any(bt =>
+            {
+                if (Math.Abs(bt.Amount - sl.AmountKes) > 0.01m) return false;
+                var btDate = DateOnly.FromDateTime(bt.TransactionDate);
+                if (Math.Abs(btDate.DayNumber - sl.TransactionDate.DayNumber) > 2) return false;
+                var normBtRef = BankStatementReconciliationService.NormalizeBankReference(bt.ExternalTransactionReference);
+                if (string.IsNullOrWhiteSpace(normBtRef) || normBtRef.Length < 4) return false;
+                return (!string.IsNullOrWhiteSpace(normSlRef) && string.Equals(normSlRef, normBtRef, StringComparison.OrdinalIgnoreCase))
+                    || normSlDesc.Contains(normBtRef, StringComparison.OrdinalIgnoreCase);
+            });
+            if (dupWithLive) continue;
+
+            var mappedStatus = sl.MatchStatus switch
+            {
+                StatementLineMatchStatus.AutoMatched => BankTransactionStatus.AutoReconciled,
+                StatementLineMatchStatus.ManuallyAllocated or StatementLineMatchStatus.Adjusted => BankTransactionStatus.ManuallyReconciled,
+                StatementLineMatchStatus.Ignored or StatementLineMatchStatus.CarryForward => BankTransactionStatus.Ignored,
+                StatementLineMatchStatus.Reversed => BankTransactionStatus.Reversed,
+                _ => BankTransactionStatus.NeedsReview
+            };
+
+            if (status.HasValue && mappedStatus != status.Value)
+                continue;
+
+            result.Add(new ReconciliationQueueItemDto(
+                Id: -sl.Id,
+                ExternalTransactionReference: sl.Reference ?? $"STMT-{sl.Id}",
+                TransactionFingerprint: sl.FingerprintHash,
+                TransactionDate: sl.TransactionDate.ToDateTime(TimeOnly.MinValue),
+                TransactionTime: TimeSpan.Zero,
+                Amount: sl.AmountKes,
+                Direction: sl.Direction == StatementLineDirection.Debit ? TransactionDirection.Debit : TransactionDirection.Credit,
+                TransactionType: sl.Direction == StatementLineDirection.Debit ? BankTransactionType.BankCharge : BankTransactionType.Deposit,
+                SourceType: PaymentSourceType.BankStatement,
+                BankName: sl.Import?.BankAccountName ?? "Statement Import",
+                OriginalDepositorName: sl.CounterpartyName ?? sl.Description,
+                NormalizedDepositorName: sl.CounterpartyName ?? sl.Description,
+                RawNarration: sl.Description,
+                Status: mappedStatus,
+                AutomatedResolutionStatus: null,
+                FinalResolutionStatus: null,
+                ReviewReason: ReconciliationReviewReason.ManualCorrectionRequired,
+                ReviewReasonExplanation: sl.MatchWarning ?? sl.AppliedSummary ?? "Staged from bank statement",
+                MatchedDriverId: sl.MatchedDriverId,
+                MatchedDriverName: sl.MatchedDriver?.FullName,
+                MatchedVehicleId: sl.MatchedVehicleId,
+                MatchedVehicleRegistration: sl.MatchedVehicle?.RegistrationNumber,
+                Candidates: [],
+                PaymentId: sl.LinkedPaymentId,
+                IsReversal: sl.MatchStatus == StatementLineMatchStatus.Reversed,
+                RelatedTransactionId: null,
+                ReversalReason: null,
+                ManualCorrectionReason: sl.ExclusionReason,
+                OverriddenBy: null,
+                OverriddenAt: null,
+                MatchingMethod: sl.MatchStatus.ToString(),
+                AllocationStatus: sl.AppliedSummary ?? sl.MatchStatus.ToString(),
+                SourceBucket: "Statement Import",
+                StatementId: sl.ImportId,
+                StatementLineId: sl.Id
+            ));
+        }
+
+        return [.. result.OrderByDescending(r => r.TransactionDate).ThenByDescending(r => Math.Abs(r.Id))];
     }
 
     public async Task<ReconciliationSummaryDto> GetSummaryAsync(CancellationToken cancellationToken = default)

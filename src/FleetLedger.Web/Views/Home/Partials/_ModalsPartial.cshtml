@@ -3700,73 +3700,6 @@
     </div>
   </div>
 
-  <!-- Import Bank / M-Pesa Statement (CSV or Excel) Modal -->
-  <div id="modal-import-bank-csv" class="modal-backdrop">
-    <div class="modal-card" style="max-width:860px; width:96%; max-height:90vh; display:flex; flex-direction:column;">
-      <div class="modal-header">
-        <div>
-          <h2 class="card-title" style="margin:0;">Import Bank / M-Pesa Statement</h2>
-          <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Upload .csv or .xlsx &rarr; Preview deposits &amp; duplicates &rarr; Stage as Unmatched in Bank Inflows</div>
-        </div>
-        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-import-bank-csv')">✕</button>
-      </div>
-      <div class="modal-body" style="overflow-y:auto; display:flex; flex-direction:column; gap:14px;">
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px;">
-          <div class="form-group" style="margin:0;">
-            <label class="form-label" for="imp-bank-channel">Channel *</label>
-            <select id="imp-bank-channel" class="form-control" onchange="FleetLedger.previewBankStatementUpload()">
-              <option value="Bank">Bank Account</option>
-              <option value="M-Pesa">M-Pesa Paybill / Till</option>
-            </select>
-          </div>
-          <div class="form-group" style="margin:0;">
-            <label class="form-label" for="imp-bank-name">Bank / Account Name</label>
-            <input type="text" id="imp-bank-name" class="form-control" placeholder="e.g. Equity Bank, KCB, M-Pesa">
-          </div>
-          <div class="form-group" style="margin:0;">
-            <label class="form-label" for="imp-bank-file">Statement File (.csv or .xlsx) *</label>
-            <input type="file" id="imp-bank-file" class="form-control" accept=".csv,.xlsx,.xlsm" onchange="FleetLedger.previewBankStatementUpload()">
-          </div>
-          <div class="form-group" style="margin:0; display:flex; align-items:flex-end;">
-            <a href="/api/bank-recon/import-template" class="btn btn-secondary btn-sm" style="text-decoration:none; width:100%; justify-content:center;" download>
-              ⬇ Blank CSV Template
-            </a>
-          </div>
-        </div>
-
-        <div class="fl-guide-callout" style="margin-bottom:0;">
-          <span class="fl-guide-icon">i</span>
-          <div class="fl-guide-body">
-            <strong>Safe Staging:</strong> Imported deposits appear in your <strong>Bank Inflows &amp; Reconciliation</strong> table as <strong>Unmatched</strong>. Nothing is settled to daily remittances, arrears, loans (1130), or prepayments (2120) until you explicitly click <strong>Match / Allocate</strong>. Duplicates and closed accounting periods are skipped automatically.
-          </div>
-        </div>
-
-        <div id="imp-bank-summary" style="display:none;" class="fl-guide-callout fl-guide-callout--emerald"></div>
-        <div id="imp-bank-error" style="display:none; padding:8px 10px; border-radius:var(--radius-sm); background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#EF4444; font-size:0.82rem;"></div>
-
-        <div id="imp-bank-preview-wrap" style="display:none; max-height:320px; overflow:auto; border:1px solid var(--border-color); border-radius:var(--radius-sm);">
-          <table class="data-table" style="font-size:0.8rem; font-variant-numeric:tabular-nums;">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Date</th>
-                <th>Depositor / Description</th>
-                <th>Reference</th>
-                <th class="num" style="text-align:right;">Amount (KES)</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody id="imp-bank-preview-body"></tbody>
-          </table>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-import-bank-csv')">Cancel</button>
-        <button type="button" id="btn-confirm-bank-import" class="btn btn-primary" onclick="FleetLedger.commitBankStatementUpload()" disabled>Import Deposits</button>
-      </div>
-    </div>
-  </div>
-
   <!-- Statement Workspace: Import Kenyan XLSX/CSV Statement Modal -->
   <div id="modal-ws-import" class="modal-backdrop">
     <div class="modal-card" style="max-width:940px; width:96%; max-height:92vh; display:flex; flex-direction:column;">
@@ -4092,5 +4025,61 @@
           <button type="submit" class="btn btn-primary">Post Balanced Split</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Statement Workspace: Timing-Difference Monthly Finalize Modal -->
+  <div id="modal-ws-finalize" class="modal-backdrop">
+    <div class="modal-card" style="max-width:500px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">🔒 Finalize Monthly Bank Reconciliation</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-finalize')">✕</button>
+      </div>
+      <form onsubmit="FleetLedger.wsSubmitFinalize(event)">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+          <div id="ws-fin-summary" style="font-size:0.82rem; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-body); border:1px solid var(--border-color);"></div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div>
+              <label class="form-label" for="ws-fin-dit" style="font-size:0.76rem;">Deposits in Transit (KES)</label>
+              <input type="number" id="ws-fin-dit" class="form-control" min="0" step="0.01" value="0" oninput="FleetLedger.wsUpdateFinalizeMath()">
+            </div>
+            <div>
+              <label class="form-label" for="ws-fin-out" style="font-size:0.76rem;">Outstanding Withdrawals (KES)</label>
+              <input type="number" id="ws-fin-out" class="form-control" min="0" step="0.01" value="0" oninput="FleetLedger.wsUpdateFinalizeMath()">
+            </div>
+          </div>
+          <div id="ws-fin-math" style="font-size:0.82rem; font-variant-numeric:tabular-nums; padding:10px 12px; border-radius:var(--radius-sm); border:1px solid var(--border-color); background:var(--bg-card);"></div>
+          <div>
+            <label class="form-label" for="ws-fin-notes">Sign-Off Notes (optional)</label>
+            <input type="text" id="ws-fin-notes" class="form-control" placeholder="e.g. Verified against Equity Bank March PDF statement">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-finalize')">Cancel</button>
+          <button type="submit" id="btn-ws-confirm-finalize" class="btn btn-primary" style="background:#10B981; border-color:#10B981;">Finalize &amp; Lock Period</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Statement Workspace: Surplus-Only Decision Modal (Opens ONLY when RemainingSurplusKes > 0) -->
+  <div id="modal-ws-surplus" class="modal-backdrop">
+    <div class="modal-card" style="max-width:440px; width:95%;">
+      <div class="modal-header">
+        <h2 class="card-title" style="margin:0;">Allocate Remaining Surplus</h2>
+        <button type="button" class="btn-icon-subtle" onclick="FleetLedger.closeModal('modal-ws-surplus')">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+        <div id="ws-surplus-info" style="font-size:0.84rem; padding:10px 12px; border-radius:var(--radius-sm); background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.3);"></div>
+        <div style="font-size:0.8rem; color:var(--text-muted);">FIFO arrears and today's shift target have been settled. Choose where to apply the remaining surplus:</div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button type="button" class="btn btn-primary" onclick="FleetLedger.wsApplySurplusChoice('prepayment')">2120 · Vehicle Prepayment (Tomorrow's Shift)</button>
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.wsApplySurplusChoice('loan')">1130 · Driver Loan Repayment</button>
+          <button type="button" class="btn btn-secondary" onclick="FleetLedger.wsApplySurplusChoice('savings')">2130 · Driver Savings Deposit</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="FleetLedger.closeModal('modal-ws-surplus')">Keep as Unapplied</button>
+      </div>
     </div>
   </div>

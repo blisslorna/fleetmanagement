@@ -75,7 +75,10 @@ public record ReconciliationQueueItemDto(
     string? OverriddenBy,
     DateTime? OverriddenAt,
     string? MatchingMethod = null,
-    string? AllocationStatus = null
+    string? AllocationStatus = null,
+    string? SourceBucket = null,
+    int? StatementId = null,
+    int? StatementLineId = null
 );
 
 public record ReconciliationSummaryDto(

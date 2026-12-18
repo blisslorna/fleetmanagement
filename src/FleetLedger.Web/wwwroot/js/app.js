@@ -2873,151 +2873,6 @@
       }
     },
 
-    openBankStatementImportModal: function () {
-      const fileEl = document.getElementById('imp-bank-file');
-      const bankEl = document.getElementById('imp-bank-name');
-      const chanEl = document.getElementById('imp-bank-channel');
-      const sumEl = document.getElementById('imp-bank-summary');
-      const errEl = document.getElementById('imp-bank-error');
-      const wrapEl = document.getElementById('imp-bank-preview-wrap');
-      const tbody = document.getElementById('imp-bank-preview-body');
-      const btn = document.getElementById('btn-confirm-bank-import');
-      if (fileEl) fileEl.value = '';
-      if (bankEl) bankEl.value = '';
-      if (chanEl) chanEl.value = 'Bank';
-      if (sumEl) { sumEl.style.display = 'none'; sumEl.innerHTML = ''; }
-      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
-      if (wrapEl) wrapEl.style.display = 'none';
-      if (tbody) tbody.innerHTML = '';
-      if (btn) { btn.disabled = true; btn.textContent = 'Import Deposits'; }
-      this.openModal('modal-import-bank-csv');
-    },
-
-    previewBankStatementUpload: async function () {
-      const fileEl = document.getElementById('imp-bank-file');
-      const sumEl = document.getElementById('imp-bank-summary');
-      const errEl = document.getElementById('imp-bank-error');
-      const wrapEl = document.getElementById('imp-bank-preview-wrap');
-      const tbody = document.getElementById('imp-bank-preview-body');
-      const btn = document.getElementById('btn-confirm-bank-import');
-      if (!fileEl?.files?.length) return;
-
-      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
-      if (sumEl) sumEl.style.display = 'none';
-      if (btn) { btn.disabled = true; btn.textContent = 'Analyzing...'; }
-
-      const fd = new FormData();
-      fd.append('file', fileEl.files[0]);
-      fd.append('sourceChannel', document.getElementById('imp-bank-channel')?.value || 'Bank');
-      const bankName = document.getElementById('imp-bank-name')?.value?.trim();
-      if (bankName) fd.append('bankName', bankName);
-
-      try {
-        const res = await fetch('/api/bank-recon/import-statement/preview', { method: 'POST', body: fd });
-        const data = await res.json();
-        if (!res.ok) {
-          if (errEl) { errEl.textContent = data.message || 'Could not parse statement file.'; errEl.style.display = 'block'; }
-          if (wrapEl) wrapEl.style.display = 'none';
-          if (btn) { btn.disabled = true; btn.textContent = 'Import Deposits'; }
-          return;
-        }
-
-        if (sumEl) {
-          sumEl.innerHTML = `
-            <span class="fl-guide-icon">✓</span>
-            <div class="fl-guide-body">
-              <strong>${data.readyCount} deposit${data.readyCount === 1 ? '' : 's'} ready (${this.fmtMoney(data.readyTotalAmount || 0)})</strong>
-              &middot; ${data.duplicateCount} duplicate${data.duplicateCount === 1 ? '' : 's'} skipped
-              ${data.skippedDebitCount ? `&middot; ${data.skippedDebitCount} debit${data.skippedDebitCount === 1 ? '' : 's'} skipped` : ''}
-              ${data.closedPeriodCount ? `&middot; <span style="color:#EF4444;">${data.closedPeriodCount} in closed period</span>` : ''}
-              ${data.invalidCount ? `&middot; ${data.invalidCount} invalid` : ''}
-            </div>`;
-          sumEl.style.display = 'flex';
-        }
-
-        if (tbody && wrapEl) {
-          const rows = data.rows || [];
-          tbody.innerHTML = rows.length ? rows.map(r => {
-            const badge = r.status === 'Ready'
-              ? '<span class="badge badge-success">Ready</span>'
-              : r.status === 'Duplicate'
-                ? '<span class="badge badge-warning">Duplicate</span>'
-                : r.status === 'SkippedDebit'
-                  ? '<span class="badge badge-neutral">Debit (Skipped)</span>'
-                  : r.status === 'ClosedPeriod'
-                    ? '<span class="badge badge-danger">Closed Period</span>'
-                    : '<span class="badge badge-danger">Invalid</span>';
-            return `
-              <tr style="${r.status !== 'Ready' ? 'opacity:0.65;' : ''}">
-                <td>${r.rowNumber}</td>
-                <td>${this.escapeHtml(r.transactionDate || '-')}</td>
-                <td>
-                  <div style="font-weight:600;">${this.escapeHtml(r.depositorName || '-')}</div>
-                  ${r.status !== 'Ready' ? `<div style="font-size:0.72rem; color:var(--text-muted);">${this.escapeHtml(r.statusReason || '')}</div>` : ''}
-                </td>
-                <td style="font-family:monospace; font-size:0.76rem;">${this.escapeHtml(r.reference || '-')}</td>
-                <td class="num" style="text-align:right; font-weight:600;">${this.fmtMoney(r.amount || 0)}</td>
-                <td>${badge}</td>
-              </tr>`;
-          }).join('') : '<tr><td colspan="6" style="text-align:center; padding:16px; color:var(--text-muted);">No rows found in file.</td></tr>';
-          wrapEl.style.display = 'block';
-        }
-
-        if (btn) {
-          btn.disabled = (data.readyCount || 0) === 0;
-          btn.textContent = data.readyCount > 0 ? `Import ${data.readyCount} Deposit${data.readyCount === 1 ? '' : 's'}` : 'Nothing to Import';
-        }
-      } catch (err) {
-        if (errEl) { errEl.textContent = err.message || 'Network error while previewing statement.'; errEl.style.display = 'block'; }
-        if (btn) { btn.disabled = true; btn.textContent = 'Import Deposits'; }
-      }
-    },
-
-    commitBankStatementUpload: async function () {
-      const fileEl = document.getElementById('imp-bank-file');
-      const errEl = document.getElementById('imp-bank-error');
-      const btn = document.getElementById('btn-confirm-bank-import');
-      if (!fileEl?.files?.length) return;
-
-      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
-      if (btn) { btn.disabled = true; btn.textContent = 'Importing...'; }
-
-      const fd = new FormData();
-      fd.append('file', fileEl.files[0]);
-      fd.append('sourceChannel', document.getElementById('imp-bank-channel')?.value || 'Bank');
-      const bankName = document.getElementById('imp-bank-name')?.value?.trim();
-      if (bankName) fd.append('bankName', bankName);
-
-      try {
-        const res = await fetch('/api/bank-recon/import-statement/commit', { method: 'POST', body: fd });
-        const data = await res.json();
-        if (!res.ok) {
-          if (errEl) { errEl.textContent = data.message || 'Import failed.'; errEl.style.display = 'block'; }
-          if (btn) { btn.disabled = false; btn.textContent = 'Import Deposits'; }
-          return;
-        }
-
-        this.closeModal('modal-import-bank-csv');
-        const msg = `Imported ${data.importedCount} deposit${data.importedCount === 1 ? '' : 's'} as Unmatched (${data.duplicateCount} duplicate${data.duplicateCount === 1 ? '' : 's'} skipped). Click Match / Allocate on any row to reconcile.`;
-        this.showToast(msg, 'success');
-
-        // Expand date filter to cover imported dates so the newly staged rows are immediately visible
-        const startEl = document.getElementById('recon-start-filter');
-        const endEl = document.getElementById('recon-end-filter');
-        if (startEl && data.dateRangeStart && (!startEl.value || data.dateRangeStart < startEl.value)) {
-          startEl.value = data.dateRangeStart;
-        }
-        if (endEl && data.dateRangeEnd && (!endEl.value || data.dateRangeEnd > endEl.value)) {
-          endEl.value = data.dateRangeEnd;
-        }
-        this.reconFilter = null;
-        await this.loadBankRecon();
-      } catch (err) {
-        if (errEl) { errEl.textContent = err.message || 'Network error while importing statement.'; errEl.style.display = 'block'; }
-        if (btn) { btn.disabled = false; btn.textContent = 'Import Deposits'; }
-      }
-    },
-
     loadBankRecon: async function () {
       try {
         let txUrl = '/api/bank-recon/transactions?';
@@ -3036,7 +2891,11 @@
 
         const res = await fetch(txUrl);
         if (!res.ok) return;
-        const list = await res.json();
+        const rawList = await res.json();
+        const sourceFilter = document.getElementById('recon-source-filter')?.value || 'all';
+        const list = sourceFilter === 'all'
+          ? rawList
+          : rawList.filter(t => (t.sourceBucket || 'Webhook / Live') === sourceFilter);
         const tbody = document.getElementById('recon-table-body');
         if (!tbody) return;
 
@@ -3133,7 +2992,9 @@
               : (isActionNeeded ? `<span class="badge badge-warning">⚠️ Action Required</span>` : `<span class="badge ${this.getReconBadgeClass(t.status)}">${this.formatReconStatus(t.status)}</span>`));
 
           let actions = isActionNeeded ? '<span class="badge badge-warning">Needs Review</span>' : '-';
-          if (isActionNeeded && this.hasPermission('financial.reconcile')) {
+          if (t.statementId && t.statementId > 0) {
+            actions = `<button type="button" class="btn btn-primary btn-sm" style="padding:4px 10px; font-size:0.78rem; white-space:nowrap;" onclick="FleetLedger.wsOpenStatement(${t.statementId})">Open Workspace</button>`;
+          } else if (isActionNeeded && this.hasPermission('financial.reconcile')) {
             const btnLabel = isMatchedPending ? '✅ Review &amp; Confirm' : '🔍 Review &amp; Match';
             actions = `<button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.8rem; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; font-weight:600;" onclick="FleetLedger.openCandidateReview(${t.id})" title="Inspect deposit, identify driver, verify vehicle, and confirm allocation">${btnLabel}</button>`;
           } else if (isMatched) {
@@ -3151,10 +3012,11 @@
             actions = `<span class="badge badge-secondary" style="font-size:0.75rem;">Reversed</span>`;
           }
 
+          const srcPill = t.sourceBucket ? `<span class="badge badge-neutral" style="font-size:0.68rem; margin-left:4px;">${this.escapeHtml(t.sourceBucket)}</span>` : '';
           return `
             <tr>
               <td><code>${dateStr}</code> ${timeStr ? `<small style="color:var(--text-muted); margin-left:4px;">${timeStr}</small>` : ''}</td>
-              <td><strong>${this.escapeHtml(depositor)}</strong></td>
+              <td><strong>${this.escapeHtml(depositor)}</strong>${srcPill}</td>
               <td class="num"><strong>${this.fmtMoney(t.amount)}</strong></td>
               <td>${driverHtml}</td>
               <td>${vehicleHtml}</td>

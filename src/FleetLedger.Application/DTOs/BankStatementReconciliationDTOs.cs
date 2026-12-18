@@ -126,7 +126,8 @@ public record BankStatementLineDto(
     string? MatchWarning = null,
     string? ExclusionReason = null,
     bool IsAdjustment = false,
-    IReadOnlyList<LinkedLedgerItemDto>? LinkedItems = null
+    IReadOnlyList<LinkedLedgerItemDto>? LinkedItems = null,
+    decimal RemainingSurplusKes = 0m
 );
 
 public record BankAccountOptionDto(int Id, string Code, string Name);

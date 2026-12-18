@@ -130,15 +130,16 @@
 
           <!-- Tab Pane 2: Bank Transactions -->
           <div id="fin-pane-bank-transactions" style="display:none;">
-            <!-- Sub-view Switcher: Live Bank Inflows | Dual-Pane Statement Workspace | Closed Periods / History -->
+            <!-- Clean Unified Top Bar: All Transactions | Statement Workspace | Closed Periods / History -->
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
               <div style="display:inline-flex; gap:4px; background:var(--bg-card); padding:4px; border-radius:var(--radius-sm); border:1px solid var(--border-color);">
-                <button type="button" id="btn-bank-subtab-live" class="btn btn-primary btn-sm" onclick="FleetLedger.switchBankReconSubTab('live')">Live Bank Inflows</button>
+                <button type="button" id="btn-bank-subtab-live" class="btn btn-primary btn-sm" onclick="FleetLedger.switchBankReconSubTab('live')">All Transactions</button>
                 <button type="button" id="btn-bank-subtab-workspace" class="btn btn-secondary btn-sm" onclick="FleetLedger.switchBankReconSubTab('workspace')">Statement Workspace</button>
                 <button type="button" id="btn-bank-subtab-archive" class="btn btn-secondary btn-sm" onclick="FleetLedger.switchBankReconSubTab('archive')">Closed Periods / History</button>
               </div>
-              <div style="display:flex; gap:8px; align-items:center;">
-                <button type="button" class="btn btn-primary btn-sm" data-perm-any="financial.reconcile" onclick="FleetLedger.openWorkspaceImportModal()">↑ Import Bank Statement (XLSX / CSV)</button>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" data-perm-any="financial.reconcile" onclick="FleetLedger.openWorkspaceImportModal()">↑ Import Statement (XLSX / CSV)</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-perm-any="financial.reconcile,financial.remittance" onclick="FleetLedger.openManualReceiptModal()">+ Record Cash / M-Pesa</button>
               </div>
             </div>
 
@@ -187,8 +188,13 @@
                   <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('today')" style="font-size:0.78rem; padding:5px 8px;">Today</button>
                   <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('month')" style="font-size:0.78rem; padding:5px 8px;">This Month</button>
                   <button type="button" class="btn btn-secondary" onclick="FleetLedger.setReconDatePreset('all')" style="font-size:0.78rem; padding:5px 8px;">All</button>
-                  <input type="search" id="recon-search-filter" name="fleet_recon_search_filter" class="form-control" style="width:160px;" placeholder="Search depositor / ref..." autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="FleetLedger.debounceBankSearch()">
-                  <button type="button" class="btn btn-primary" data-perm-any="financial.reconcile,financial.remittance" onclick="FleetLedger.openManualReceiptModal()" style="font-size:0.8rem; padding:6px 10px;">+ Record Cash / M-Pesa</button>
+                  <select id="recon-source-filter" class="form-control" style="width:145px; font-size:0.8rem; padding:4px 8px;" onchange="FleetLedger.loadBankRecon()">
+                    <option value="all">All Sources</option>
+                    <option value="Statement Import">Statement Import</option>
+                    <option value="Webhook / Live">Webhook / Live</option>
+                    <option value="Manual">Manual</option>
+                  </select>
+                  <input type="search" id="recon-search-filter" name="fleet_recon_search_filter" class="form-control" style="width:155px;" placeholder="Search depositor / ref..." autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="FleetLedger.debounceBankSearch()">
 
                   <!-- Compact Secondary Actions Dropdown -->
                   <div style="position:relative; display:inline-block;">
@@ -264,22 +270,27 @@
                       </div>
                       <div id="ws-meta-subline" style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;"></div>
                     </div>
-                    <!-- Action Toolbar -->
+                    <!-- Scannable Action Toolbar: 4 Primary Actions + More Dropdown -->
                     <div id="ws-toolbar" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                       <button type="button" class="btn btn-secondary btn-sm ws-mut-btn" onclick="FleetLedger.wsRunAutoMatch()">⚡ Auto-match</button>
-                      <button type="button" class="btn btn-primary btn-sm ws-mut-btn" onclick="FleetLedger.wsMatchSelected()">✓ Match selected</button>
-                      <button type="button" class="btn btn-secondary btn-sm ws-mut-btn" onclick="FleetLedger.wsUnmatchSelected()">↩ Unmatch</button>
-                      <button type="button" class="btn btn-secondary btn-sm ws-mut-btn" onclick="FleetLedger.wsOpenExcludeModal()">⊘ Exclude</button>
-                      <button type="button" class="btn btn-secondary btn-sm ws-mut-btn" onclick="FleetLedger.wsOpenCarryForwardModal()">↷ Carry-forward</button>
-                      <button type="button" class="btn btn-secondary btn-sm ws-mut-btn" onclick="FleetLedger.wsOpenInternalTransferModal()">⇄ Transfer</button>
-                      <button type="button" class="btn btn-secondary btn-sm ws-mut-btn" onclick="FleetLedger.wsOpenCreateEntryModal()">+ Create Entry</button>
-                      <button type="button" class="btn btn-secondary btn-sm ws-mut-btn" onclick="FleetLedger.wsOpenSplitLoanModal()">÷ Split Loan</button>
+                      <button type="button" class="btn btn-primary btn-sm ws-mut-btn" onclick="FleetLedger.wsMatchSelected()">✓ Match / Allocate</button>
                       <button type="button" class="btn btn-secondary btn-sm ws-mut-btn" onclick="FleetLedger.wsOpenAdjustmentModal()">± Adjustment</button>
-                      <button type="button" id="ws-btn-finalize" class="btn btn-primary btn-sm ws-mut-btn" style="background:#10B981; border-color:#10B981;" onclick="FleetLedger.wsFinalizeStatement()">🔒 Finalize</button>
-                      <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.switchBankReconSubTab('archive')">📅 Period</button>
-                      <button type="button" class="btn btn-secondary btn-sm" onclick="window.print()">🖨 Report</button>
-                      <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.wsExportCsv()">⬇ CSV</button>
-                      <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.switchBankReconSubTab('live')">← Back</button>
+                      <button type="button" id="ws-btn-finalize" class="btn btn-primary btn-sm ws-mut-btn" style="background:#10B981; border-color:#10B981;" onclick="FleetLedger.wsOpenFinalizeModal()">🔒 Finalize</button>
+                      <div style="position:relative; display:inline-block;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="FleetLedger.toggleActionsMenu('ws-more-menu', event)">More ▾</button>
+                        <div id="ws-more-menu" class="dropdown-menu" style="display:none; position:absolute; right:0; top:100%; margin-top:4px; background:var(--bg-card); border:1px solid var(--border-color); border-radius:var(--radius-sm); box-shadow:var(--shadow-modal); min-width:190px; z-index:40; padding:4px 0;">
+                          <button type="button" class="ws-mut-btn" onclick="document.getElementById('ws-more-menu').style.display='none'; FleetLedger.wsOpenExcludeModal();" style="display:block; width:100%; text-align:left; padding:7px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.82rem;">⊘ Exclude (With Reason)</button>
+                          <button type="button" class="ws-mut-btn" onclick="document.getElementById('ws-more-menu').style.display='none'; FleetLedger.wsOpenCarryForwardModal();" style="display:block; width:100%; text-align:left; padding:7px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.82rem;">↷ Carry-Forward (GL 2140)</button>
+                          <button type="button" class="ws-mut-btn" onclick="document.getElementById('ws-more-menu').style.display='none'; FleetLedger.wsOpenInternalTransferModal();" style="display:block; width:100%; text-align:left; padding:7px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.82rem;">⇄ Internal Transfer</button>
+                          <button type="button" class="ws-mut-btn" onclick="document.getElementById('ws-more-menu').style.display='none'; FleetLedger.wsOpenCreateEntryModal();" style="display:block; width:100%; text-align:left; padding:7px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.82rem;">+ Create Entry from Bank</button>
+                          <button type="button" class="ws-mut-btn" onclick="document.getElementById('ws-more-menu').style.display='none'; FleetLedger.wsOpenSplitLoanModal();" style="display:block; width:100%; text-align:left; padding:7px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.82rem;">÷ Split Business Loan</button>
+                          <button type="button" class="ws-mut-btn" onclick="document.getElementById('ws-more-menu').style.display='none'; FleetLedger.wsUnmatchSelected();" style="display:block; width:100%; text-align:left; padding:7px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.82rem;">↩ Unmatch Selected</button>
+                          <hr style="margin:4px 0; border-color:var(--border-color);">
+                          <button type="button" onclick="document.getElementById('ws-more-menu').style.display='none'; window.print();" style="display:block; width:100%; text-align:left; padding:7px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.82rem;">🖨 Print Report</button>
+                          <button type="button" onclick="document.getElementById('ws-more-menu').style.display='none'; FleetLedger.wsExportCsv();" style="display:block; width:100%; text-align:left; padding:7px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.82rem;">⬇ Export CSV</button>
+                          <button type="button" onclick="document.getElementById('ws-more-menu').style.display='none'; FleetLedger.switchBankReconSubTab('live');" style="display:block; width:100%; text-align:left; padding:7px 14px; background:none; border:none; color:var(--text-primary); cursor:pointer; font-size:0.82rem;">← Back to All Transactions</button>
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -365,13 +376,20 @@
                     <div class="card-header" style="padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                       <div>
                         <strong style="font-size:0.92rem;">Ledger Candidates</strong>
-                        <div style="font-size:0.72rem; color:var(--text-muted);">Select 1 or more items to match with selected bank line</div>
+                        <div style="font-size:0.72rem; color:var(--text-muted);">Select 1+ items to match with selected bank line</div>
                       </div>
                       <select id="ws-ledger-filter" class="form-control" style="width:155px; min-height:30px; font-size:0.78rem; padding:4px 8px;" onchange="FleetLedger.wsReloadLedgerFilter()">
                         <option value="all">All unmatched</option>
                         <option value="prior">Prior uncleared</option>
                         <option value="loans">Loans &amp; Advances</option>
                       </select>
+                    </div>
+                    <div style="padding:8px 16px; border-bottom:1px solid var(--border-color); background:var(--bg-body); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:0.76rem;">
+                      <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; margin:0;">
+                        <input type="checkbox" id="ws-allow-partial" onchange="FleetLedger.wsUpdatePartialReadout()">
+                        <span>Allow Partial Settlement (Many-to-1 Payable)</span>
+                      </label>
+                      <span id="ws-partial-readout" style="color:var(--text-muted); font-weight:600;"></span>
                     </div>
                     <div class="table-responsive" style="max-height:540px; overflow:auto;">
                       <table class="data-table" style="font-size:0.78rem; font-variant-numeric:tabular-nums;">

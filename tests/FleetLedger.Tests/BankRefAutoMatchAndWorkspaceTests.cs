@@ -417,4 +417,85 @@ public class BankRefAutoMatchAndWorkspaceTests
         Assert.Equal(0m, cfStmt.OperatingCashOutflows); // Neither 12,000 depreciation, nor 25,000 unpaid payable, nor 5,000 contra transfer hit OperatingCashOutflows!
         Assert.Equal(25000m, cfStmt.FinancingCashOutflows); // Split business loan repayment classified as Financing!
     }
+
+    [Fact]
+    public async Task UnifiedQueueBridge_DeduplicatesLiveInflows_AndCarryForward2140ClearsCleanlyOnUnmatch()
+    {
+        await using var db = CreateDb();
+        var audit = new AuditService(db);
+        var journal = new JournalService(db, audit);
+        await journal.EnsureSystemAccountsSeededAsync();
+        var bankAcct = await db.ChartOfAccounts.FirstAsync(a => a.Code == "1020");
+        var veh = new Vehicle { Id = 1, RegistrationNumber = "KDX 905Y", Make = "Toyota", Model = "Hiace", Year = 2022, Status = VehicleStatus.Active };
+        db.Vehicles.Add(veh);
+        await db.SaveChangesAsync();
+
+        // Seed 1 live webhook inflow (UKSDF99999, 15,000)
+        db.BankTransactions.Add(new BankTransaction
+        {
+            ExternalTransactionReference = "UKSDF99999",
+            SourceChannel = "M-Pesa",
+            BankName = "M-Pesa",
+            TransactionDate = new DateTime(2026, 6, 10),
+            Amount = 15000m,
+            Direction = TransactionDirection.Credit,
+            Status = BankTransactionStatus.AutoReconciled,
+            DepositorName = "LIVE DRIVER"
+        });
+        await db.SaveChangesAsync();
+
+        var expSvc = new ExpenseService(db, audit, journal);
+        var allocSvc = new PaymentAllocationService(db, audit);
+        var stmtSvc = new BankStatementReconciliationService(db, allocSvc, expSvc, audit, journal);
+
+        // Upload statement with the same UKSDF99999 + 1 brand new credit (FT266002, 7,500)
+        const string csv = """
+            Posting Date,Value Date,Bank Reference,Transaction Type,Transaction Details,Debit Amount,Credit Amount,Running Balance
+            10/06/2026,10/06/2026,UKSDF99999,Mobile Payments,MPESA LIVE DRIVER UKSDF99999,,15000.00,115000.00
+            11/06/2026,11/06/2026,FT266002,Mobile Payments,NEW UNIDENTIFIED CREDIT,,7500.00,122500.00
+            """;
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+        var commit = await stmtSvc.CommitStatementImportAsync(ms, "june_unified.csv", bankAcct.Id, null, 100000m, 122500m, true, "owner-1", "Owner");
+        Assert.True(commit.IsSuccess, commit.ErrorMessage);
+
+        // Unified queue (GetQueueItemsAsync) returns UKSDF99999 ONCE (Webhook / Live) + FT266002 ONCE (Statement Import)
+        var assignSvc = new DriverAssignmentService(db, audit);
+        var resSvc = new PaymentResolutionService(db, assignSvc, audit);
+        var drvSvc = new DriverService(db, audit);
+        var notifSvc = new NotificationService(db, new TestNullLogger());
+        var parserFactory = new FleetLedger.Infrastructure.BankIntegration.BankStatementParserFactory(
+            new FleetLedger.Infrastructure.BankIntegration.Parsers.ProfileDrivenCsvParser());
+        var bankReconSvc = new BankReconciliationService(db, parserFactory, resSvc, drvSvc, allocSvc, notifSvc, journalService: journal);
+
+        var unifiedQueue = await bankReconSvc.GetQueueItemsAsync();
+        Assert.Equal(2, unifiedQueue.Count); // Zero duplicate of UKSDF99999!
+        Assert.Single(unifiedQueue, q => q.ExternalTransactionReference == "UKSDF99999" && q.SourceBucket == "Webhook / Live");
+        Assert.Single(unifiedQueue, q => q.ExternalTransactionReference == "FT266002" && q.SourceBucket == "Statement Import" && q.StatementId == commit.Value!.ImportId);
+
+        // Flag FT266002 as Carry-Forward (posts DR 1020 / CR 2140), verify GL 2140 reconciles, then Unmatch and verify GL 2140 clears back to 0!
+        var newLine = await db.BankStatementLines.FirstAsync(l => l.Reference == "FT266002");
+        var cfRes = await stmtSvc.MarkLineCarryForwardAsync(newLine.Id, new CarryForwardStatementLineRequestDto("Carry forward test"), "Owner");
+        Assert.True(cfRes.IsSuccess, cfRes.ErrorMessage);
+
+        var reconAfterCf = await journal.ReconcileSubledgersAsync(new DateTime(2026, 6, 30));
+        var acct2140Cf = reconAfterCf.Items.Single(i => i.AccountCode == "2140");
+        Assert.Equal(7500m, acct2140Cf.GeneralLedgerBalance);
+        Assert.True(acct2140Cf.IsReconciled);
+
+        var unmatchRes = await stmtSvc.UnmatchLineAsync(newLine.Id, "Reversing carry forward", "Owner");
+        Assert.True(unmatchRes.IsSuccess, unmatchRes.ErrorMessage);
+
+        var reconAfterClear = await journal.ReconcileSubledgersAsync(DateTime.UtcNow.AddHours(3).Date);
+        var acct2140Cleared = reconAfterClear.Items.Single(i => i.AccountCode == "2140");
+        Assert.Equal(0m, acct2140Cleared.GeneralLedgerBalance);
+        Assert.True(acct2140Cleared.IsReconciled);
+    }
+
+    private sealed class TestNullLogger : FleetLedger.Application.Interfaces.IAppLogger
+    {
+        public void LogInfo(string message, string category = "General", string source = "System", string? user = null) { }
+        public void LogWarning(string message, string category = "General", string source = "System", string? user = null) { }
+        public void LogError(string message, Exception? ex = null, string category = "General", string source = "System", string? user = null) { }
+        public void LogCritical(string message, Exception? ex = null, string category = "General", string source = "System", string? user = null) { }
+    }
 }

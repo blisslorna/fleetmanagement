@@ -530,6 +530,28 @@
     wsToggleLedgerCandidate: function (key, checked) {
       if (checked) this._wsSelectedLedgerKeys.add(key);
       else this._wsSelectedLedgerKeys.delete(key);
+      this.wsUpdatePartialReadout();
+    },
+
+    wsUpdatePartialReadout: function () {
+      const el = document.getElementById('ws-partial-readout');
+      if (!el || !this._wsCurrent) return;
+      const allowPartial = !!document.getElementById('ws-allow-partial')?.checked;
+      if (!allowPartial || !this._wsSelectedLineId || this._wsSelectedLedgerKeys.size !== 1) {
+        el.textContent = '';
+        return;
+      }
+      const line = (this._wsCurrent.bankLines || []).find(l => l.id === this._wsSelectedLineId);
+      const [t, idStr] = Array.from(this._wsSelectedLedgerKeys)[0].split(':');
+      const cand = (this._wsCurrent.ledgerCandidates || []).find(c => c.candidateType === t && String(c.entityId) === idStr);
+      if (line && cand && t === 'Expense') {
+        const payableAmt = Math.abs(Number(cand.netAmountKes || 0));
+        const rem = Math.max(0, payableAmt - Number(line.amountKes || 0));
+        el.textContent = `Remaining Payable: ${this.fmtMoney(rem)}`;
+        el.style.color = rem === 0 ? '#10B981' : '#F59E0B';
+      } else {
+        el.textContent = '';
+      }
     },
 
     wsRunAutoMatch: async function () {
@@ -549,6 +571,11 @@
         this.showToast('Select a bank line on the left first.', 'warning');
         return;
       }
+      const selLine = (this._wsCurrent.bankLines || []).find(l => l.id === this._wsSelectedLineId);
+      if (selLine && selLine.direction === 'Credit' && this._wsSelectedLedgerKeys.size === 0) {
+        await this.wsOpenAllocateCreditModal(selLine.id);
+        return;
+      }
       if (this._wsSelectedLedgerKeys.size === 0) {
         this.showToast('Select one or more ledger candidates on the right to match.', 'warning');
         return;
@@ -564,18 +591,19 @@
         else if (t === 'BusinessLoan') businessLoanId = parseInt(id, 10);
         else if (t === 'DriverLoan') driverLoanId = parseInt(id, 10);
       });
+      const allowPartialSettlement = !!document.getElementById('ws-allow-partial')?.checked;
 
       const res = await fetch(`/api/reconciliation/lines/${this._wsSelectedLineId}/link-ledger`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ expenseIds, maintenanceRecordIds, businessLoanId, driverLoanId })
+        body: JSON.stringify({ expenseIds, maintenanceRecordIds, businessLoanId, driverLoanId, allowPartialSettlement })
       });
       const data = await res.json();
       if (!res.ok) {
         this.showToast(data.message || 'Could not link selected items.', 'error');
         return;
       }
-      this.showToast('Bank line matched to selected ledger item(s).', 'success');
+      this.showToast(allowPartialSettlement ? (data.appliedSummary || 'Partial settlement recorded.') : 'Bank line matched to selected ledger item(s).', 'success');
       await this.wsOpenStatement(this._wsCurrent.statementId);
     },
 
@@ -784,18 +812,67 @@
         return;
       }
       this.closeModal('modal-ws-allocate-credit');
-      this.showToast('Credit allocated FIFO (arrears first).', 'success');
+      if (Number(data.remainingSurplusKes || 0) > 0.01) {
+        this._wsLastSurplus = { lineId: id, driverId, vehicleId, amount: Number(data.remainingSurplusKes) };
+        const info = document.getElementById('ws-surplus-info');
+        if (info) info.innerHTML = `<strong>Remaining Surplus: ${this.fmtMoney(data.remainingSurplusKes)}</strong> after settling FIFO arrears and shift target.`;
+        this.openModal('modal-ws-surplus');
+      } else {
+        this.showToast('Credit allocated FIFO (arrears + shift target settled).', 'success');
+      }
       await this.wsOpenStatement(this._wsCurrent.statementId);
     },
 
-    wsFinalizeStatement: async function () {
+    wsApplySurplusChoice: function (choice) {
+      this.closeModal('modal-ws-surplus');
+      if (choice === 'prepayment') {
+        this.showToast('Surplus directed to Vehicle Prepayments (GL 2120) for next operating shift.', 'success');
+      } else if (choice === 'loan') {
+        this.showToast('Open Driver Loans (1130) to apply surplus against active driver loan.', 'info');
+      } else if (choice === 'savings') {
+        this.showToast('Open Driver Savings (2130) to credit driver savings wallet.', 'info');
+      }
+    },
+
+    wsOpenFinalizeModal: function () {
       const ws = this._wsCurrent;
       if (!ws || ws.isReadOnly) return;
-      if (!ws.canFinalize) {
-        this.showToast((ws.blockers || ['Cannot finalize until Difference is KES 0.00.'])[0], 'warning');
-        return;
+      document.getElementById('ws-fin-summary').innerHTML =
+        `<strong>${this.escapeHtml(ws.bankAccountName)}</strong> · Period <strong>${this.escapeHtml(ws.period)}</strong> (EAT)<br>` +
+        `Statement Ending: <strong>${this.fmtMoney(ws.statementEndingKes)}</strong> · Book Balance: <strong>${this.fmtMoney(ws.bookBalanceKes)}</strong>`;
+      document.getElementById('ws-fin-dit').value = '0';
+      document.getElementById('ws-fin-out').value = '0';
+      document.getElementById('ws-fin-notes').value = '';
+      this.wsUpdateFinalizeMath();
+      this.openModal('modal-ws-finalize');
+    },
+
+    wsUpdateFinalizeMath: function () {
+      const ws = this._wsCurrent;
+      if (!ws) return;
+      const dit = parseFloat(document.getElementById('ws-fin-dit')?.value || '0') || 0;
+      const outW = parseFloat(document.getElementById('ws-fin-out')?.value || '0') || 0;
+      const adjBank = Number(ws.statementEndingKes || 0) + dit - outW;
+      const diff = Math.round((adjBank - Number(ws.bookBalanceKes || 0)) * 100) / 100;
+      const mathEl = document.getElementById('ws-fin-math');
+      const btn = document.getElementById('btn-ws-confirm-finalize');
+      if (mathEl) {
+        const ok = Math.abs(diff) < 0.01 && (ws.pendingLinesCount || 0) === 0;
+        mathEl.innerHTML =
+          `Statement Ending (${this.fmtMoney(ws.statementEndingKes)}) + Deposits in Transit (${this.fmtMoney(dit)}) − Outstanding Withdrawals (${this.fmtMoney(outW)}) = <strong>${this.fmtMoney(adjBank)}</strong><br>` +
+          `Adjusted Bank − Book Balance (${this.fmtMoney(ws.bookBalanceKes)}) = <strong style="color:${ok ? '#10B981' : '#EF4444'};">${this.fmtMoney(diff)}</strong>` +
+          ((ws.pendingLinesCount || 0) > 0 ? `<div style="color:#EF4444; margin-top:4px;">⚠ ${ws.pendingLinesCount} unresolved line(s) remaining.</div>` : '');
       }
-      if (!confirm(`Finalize ${ws.period} reconciliation for ${ws.bankAccountName}? Once finalized, this period becomes permanently read-only.`)) return;
+      if (btn) btn.disabled = Math.abs(diff) >= 0.01 || (ws.pendingLinesCount || 0) > 0;
+    },
+
+    wsSubmitFinalize: async function (e) {
+      e.preventDefault();
+      const ws = this._wsCurrent;
+      if (!ws || ws.isReadOnly) return;
+      const depositsInTransitKes = parseFloat(document.getElementById('ws-fin-dit')?.value || '0') || 0;
+      const outstandingWithdrawalsKes = parseFloat(document.getElementById('ws-fin-out')?.value || '0') || 0;
+      const notes = document.getElementById('ws-fin-notes')?.value?.trim() || null;
 
       const res = await fetch('/api/reconciliation/monthly/confirm', {
         method: 'POST',
@@ -806,7 +883,10 @@
           month: ws.month,
           openingBalanceKes: ws.statementOpeningKes,
           closingBalanceKes: ws.statementEndingKes,
-          statementId: ws.statementId
+          statementId: ws.statementId,
+          depositsInTransitKes,
+          outstandingWithdrawalsKes,
+          notes
         })
       });
       const data = await res.json();
@@ -814,6 +894,7 @@
         this.showToast(data.message || 'Finalization failed.', 'error');
         return;
       }
+      this.closeModal('modal-ws-finalize');
       this.showToast(`Statement ${ws.period} finalized and archived as read-only.`, 'success');
       await this.wsOpenStatement(ws.statementId, true);
     },

@@ -945,6 +945,31 @@ public partial class BankStatementReconciliationService(
 
         string actor = string.IsNullOrWhiteSpace(actorUserName) ? "Owner" : actorUserName.Trim();
         var prevStatus = line.MatchStatus;
+
+        // If re-allocating a Carry-Forward (GL 2140) credit, clear/reverse the prior 2140 journal first so GL 2140 is never double-credited
+        if (prevStatus == StatementLineMatchStatus.CarryForward && line.LinkedJournalEntryId.HasValue)
+        {
+            int priorJeId = line.LinkedJournalEntryId.Value;
+            var revRes = await _journalService.ReverseJournalAsync(
+                priorJeId,
+                $"Cleared Carry-Forward GL 2140 upon allocating bank line #{line.Id} to driver #{request.DriverId}",
+                $"STMT_CF_CLR:{line.Id}:{priorJeId}",
+                actor);
+            if (!revRes.IsSuccess)
+                return Result<BankStatementLineDto>.Failure($"Could not clear prior Carry-Forward GL 2140 journal #{priorJeId}: {revRes.ErrorMessage}");
+
+            line.LinkedJournalEntryId = null;
+            line.ExclusionReason = null;
+            await _auditService.LogAsync(
+                action: "CarryForward2140Cleared",
+                entity: "BankStatementLine",
+                entityId: line.Id.ToString(),
+                oldValue: $"MatchStatus=CarryForward, JournalId={priorJeId}",
+                newValue: $"ClearedJournalId={revRes.Value?.Id}, ReallocatedToDriverId={request.DriverId}",
+                description: $"[Financial & Accounting] Cleared Carry-Forward GL 2140 journal #{priorJeId} for bank line #{line.Id} (KES {line.AmountKes:N2}) by {actor} at {DateTime.UtcNow.AddHours(3):yyyy-MM-dd HH:mm} EAT.",
+                performedBy: actor);
+        }
+
         string? splitNotes = request.Notes;
         if (splitLoan > 0m || splitPrepay > 0m)
         {
@@ -977,7 +1002,9 @@ public partial class BankStatementReconciliationService(
             performedBy: actor);
 
         var dto = await MapSingleLineDtoAsync(line.Id);
-        return Result<BankStatementLineDto>.Success(dto!);
+        decimal allocatedSum = dto?.Allocations?.Sum(a => a.AmountKes) ?? 0m;
+        decimal remainingSurplus = Math.Max(0m, Math.Round(line.AmountKes - allocatedSum - splitLoan - splitPrepay, 2, MidpointRounding.AwayFromZero));
+        return Result<BankStatementLineDto>.Success(dto! with { RemainingSurplusKes = remainingSurplus });
     }
 
     public async Task<Result<BankStatementLineDto>> MarkLineCarryForwardAsync(
@@ -2202,6 +2229,19 @@ public partial class BankStatementReconciliationService(
 
         string actor = string.IsNullOrWhiteSpace(actorUserName) ? "Owner" : actorUserName.Trim();
         var prevStatus = line.MatchStatus;
+
+        // If unmatching a Carry-Forward (GL 2140) line, reverse its 2140 journal so GL 2140 stays reconciled
+        if (prevStatus == StatementLineMatchStatus.CarryForward && line.LinkedJournalEntryId.HasValue)
+        {
+            int priorJeId = line.LinkedJournalEntryId.Value;
+            var revRes = await _journalService.ReverseJournalAsync(
+                priorJeId,
+                $"Unmatched Carry-Forward bank line #{line.Id}",
+                $"STMT_CF_UNM:{line.Id}:{priorJeId}",
+                actor);
+            if (!revRes.IsSuccess)
+                return Result<BankStatementLineDto>.Failure($"Could not reverse Carry-Forward GL 2140 journal #{priorJeId}: {revRes.ErrorMessage}");
+        }
 
         // Release 1-to-Many links on Expenses & MaintenanceRecords
         var linkedExps = await _dbContext.Expenses.Where(e => e.LinkedBankStatementLineId == line.Id).ToListAsync();
